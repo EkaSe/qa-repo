@@ -1,0 +1,53 @@
+# Milestones
+
+## Bootstrap — authorized
+
+Scope: product and architecture context, explicit decision status, agent instructions, native Windows development notes, and local Git initialization. No application code, Cargo scaffold, remote repository, or infrastructure.
+
+## Minimal ID source editing — approved and implemented
+
+In-memory assignment of caller-supplied IDs to unassigned cases, with placeholder handling, hard-break preservation, atomic failure, and post-edit validation. Extensible byte-for-byte fixtures and error-path tests cover Unicode, LF/CRLF, multiple edits, duplicate IDs, existing IDs, and malformed input. This does not allocate IDs, write files, or implement publication.
+
+## Managed-directory catalog validation — approved and implemented
+
+Read-only directory discovery and cross-file diagnostics, tested with temporary trees and this repository's catalog. Windows junction tests pass locally; ordinary symlink creation may require privileges. Unix tests and a Windows/Linux CI workflow are prepared, with Linux execution pending hosted CI. Selected-file validation is a future requirement; discovery and validation remain separated internally. See [catalog validation](catalog-validation.md) for scope and risks.
+
+## Validation CLI — approved and implemented
+
+Read-only full-directory validation with human-readable and JSON output, file/case counts, path and source locations, and exit codes for valid, invalid, or failed loads. Executable integration tests and both-format self-catalog CI checks are included. No selected-file mode, ID allocation, or publication behavior is added. See [CLI documentation](cli.md).
+
+## Earlier first-milestone proposal — historical scope
+
+Document-level identity parsing is implemented: numeric IDs, an empty test-comment placeholder, opening-line ownership, source ranges, recoverable diagnostics, and document-local duplicate checks. Minimal in-memory source editing is also implemented. ID allocation, filesystem writes, and publication remain deferred.
+
+The original extraction subset is implemented as a Rust library: checkbox discovery, nearest-checkbox parent relationships, and source byte ranges. Tests include extensible paired Markdown/expected fixtures plus complete-range and empty-input checks. The proposal below provided context for the now-implemented local library increments; it does not authorize additional product scope.
+
+A local Rust validator that reads a configured directory and reports case-format and ID diagnostics without changing input files. No server, database, frontend, hosting integration, Docker, or authentication.
+
+The selected parsing library is pulldown-cmark. The first parser is checklist-only; explicit long-case blocks are deferred. Library and scope selection do not finalize the grammar or approve the full implementation milestone.
+
+Checklist discovery, HTML identity comments, publication-time ID assignment, and tolerant extraction with publication-blocking diagnostics are agreed. Before implementation, finalize the minimal grammar, recovery, and directory boundary rules. Check native tooling before choosing a small library/CLI structure or dependencies. See [Markdown format direction](markdown-format.md).
+
+Proposed acceptance criteria:
+
+- Discover eligible files predictably within the configured boundary.
+- Extract cases using the approved format and preserve original source text.
+- Continue extraction with location-based diagnostics for malformed metadata and invalid/duplicate permanent IDs; distinguish unassigned new cases from errors.
+- Keep extracted candidates separate from publication eligibility: errors must prevent accepting a partial catalog.
+- Ignore unrelated content outside the managed directory.
+- Verify source preservation, malformed input, duplicates, traversal boundaries, and stable identity after file moves using unit and filesystem integration tests.
+- Run locally through native Cargo and PowerShell.
+
+Permanent deleted-ID reservation is not enforced by this stateless milestone. It needs a later approved history/identity design. Local validation alone does not establish publication validity or enforce branch protection.
+
+This milestone comes first because publication, snapshots, and interfaces all depend on knowing what constitutes a valid catalog. It provides a small Rust learning increment without infrastructure.
+
+## Later candidate increments — sequencing not approved
+
+1. Immutable local Git-state validation and consistent catalog acceptance, including invalid-head fallback.
+2. Identity reservation/versioning and in-process run/result invariants, with explicitly defined lifecycle and concurrency semantics.
+3. PostgreSQL persistence and transactional integration tests.
+4. A minimal REST API and thin client for one agreed end-to-end workflow.
+5. Hosting integration and web workflows as justified by that workflow.
+
+Revisit ordering as earlier decisions clarify dependencies. Each increment needs its own bounded scope and approval.

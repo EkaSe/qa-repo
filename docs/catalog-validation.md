@@ -1,0 +1,47 @@
+# Managed-directory loading and validation
+
+## Current API
+
+```rust
+use std::path::Path;
+use qarepo::read_catalog;
+
+let catalog = read_catalog(Path::new("."), Path::new("cases"))
+    .expect("The complete catalog must be readable");
+// Report catalog.diagnostics before using the catalog as valid input.
+```
+
+The repository root is a caller-selected trusted anchor. The managed directory must be a nonempty relative path with normal components, without absolute prefixes or parent traversal. Each managed-path component is checked for links before traversal. The [validation CLI](cli.md) exposes this API; no configuration-file format has been introduced.
+
+Discovery recursively inspects the managed directory, including hidden entries. Only regular files with the exact lowercase `.md` extension are parsed. Other regular files are ignored. Symlinks, Windows reparse points (including junctions), and special files are rejected, even when their names do not end in `.md`. Windows reparse-point rejection is deliberately broader than symlink rejection and can reject cloud-placeholder directories.
+
+Files are sorted by relative native `PathBuf` order. This is deterministic for a fixed path set on a platform; identical Unicode ordering across operating systems is not promised. Construct paths using `Path::join`, not hard-coded separators. Paths in catalog documents and diagnostics are relative to the managed directory. Filesystem load errors retain the attempted filesystem path.
+
+Each document retains original UTF-8 source and its parsed representation. Invalid UTF-8 or filesystem errors fail the whole load without returning a partial catalog. Semantic errors return a catalog with blocking diagnostics, including document errors and cross-file duplicate IDs. Cross-file duplicates identify the earlier path and ID range as well as the later occurrence. Per-document identities remain document-local; inspect catalog diagnostics rather than interpreting an Assigned value as globally unique.
+
+An empty catalog is allowed at this level. No files are modified. An empty diagnostics list is not publication approval: project history, reserved IDs, and immutable Git state are still outside this implementation.
+
+## Future validation of selected files
+
+Requirement: callers must eventually be able to validate a selected set of files without parsing the whole managed directory on every operation.
+
+Discovery, document parsing, and catalog validation are separate functions internally. No selected-file public API is implemented yet. This preserves room to load changed documents independently and combine them with an accepted baseline/index.
+
+Local syntax checks can run on selected documents alone. Global uniqueness cannot: selected files may conflict with unchanged files. A future incremental operation must combine selected replacements and deletions with unchanged identity context from one consistent baseline, plus the permanent reservation ledger. Renames and deleted files must update that context. Report the scope of validation explicitly; checking a subset alone must never imply full-catalog validity. Exact baseline storage, revision tracking, and invalidation remain design decisions.
+
+## Known limits and later risks
+
+- Metadata checks followed by reads are subject to filesystem races. A changed working tree can yield mixed revisions or swap a directory for a link. This is trusted local validation, not a hostile-filesystem security boundary. Publication must validate immutable Git content or use a suitably consistent snapshot.
+- Rejecting links does not detect hard links or ordinary mounted directories. The selected repository-root anchor may itself be reached through links. Do not advertise stronger containment than is implemented.
+- Case sensitivity, reserved Windows filenames, Unicode normalization, and non-UTF-8 Unix filenames can make repositories nonportable. Path display may be lossy for diagnostics; source content must be valid UTF-8. Filename portability rules are not enforced yet.
+- All Markdown files are read into memory. Very large catalogs/documents need measured limits and possibly incremental indexing; no size/depth limits are imposed yet.
+- A full load aborts on the first deterministic discovery/read error; it does not aggregate every I/O error. Semantic diagnostics are collected across readable documents.
+- Permanent deleted-ID reservations, ID allocation, accepted-revision caching, and project-wide concurrent editing are not solved by cross-file duplicate detection.
+
+## Tests and CI
+
+`tests/catalog.rs` creates isolated trees using the test-only `tempfile` dependency. Shared tests cover sorting, recursive scope, outside-directory isolation, original bytes, cross-file and local duplicates, invalid paths, missing directories, empty directories, and invalid UTF-8. It also loads this repository's live test catalog.
+
+Unix-only tests cover symlinks, dangling links, managed-path links, special files, and permission errors. The permission assertion explicitly skips when the process can bypass mode bits. Windows tests cover junctions and conditional symlink checks. Symlink assertions explicitly skip if the account lacks creation privileges; junction checks remain required and use built-in Windows PowerShell for setup.
+
+`.github/workflows/ci.yml` runs tests on native Windows and Linux runners and runs formatting/Clippy on Linux. No WSL or Docker is required locally. Linux execution is pending the first hosted run; cross-compilation alone is not evidence of filesystem behavior. The workflow needs a committed repository pushed to GitHub with Actions enabled. Private repositories may have runner-minute limits. No remote or push is configured by this increment.

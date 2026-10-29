@@ -1,0 +1,6 @@
+case(0): invalid
+case(2): invalid
+case(3): 4
+MisplacedMetadata: line 1
+MisplacedMetadata: line 4
+MisplacedMetadata: line 6

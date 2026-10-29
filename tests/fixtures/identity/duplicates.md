@@ -1,0 +1,5 @@
+- [ ] First <!-- test id=1 -->
+- [ ] Second <!-- test id=1 -->
+- [ ] Third <!-- test id=1 -->
+- [ ] Multiple <!-- test id=2 --> <!-- test id=2 -->
+- [ ] Next <!-- test id=3 -->

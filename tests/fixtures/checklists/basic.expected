@@ -1,0 +1,4 @@
+case: Login <!-- test id=TC-104 -->
+step(0): Enter credentials
+step(0): Submit
+case: Logout

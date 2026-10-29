@@ -1,0 +1,30 @@
+# QARepo
+
+A repository-native test management system for humans, automation, and AI agents.
+
+Test cases are ordinary Markdown files in a user-owned Git repository. QARepo interprets only a configured test-case directory. Git is authoritative for published content; the server is authoritative for runs and results.
+
+## Project status
+
+The Rust library extracts checklist cases, interprets numeric identity comments, inserts caller-supplied IDs, and loads a managed directory with document and cross-file diagnostics. A read-only CLI validates catalogs with human-readable or JSON output. ID allocation, file writes, and publication are not implemented. This repository's own [test catalog](cases/README.md) lives in `cases/`. No configuration-file format has been introduced.
+
+```powershell
+cargo run --locked -- validate
+cargo run --locked -- validate --format json
+```
+
+Run `cargo test` to verify extraction, identity interpretation, and editing. Extend fixtures under `tests/fixtures/checklists/`, `tests/fixtures/identity/`, and `tests/fixtures/editing/`; each directory has a README.txt explaining its format.
+
+## Documentation
+
+- [Product and scope](docs/product.md)
+- [Architecture and invariants](docs/architecture.md)
+- [Decision register](docs/decisions.md)
+- [Markdown format direction](docs/markdown-format.md)
+- [Catalog validation, subset roadmap, and known limits](docs/catalog-validation.md)
+- [Validation CLI and JSON report](docs/cli.md)
+- [Proposed milestones](docs/milestones.md)
+- [Native Windows development](docs/development.md)
+- [Agent instructions](AGENTS.md)
+
+Start with the decision register before implementing a feature. Proposals are not approvals.

@@ -1,0 +1,13 @@
+# Rust build output (when a Cargo project is introduced)
+/target/
+**/*.rs.bk
+
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+
+# Operating system files
+Thumbs.db
+Desktop.ini
+.DS_Store

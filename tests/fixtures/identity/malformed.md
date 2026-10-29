@@ -1,0 +1,4 @@
+- [ ] Empty <!-- test id= -->
+- [ ] Unknown field <!-- test name=abc -->
+- [ ] Unclosed <!-- test id=12
+- [ ] Recoverable <!-- test id=13 -->

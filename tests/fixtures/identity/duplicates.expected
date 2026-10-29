@@ -1,0 +1,8 @@
+case(0): invalid
+case(1): invalid
+case(2): invalid
+case(3): invalid
+case(4): 3
+DuplicateId: line 2
+DuplicateId: line 3
+MultipleMetadata: line 4

@@ -1,0 +1,6 @@
+- Feature group
+  - [ ] Login
+    - Plain instructions
+      - [ ] Enter credentials
+    - [ ] Submit
+- [ ] Logout

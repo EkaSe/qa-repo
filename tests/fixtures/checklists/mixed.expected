@@ -1,0 +1,4 @@
+case: Login
+step(0): Enter credentials
+step(0): Submit
+case: Logout

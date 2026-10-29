@@ -1,0 +1,7 @@
+case(0): invalid
+case(1): invalid
+case(2): invalid
+case(3): 13
+MalformedMetadata: line 1
+MalformedMetadata: line 2
+MalformedMetadata: line 3

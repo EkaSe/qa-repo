@@ -1,0 +1,4 @@
+case: Open café
+step(0): Choose 日本語
+step(1): Confirm ✅
+case: Close café
