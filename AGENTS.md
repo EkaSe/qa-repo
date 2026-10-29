@@ -25,6 +25,7 @@
 - Preserve Markdown source text and unrelated content. Never normalize whole documents merely to edit one case.
 - Validate only the configured managed directory. Do not assume QARepo owns an entire connected repository.
 - Preserve the future selected-file validation requirement: keep discovery separate from parsing and global checks. Partial validation needs unchanged-file identity context before it can claim catalog-wide validity. See docs/catalog-validation.md.
+- Read docs/product-workflows.md and docs/roadmap.md when planning later increments. Preserve formatter-first Git integration, online/default and explicit offline allocation, configurable ID reuse (allowed by default), WebSocket shared runs, automatic accepted edits in originating open runs, and visible deleted rows. These design decisions do not authorize implementing distant milestones.
 - Never automatically force-push or rewrite Git history.
 - Do not claim result-version consistency that the MVP import format cannot establish.
 

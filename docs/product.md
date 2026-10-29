@@ -22,8 +22,8 @@ A connected QA repository may contain cases/, agents/, scripts/, test-data/, doc
 ## Case representation
 
 - Every case has a stable project-unique ID that survives moves and renames.
-- Invalid and duplicate permanent IDs prohibit publication. New cases may lack metadata or use a deliberate placeholder; permanent IDs are assigned on publication.
-- Deleted IDs remain permanently reserved within the project.
+- Invalid and duplicate current IDs prohibit publication. Draft cases may lack metadata or use a placeholder; the future formatter-like fix workflow fills IDs before publish checks.
+- Retired-ID reuse/reappearance is configurable and allowed by default, without explicit restoration. Historical snapshots remain intact; ID-only automation links follow a reused ID.
 - Markdown may contain ordinary documentation alongside case blocks.
 - Preserve original source and unrecognized content; editing one case must not rewrite unrelated text.
 - Outermost checkboxes automatically become cases; nested checkboxes become steps. Checked and unchecked states do not represent execution results.
@@ -40,7 +40,7 @@ Parsing preserves unrelated content and continues with recognizable cases where 
 - Optional details may contain arbitrary data and do not determine status independently.
 - Writing over an existing result requires an explicit overwrite operation. Replacement includes all details; omitted details do not preserve old values.
 - Concurrent writes must be atomic. Exact revision mechanics are unresolved.
-- An open run does not automatically adopt published changes. Switching one case requires an explicit action, relevant differences, and confirmation.
+- Other open runs do not automatically adopt published changes. An accepted edit initiated from a run automatically updates that originating open run's row; other adoptions require explicit action and relevant differences.
 - Switching preserves an existing result but marks it stale. Freshness is metadata separate from status. Rechecking and updating the result makes it current; switching without a result does not create one.
 - Closed runs and their snapshots/results are immutable. Exact lifecycle transitions remain unresolved.
 - First-class attempts, result history, and audit logs are deferred.
@@ -56,3 +56,7 @@ The MVP does not require an execution commit or case version in imported results
 The intended web flow supports case browsing, source and diffs, unpublished edits, explicit publication, run management, manual results, and imports. Drafts do not affect the published catalog or runs. Persistent drafts and previews remain scope questions.
 
 A common REST API with OpenAPI documentation should support the web UI, a thin CLI, and eventually a VS Code extension. Local validation may read files directly; the CLI must not write directly to the server database. Do not design the entire API before domain behavior exists.
+
+The intended run view is a shared checklist with fast pass marking, other statuses, optional details, and collapsible directory/file groups. Live updates use WebSockets. Source edit/add/delete actions submit to the repository's existing Git workflow. Deleted originals remain visible in runs with a deleted indicator, preserving snapshots/results. Drafts do not replace accepted run content. Exact race, membership, and deletion-freshness rules remain open.
+
+The formatter-like workflow is selected first. Online allocation is the default with explicit offline backup. No intake branch is required. See [product workflows](product-workflows.md) for lifecycle details and [roadmap](roadmap.md) for dependencies.

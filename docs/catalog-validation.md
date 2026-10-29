@@ -27,7 +27,7 @@ Requirement: callers must eventually be able to validate a selected set of files
 
 Discovery, document parsing, and catalog validation are separate functions internally. No selected-file public API is implemented yet. This preserves room to load changed documents independently and combine them with an accepted baseline/index.
 
-Local syntax checks can run on selected documents alone. Global uniqueness cannot: selected files may conflict with unchanged files. A future incremental operation must combine selected replacements and deletions with unchanged identity context from one consistent baseline, plus the permanent reservation ledger. Renames and deleted files must update that context. Report the scope of validation explicitly; checking a subset alone must never imply full-catalog validity. Exact baseline storage, revision tracking, and invalidation remain design decisions.
+Local syntax checks can run on selected documents alone. Global uniqueness cannot: selected files may conflict with unchanged files. A future incremental operation must combine selected replacements and deletions with unchanged identity context from one consistent baseline, plus allocation/history state required by configured policies. Retired-ID reuse is allowed by default; a permanent non-reuse ledger is not mandated. Renames and deleted files must update that context. Report the scope of validation explicitly; checking a subset alone must never imply full-catalog validity. Exact baseline storage, revision tracking, and invalidation remain design decisions.
 
 ## Known limits and later risks
 
@@ -44,4 +44,4 @@ Local syntax checks can run on selected documents alone. Global uniqueness canno
 
 Unix-only tests cover symlinks, dangling links, managed-path links, special files, and permission errors. The permission assertion explicitly skips when the process can bypass mode bits. Windows tests cover junctions and conditional symlink checks. Symlink assertions explicitly skip if the account lacks creation privileges; junction checks remain required and use built-in Windows PowerShell for setup.
 
-`.github/workflows/ci.yml` runs tests on native Windows and Linux runners and runs formatting/Clippy on Linux. No WSL or Docker is required locally. Linux execution is pending the first hosted run; cross-compilation alone is not evidence of filesystem behavior. The workflow needs a committed repository pushed to GitHub with Actions enabled. Private repositories may have runner-minute limits. No remote or push is configured by this increment.
+`.github/workflows/ci.yml` runs tests on native Windows and Linux runners and runs formatting/Clippy on Linux. No WSL or Docker is required locally. The initial [hosted workflow](https://github.com/EkaSe/qa-repo/actions/runs/40922647460) succeeded for commit 426133b. Subsequent changes need their own CI verification. Private repositories may have runner-minute limits.

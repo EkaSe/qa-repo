@@ -37,7 +37,7 @@ cargo clippy --all-targets -- -D warnings
 
 Add paired fixtures under `tests/fixtures/checklists/` or `tests/fixtures/identity/`, or editing triples under `tests/fixtures/editing/`. Each suite has a README.txt. Fixtures repeat with CRLF. Catalog filesystem tests use the test-only `tempfile` dependency for isolated directory trees.
 
-The GitHub Actions workflow runs `cargo test --locked` on Windows and Linux, plus formatting and Clippy on Linux. Linux checks are pending the first hosted run. Use `cargo test --locked -- --nocapture` to see explicitly skipped permission-sensitive assertions. Windows junction setup uses built-in Windows PowerShell; symlink creation may need Developer Mode or privileges. No WSL or Docker is needed. See [catalog validation](catalog-validation.md) for limits and the future selected-file validation requirement.
+The GitHub Actions workflow runs `cargo test --locked` on Windows and Linux, plus formatting and Clippy on Linux. Initial hosted CI succeeded for commit 426133b; later changes need fresh verification. Use `cargo test --locked -- --nocapture` to see explicitly skipped permission-sensitive assertions. Windows junction setup uses built-in Windows PowerShell; symlink creation may need Developer Mode or privileges. No WSL or Docker is needed. See [catalog validation](catalog-validation.md) for limits and the future selected-file validation requirement.
 
 ## Git conventions
 

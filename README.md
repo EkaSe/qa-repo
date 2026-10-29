@@ -19,6 +19,8 @@ Run `cargo test` to verify extraction, identity interpretation, and editing. Ext
 
 - [Product and scope](docs/product.md)
 - [Architecture and invariants](docs/architecture.md)
+- [Publication and shared-run workflows](docs/product-workflows.md)
+- [Current roadmap](docs/roadmap.md)
 - [Decision register](docs/decisions.md)
 - [Markdown format direction](docs/markdown-format.md)
 - [Catalog validation, subset roadmap, and known limits](docs/catalog-validation.md)

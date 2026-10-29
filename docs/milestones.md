@@ -1,5 +1,7 @@
 # Milestones
 
+The [current roadmap](roadmap.md) is the authoritative proposed sequence for future work, including formatter-first publication and live run editing. This file retains implementation history; the older candidate ordering below is superseded by the roadmap. See [product workflows](product-workflows.md) for agreed behavior versus open mechanisms.
+
 ## Bootstrap — authorized
 
 Scope: product and architecture context, explicit decision status, agent instructions, native Windows development notes, and local Git initialization. No application code, Cargo scaffold, remote repository, or infrastructure.
@@ -10,7 +12,7 @@ In-memory assignment of caller-supplied IDs to unassigned cases, with placeholde
 
 ## Managed-directory catalog validation — approved and implemented
 
-Read-only directory discovery and cross-file diagnostics, tested with temporary trees and this repository's catalog. Windows junction tests pass locally; ordinary symlink creation may require privileges. Unix tests and a Windows/Linux CI workflow are prepared, with Linux execution pending hosted CI. Selected-file validation is a future requirement; discovery and validation remain separated internally. See [catalog validation](catalog-validation.md) for scope and risks.
+Read-only directory discovery and cross-file diagnostics, tested with temporary trees and this repository's catalog. Initial Windows/Linux hosted CI succeeded for commit 426133b; local Windows symlink assertions remain privilege-dependent. Selected-file validation is a future requirement; discovery and validation remain separated internally. See [catalog validation](catalog-validation.md) for scope and risks.
 
 ## Validation CLI — approved and implemented
 
@@ -38,11 +40,13 @@ Proposed acceptance criteria:
 - Verify source preservation, malformed input, duplicates, traversal boundaries, and stable identity after file moves using unit and filesystem integration tests.
 - Run locally through native Cargo and PowerShell.
 
-Permanent deleted-ID reservation is not enforced by this stateless milestone. It needs a later approved history/identity design. Local validation alone does not establish publication validity or enforce branch protection.
+Identity history/allocation policy is not enforced by this stateless milestone. The original permanent non-reuse proposal is superseded by configurable retired-ID reuse, allowed by default. Local validation alone does not establish publication validity or enforce branch protection.
 
 This milestone comes first because publication, snapshots, and interfaces all depend on knowing what constitutes a valid catalog. It provides a small Rust learning increment without infrastructure.
 
 ## Later candidate increments — sequencing not approved
+
+Historical proposal only; use the current roadmap linked above. Online allocation can justify durable metadata/API work before runs, and WebSockets are required for shared-run delivery.
 
 1. Immutable local Git-state validation and consistent catalog acceptance, including invalid-head fallback.
 2. Identity reservation/versioning and in-process run/result invariants, with explicitly defined lifecycle and concurrency semantics.

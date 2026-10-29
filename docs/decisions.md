@@ -2,6 +2,19 @@
 
 This register distinguishes agreements from proposals. Documentation bootstrap does not approve application implementation.
 
+## Latest product decisions — supersede earlier assumptions
+
+- Implement the formatter-like workflow first: fit normal repository commits and PR/MR checks; no mandatory intake branch. Validation is read-only, while a future fix operation assigns IDs and edits files.
+- Online numeric allocation is the default; offline allocation is an explicit backup, not a silent fallback. Allocation algorithm, reservation storage, and retry semantics are not yet selected.
+- Reuse/reappearance of retired IDs is allowed by default and configurable. No explicit restoration or inferred semantic identity is required. Current-catalog duplicates remain forbidden. This supersedes the original permanent non-reuse rule.
+- Keep project metadata simple: settings, branch naming, published IDs and accepted commit, with reserved/retired records only as required. Housekeeping commands are deferred and cleanup/recycling policies are undecided.
+- Shared runs use a checklist-style UI with quick pass, other statuses, optional details, and collapsible file/directory groups. Initial all-cases run creation remains the current scope; custom selection is not implicitly approved.
+- Live shared-run updates require WebSockets. Polling-only UI delivery is superseded; polling Git for branch changes remains a separate possible synchronization mechanism.
+- Edit/add/delete original source from a run through the repository's Git workflow. After an originating edit is published and accepted, automatically update its row in the originating open run and stale any existing result. Other runs retain explicit adoption.
+- Deleted originals leave visible run rows with a deleted indicator, retaining snapshots/results. Closed-run immutability still applies. Auto-add membership, deletion freshness, and race handling need decisions.
+
+See [product workflows](product-workflows.md) and the [roadmap](roadmap.md). These are future behavior/design decisions, not authorization to implement all remaining features.
+
 ## Approved first implementation increment
 
 The developer authorized implementation of the ready subset: a checklist-extraction Rust library with tests. It accepts one Markdown string and returns checkbox items with source byte ranges and nearest-checkbox parent indices. It does not interpret IDs, validate publication, edit files, or traverse directories. The broader validator remains proposed.
@@ -29,11 +42,11 @@ Malformed, misplaced, multiple, and duplicate metadata produce blocking diagnost
 - Git authoritative for published cases; server authoritative for runs and results.
 - Rust backend and modular monolith; PostgreSQL preferred for server state; REST with OpenAPI preferred.
 - Separate branch HEAD and last valid published commit. Accept catalogs as units; retain the last valid catalog on failure.
-- Stable project-unique IDs, permanent reservation after deletion, source preservation, and historical snapshots.
+- Stable project-scoped IDs, configurable retired-ID reuse allowed by default, source preservation, and historical snapshots. Current catalog IDs remain unique.
 - New runs include all cases from one accepted catalog. Multiple open runs are allowed.
 - Four statuses; absence of a record represents no result. Freshness is independent metadata.
 - Explicit complete-result overwrite; atomic concurrent updates; immutable closed runs.
-- Explicit case-version switches in open runs preserve but stale existing results.
+- Explicit case-version switches preserve but stale results; accepted edits initiated from that run are automatically adopted there. Other runs remain pinned until explicit adoption.
 - Optimistic editing concurrency; report conflicts and require resolution. Automatic merge is unnecessary for the MVP.
 - Imports may create a run when runId is omitted; otherwise target an existing run. Atomicity is required under the selected policy.
 - Native Windows and PowerShell without WSL; Docker optional later.
@@ -41,7 +54,7 @@ Malformed, misplaced, multiple, and duplicate metadata produce blocking diagnost
 - English exclusively for communication, documentation, source, comments, commits, tests, and diagnostics. This replaces the handoff document's section 19 language instructions.
 - Initial documentation, agent instructions, and local Git initialization are authorized.
 - Outermost checkboxes automatically become cases inside the managed directory; nested checkboxes become steps. Checked and unchecked boxes have the same discovery meaning, independent of results.
-- Identity metadata uses HTML comments. New cases may omit metadata or use placeholders; permanent IDs are assigned by the system during publication.
+- Identity metadata uses HTML comments. Drafts may omit IDs or use placeholders; the future fix workflow supplies numeric IDs before publish checks, online by default with explicit offline backup.
 - Parsing continues through recoverable errors with location-based diagnostics. Malformed test metadata and invalid/duplicate permanent IDs prohibit publication of the complete catalog. Missing metadata on a new case or a deliberate placeholder is not an error.
 - Use pulldown-cmark as the Markdown parsing library. Consume its event stream and source ranges; QARepo remains responsible for case interpretation, identity metadata, diagnostics, and minimal source edits.
 - The first parser supports checklist cases only. Explicit long-case blocks are deferred to a later increment.
@@ -54,7 +67,7 @@ MVP imports need not include the executed Git commit or case version. Matching t
 
 - Initial audience and workflow are product hypotheses, not validated demand.
 - main is the initial assumed published branch, not a hard-coded requirement.
-- One service, polling, and possible Docker Compose deployment are initial directions.
+- One service and possible Docker Compose deployment are initial directions. Git polling is a proposed synchronization trigger; WebSockets are required for live shared runs.
 
 ## Proposals awaiting approval
 
@@ -74,7 +87,7 @@ Explicit blocks remain proposed for longer cases; checklist discovery and numeri
 - Repository connection/creation policy, publication workflow, provider integration, and exact-state validation.
 - Last-valid-reference storage, acceptance atomicity, and recovery.
 - Individual case-version identity: commit linkage, content hashes, or internal identity.
-- Permanent deleted-ID reservation and its authoritative recovery source.
+- Numeric allocation authority, reservation/retry/cleanup semantics, offline conflict handling, and metadata recovery under configurable reuse.
 - Unknown/out-of-run import IDs and exact conflict/atomicity semantics.
 - Run lifecycle transitions and concurrency mechanics for results, version switches, and closure.
 - Web/Git editing conflict presentation and persistence of drafts/previews.

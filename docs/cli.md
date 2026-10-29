@@ -11,7 +11,7 @@ cargo run --locked -- --help
 
 The command defaults to repository root `.` (the current working directory), managed directory `cases`, and human-readable output. Quote paths containing spaces. Only the full-directory `validate` command exists. There is no configuration-file loader, selected-file option, ID allocator, or publisher.
 
-Validation is read-only and uses the library's discovery and catalog checks. Unassigned cases and empty catalogs are allowed. Passing means these local checks found no errors; it does not establish accepted Git state, permanently reserved-ID validity, or publication eligibility.
+Validation is read-only and uses the library's discovery and catalog checks. Unassigned cases and empty catalogs are allowed. Passing means these local checks found no errors; it does not establish accepted Git state, allocation/history-policy validity, or publication eligibility.
 
 ## Why JSON
 
@@ -60,4 +60,4 @@ Usage/load errors contain `code`, `message`, `path`, and `path_scope`. Path and 
 
 `tests/cli.rs` launches the actual executable, verifies both output formats and exit codes, checks JSON decoding, Unicode columns, CRLF offsets, related duplicate locations, argument errors, and unchanged source. Library fixture sets remain independently extensible.
 
-CI runs both CLI formats against this repository's `cases/` directory on Windows and Linux. Linux execution still requires a hosted CI run; no remote is configured automatically.
+CI runs both CLI formats against this repository's `cases/` directory on Windows and Linux. The initial workflow for commit 426133b succeeded; later changes require fresh CI results.

@@ -9,7 +9,7 @@ Rust modular monolith, with PostgreSQL preferred for server-managed state. Keep 
 | Parsing and validation | Discover cases in the managed directory; preserve source and ranges; diagnose invalid content and duplicate IDs |
 | Repository integration | Read immutable Git states and integrate with existing repositories using standard Git where practical |
 | Publication and catalog | Validate and accept a complete catalog; track branch HEAD separately from the last valid published commit |
-| Identity and versions | Stable IDs, permanent deleted-ID reservations, and versions linked to authoritative content |
+| Identity and versions | Project-scoped IDs, allocation and configurable retired-ID reuse, and versions linked to authoritative content |
 | Runs and snapshots | Pin consistent case content, explicitly switch versions, and enforce lifecycle invariants |
 | Results and imports | Atomic writes/imports, explicit replacement, arbitrary details, and freshness tracking |
 | API and CLI | Expose shared operations without bypassing domain rules |
@@ -22,7 +22,7 @@ The published branch is initially assumed to be main. A changed Git state is val
 
 Recovery is a corrective commit or revert, never automatic history rewriting. Branch protection, restricted direct writes, required checks, and restricted bypass permissions are intended controls; exact provider integration remains unresolved. Prefer Git-native operations for core repository work and provider APIs where checks, permissions, PRs/MRs, or webhooks require them. Do not build custom Git hosting.
 
-Validation must bind to the exact state accepted. Storage and atomic advancement of the catalog/reference are not designed yet. Git-derived indexes must be rebuildable, but permanent identity reservations and acceptance metadata require an explicit recovery design; do not assume a checkout alone contains them.
+Validation must bind to the exact state accepted. Storage and atomic advancement of the catalog/reference are not designed yet. Git-derived indexes must be rebuildable, but allocation/reservation and acceptance metadata require an explicit recovery design; do not assume a checkout alone contains them. Prefer the repository's existing formatter/check/merge workflow; no intake branch is required.
 
 ## Editing concurrency
 
@@ -34,7 +34,7 @@ Retaining raw source, parsed structures, and source ranges separately is a promi
 
 PostgreSQL is preferred for transactions, uniqueness constraints, relational consistency, and concurrent updates. Potential entities include stable case identity, case versions, runs, pinned run cases, current results, and synchronization metadata. These are provisional concepts, not an approved schema. JSONB is a possible representation of result details. Git remains authoritative for published content.
 
-Initially favor one service, polling, and simple deployment. Docker Compose and filesystem artifact storage are possibilities when needed. Native Windows development must work without Docker or WSL. Defer Kubernetes, microservices, brokers, dedicated search, WebSockets, and external object storage.
+Initially favor one service and simple deployment. Polling Git is a possible synchronization trigger; WebSockets are required for live shared-run updates. REST writes plus revisioned notifications and reconnect/resync are proposed, not finalized. Docker Compose and filesystem artifact storage are possibilities when needed. Native Windows development must work without Docker or WSL. Defer Kubernetes, microservices, brokers, dedicated search, and external object storage.
 
 The MVP assumes trusted localhost development. Application authentication and authorization are deferred. Git permissions do not protect an HTTP API; deployment beyond localhost needs appropriate network/security controls. Store eventual repository credentials server-side with minimal permissions.
 
@@ -45,7 +45,7 @@ The MVP assumes trusted localhost development. Application authentication and au
 3. Each new run uses one consistent accepted catalog revision.
 4. Snapshots remain readable after source changes or deletion.
 5. IDs remain stable across moves and renames.
-6. Deleted IDs cannot be reused.
+6. Current catalog IDs are unique; retired-ID reappearance follows project policy, allowing reuse by default without explicit restoration.
 7. Unrelated repository content is outside case-specific validation.
 8. Editing one case does not silently rewrite unrelated Markdown.
 9. Concurrent edits do not silently overwrite each other.
@@ -60,5 +60,9 @@ The MVP assumes trusted localhost development. Application authentication and au
 - Malformed markers may silently remove cases from discovery.
 - The checked Git state may differ from the accepted state because of a race.
 - Failed synchronization may partially replace a valid catalog unless acceptance is atomic.
-- Rebuilding an index may lose permanent deleted-ID reservations without an authoritative recovery strategy.
+- Rebuilding an index may lose allocation/reservation state or historical policy context without an authoritative recovery strategy.
 - Concurrent result writes, version switches, and run closure may violate invariants unless coordinated atomically.
+
+## Early design constraints for run-originated editing
+
+Retain original source/ranges and exact editing bases for minimal Git changes. Persist an originating operation/run/case relationship when publication is implemented, rather than using source offsets as persistent identity. Accepted edits automatically update their originating open run; other runs remain pinned. Deleted rows stay visible with retained snapshots/results. Publication completion and run update must be retryable and must respect closure and intervening row/result changes. See [workflow design](product-workflows.md) for agreed behavior and unresolved mechanisms.
