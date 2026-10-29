@@ -33,6 +33,15 @@ Use `qarepo::read_catalog` with a temporary repository root and a relative manag
 
   Expected: Windows junction checks do not require symlink privileges. This is not proof against concurrent filesystem replacement or hard-link aliases.
 
-## Future subset checks
+## Selected-file checks
 
-Selected-file validation is planned, not implemented. A selected file may conflict with an unchanged file, so global validation will need consistent baseline identity context. Do not claim a subset-only syntax check establishes complete catalog validity.
+- [ ] Detect selected-file conflicts against unchanged files in either path order
+  - [ ] Create two temporary files sharing an ID; select the first file, then the second, in separate checks.
+  - [ ] Verify both selections report a duplicate anchored to the selected occurrence and reference the other file.
+
+- [ ] Refuse to ignore incomplete identity context
+  - [ ] Select a valid file while another managed file contains malformed test metadata.
+  - [ ] Verify validation reports a blocking context error rather than claiming uniqueness.
+  - [ ] Verify an unreadable or invalid-UTF-8 context document fails the load.
+
+The initial implementation scans the full current catalog. A cached baseline is future work. Missing/deleted selected paths are errors, not historical deletion operations. Do not claim a successful partial check establishes complete catalog validity.

@@ -5,11 +5,20 @@ Run from the repository root using native Cargo:
 ```powershell
 cargo run --locked -- validate
 cargo run --locked -- validate --managed-dir cases --format json
+cargo run --locked -- validate --mode publish --format json
 cargo run --locked -- validate --repo-root C:\path\to\repo --managed-dir tests/catalog --format human
 cargo run --locked -- --help
 ```
 
-The command defaults to repository root `.` (the current working directory), managed directory `cases`, and human-readable output. Quote paths containing spaces. There is no configuration-file loader, ID allocator, or publisher.
+The command defaults to repository root `.` (the current working directory), managed directory `cases`, draft validation, and human-readable output. Quote paths containing spaces. There is no configuration-file loader, ID allocator, or publisher.
+
+## Draft and publish modes
+
+`--mode draft` is the default and permits missing comments or `<!-- test -->` placeholders. `--mode publish` adds a `missing_id` error for each unassigned case in scope, pointing to its placeholder or checkbox marker. Steps never require independent IDs. Malformed identities remain syntax errors rather than being relabeled as missing IDs. Existing syntax, placement, and duplicate checks apply in both modes. Neither mode edits files or allocates IDs.
+
+For partial publish checks, only selected cases require complete IDs; unassigned context cases do not block that selection. Full publish checks require IDs in every case. Use full-directory publish validation for a required completeness gate, not a selected-only check.
+
+Publish mode currently enforces local content rules only. It does not verify accepted Git state, online reservations, published-ID history, or the configured reuse policy. These future checks must be added before claiming end-to-end publication eligibility. Empty/documentation-only catalogs remain allowed.
 
 ## Selected files
 
@@ -54,6 +63,7 @@ Top-level fields:
 | schema_version | Integer `2`; breaking report changes require a new version |
 | command | `validate` |
 | scope | `managed_directory` or `selected_files`; never implies publication validation |
+| mode | `draft` or `publish`; null for an invalid mode argument |
 | selected_files | Sorted managed-relative selected paths, or null for a full-directory report |
 | validation_context | Source `working_tree` and number of unselected files read; available after successful loading |
 | status | `valid`, `invalid` (semantic diagnostics), or `error` (usage/load failure) |
@@ -61,7 +71,7 @@ Top-level fields:
 | diagnostics | Array of blocking semantic diagnostics |
 | errors | Array of usage/load errors; empty after a complete load |
 
-Each diagnostic contains `code`, `severity` (`error`), `message`, `location`, `related_locations`, and `context`. Codes are `malformed_metadata`, `misplaced_metadata`, `multiple_metadata`, and `duplicate_id`. Cross-file duplicates provide another occurrence as a related location. Consumers should use codes rather than compare message text.
+Each diagnostic contains `code`, `severity` (`error`), `message`, `location`, `related_locations`, and `context`. Codes are `malformed_metadata`, `misplaced_metadata`, `multiple_metadata`, `duplicate_id`, and `missing_id`. Cross-file duplicates provide another occurrence as a related location. Consumers should use codes rather than compare message text.
 
 Each location contains:
 

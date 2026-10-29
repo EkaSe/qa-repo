@@ -21,6 +21,8 @@ Each document retains original UTF-8 source and its parsed representation. Inval
 
 An empty catalog is allowed at this level. No files are modified. An empty diagnostics list is not publication approval: project history, reserved IDs, and immutable Git state are still outside this implementation.
 
+Loads default to `ValidationMode::Draft`. Call `catalog.validate(ValidationMode::Publish)` to require assigned IDs within the existing scope. Missing-ID diagnostics are policy-level catalog errors, separate from source parsing. Applying a mode repeatedly does not accumulate errors; switching back to draft removes completeness errors without hiding syntax/duplicate diagnostics. Per-document candidates remain unchanged. These are local rules, not historical policy or accepted-commit validation.
+
 ## Selected-file validation
 
 Requirement: callers must eventually be able to validate a selected set of files without parsing the whole managed directory on every operation.

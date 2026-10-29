@@ -18,6 +18,10 @@ Read-only directory discovery and cross-file diagnostics, tested with temporary 
 
 Read-only full-directory validation with human-readable and JSON output, file/case counts, path and source locations, and exit codes for valid, invalid, or failed loads. Executable integration tests and both-format self-catalog CI checks are included. No selected-file mode, ID allocation, or publication behavior is added. See [CLI documentation](cli.md).
 
+## Selected files and validation modes — approved and implemented
+
+Repeatable managed-relative file selection validates against full current working-tree identity context, with explicit partial scope and context-error labeling. Draft/publish local policy separates editable placeholders from ID-complete content. JSON schema version 2 reports scope, mode, selected paths, and context. Tests cover cross-file order, malformed/unreadable context, invalid paths, repeated policy application, and both output formats. Publish mode does not check ID history/reservations or accepted Git state.
+
 ## Earlier first-milestone proposal — historical scope
 
 Document-level identity parsing is implemented: numeric IDs, an empty test-comment placeholder, opening-line ownership, source ranges, recoverable diagnostics, and document-local duplicate checks. Minimal in-memory source editing is also implemented. ID allocation, filesystem writes, and publication remain deferred.

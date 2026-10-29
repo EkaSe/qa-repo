@@ -12,9 +12,12 @@ The Rust library extracts checklist cases, interprets numeric identity comments,
 cargo run --locked -- validate
 cargo run --locked -- validate --format json
 cargo run --locked -- validate --file parser/discovery.md --format json
+cargo run --locked -- validate --mode publish --format json
 ```
 
 Run `cargo test` to verify extraction, identity interpretation, and editing. Extend fixtures under `tests/fixtures/checklists/`, `tests/fixtures/identity/`, and `tests/fixtures/editing/`; each directory has a README.txt explaining its format.
+
+Draft mode is the default. Publish mode requires numeric IDs; our catalog currently has unassigned cases, so it intentionally fails that completeness check until IDs are supplied. Selected-file checks still read the full catalog for identity context and do not imply full-catalog validity. See the CLI documentation for report version 2 and the limits of local publish checks.
 
 ## Documentation
 

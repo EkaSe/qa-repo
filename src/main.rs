@@ -7,19 +7,20 @@ use std::{
 };
 
 use qarepo::{
-    Catalog, CatalogDiagnosticKind, CatalogReadErrorKind, DiagnosticKind, Identity,
+    Catalog, CatalogDiagnosticKind, CatalogReadErrorKind, DiagnosticKind, Identity, ValidationMode,
     ValidationScope, read_catalog, read_selected_catalog,
 };
 use serde_json::{Value, json};
 
 const HELP: &str = "QARepo read-only catalog validation
 
-Usage: qarepo validate [--repo-root PATH] [--managed-dir PATH] [--file PATH ...] [--format human|json]
+Usage: qarepo validate [--repo-root PATH] [--managed-dir PATH] [--file PATH ...] [--mode draft|publish] [--format human|json]
 
-Defaults: --repo-root . --managed-dir cases --format human
+Defaults: --repo-root . --managed-dir cases --mode draft --format human
 Exit codes: 0 valid, 1 validation errors, 2 usage/load/output errors.
 --file paths are managed-relative; the full catalog is still read for identity context.
 Local checks do not establish publication or reserved ID history validity.
+Publish mode requires IDs; draft mode permits placeholders.
 Use --help for this message.";
 
 struct Options {
@@ -27,6 +28,7 @@ struct Options {
     managed: PathBuf,
     json: bool,
     files: Vec<PathBuf>,
+    mode: ValidationMode,
 }
 
 fn main() -> ExitCode {
@@ -40,6 +42,15 @@ fn main() -> ExitCode {
     let json_requested = args
         .windows(2)
         .any(|pair| pair[0] == "--format" && pair[1] == "json");
+    let requested_mode = args
+        .windows(2)
+        .find(|pair| pair[0] == "--mode")
+        .map(|pair| match pair[1].to_str() {
+            Some("draft") => Some(ValidationMode::Draft),
+            Some("publish") => Some(ValidationMode::Publish),
+            _ => None,
+        })
+        .unwrap_or(Some(ValidationMode::Draft));
     let options = match parse_args(&args) {
         Ok(options) => options,
         Err(message) => {
@@ -53,6 +64,7 @@ fn main() -> ExitCode {
                 } else {
                     "managed_directory"
                 },
+                requested_mode,
             );
         }
     };
@@ -66,7 +78,7 @@ fn main() -> ExitCode {
     } else {
         read_selected_catalog(&options.root, &options.managed, &options.files)
     };
-    let catalog = match loaded {
+    let mut catalog = match loaded {
         Ok(catalog) => catalog,
         Err(error) => {
             let code = match error.kind {
@@ -83,9 +95,11 @@ fn main() -> ExitCode {
                 &error.to_string(),
                 Some(&error.path),
                 scope,
+                Some(options.mode),
             );
         }
     };
+    catalog.validate(options.mode);
     let report = catalog_report(&catalog);
     let exit = if catalog.diagnostics.is_empty() { 0 } else { 1 };
     if options.json {
@@ -108,6 +122,7 @@ fn parse_args(args: &[OsString]) -> Result<Options, String> {
         managed: PathBuf::from("cases"),
         json: false,
         files: Vec::new(),
+        mode: ValidationMode::Draft,
     };
     let mut seen = Vec::new();
     let mut args = args[1..].iter();
@@ -115,7 +130,7 @@ fn parse_args(args: &[OsString]) -> Result<Options, String> {
         let flag = flag.to_str().ok_or("Option names must be valid Unicode")?;
         if !matches!(
             flag,
-            "--repo-root" | "--managed-dir" | "--format" | "--file"
+            "--repo-root" | "--managed-dir" | "--format" | "--file" | "--mode"
         ) {
             return Err(format!("Unknown option: {flag}"));
         }
@@ -131,6 +146,13 @@ fn parse_args(args: &[OsString]) -> Result<Options, String> {
             "--repo-root" => options.root = PathBuf::from(value),
             "--managed-dir" => options.managed = PathBuf::from(value),
             "--file" => options.files.push(PathBuf::from(value)),
+            "--mode" => {
+                options.mode = match value.to_str() {
+                    Some("draft") => ValidationMode::Draft,
+                    Some("publish") => ValidationMode::Publish,
+                    _ => return Err("Mode must be draft or publish".into()),
+                }
+            }
             "--format" => {
                 options.json = match value.to_str() {
                     Some("human") => false,
@@ -161,6 +183,7 @@ fn catalog_report(catalog: &Catalog) -> Value {
             .expect("Diagnostic belongs to a loaded document");
         let (code, message, related) = match &diagnostic.kind {
             CatalogDiagnosticKind::Document(kind) => (diagnostic_code(*kind), kind.message().to_owned(), Vec::new()),
+            CatalogDiagnosticKind::MissingId => ("missing_id", "Publish mode requires an assigned numeric ID for every selected case".to_owned(), Vec::new()),
             CatalogDiagnosticKind::DuplicateId { id, first_path, first_range } => {
                 let first = catalog.documents.iter().find(|document| &document.path == first_path).unwrap();
                 ("duplicate_id", format!("Test ID {id} is already used in another document"),
@@ -175,6 +198,7 @@ fn catalog_report(catalog: &Catalog) -> Value {
     }).collect();
     json!({
         "schema_version": 2, "command": "validate",
+        "mode": mode_name(catalog.mode),
         "scope": if matches!(catalog.scope, ValidationScope::ManagedDirectory) { "managed_directory" } else { "selected_files" },
         "selected_files": match &catalog.scope { ValidationScope::ManagedDirectory => None, ValidationScope::SelectedFiles(paths) => Some(paths.iter().map(|path| display_path(path)).collect::<Vec<_>>()) },
         "validation_context": { "source": "working_tree", "files": catalog.documents.len() - selected.len() },
@@ -224,6 +248,9 @@ fn location(path: &Path, source: &str, range: std::ops::Range<usize>) -> Value {
 
 fn human_report(report: &Value) -> String {
     let mut output = String::new();
+    if report["mode"] == "publish" {
+        output.push_str("Publish-mode local checks; ID history/reservations and immutable Git state are not checked.\n");
+    }
     if report["scope"] == "selected_files" {
         output.push_str(&format!("Selected-file validation; {} unselected files read for identity context. This is not full-catalog validation.\n", report["validation_context"]["files"]));
     }
@@ -274,16 +301,25 @@ fn display_path(path: &Path) -> String {
         .join("/")
 }
 
+fn mode_name(mode: ValidationMode) -> &'static str {
+    match mode {
+        ValidationMode::Draft => "draft",
+        ValidationMode::Publish => "publish",
+    }
+}
+
 fn emit_error(
     json_output: bool,
     code: &str,
     message: &str,
     path: Option<&Path>,
     scope: &str,
+    mode: Option<ValidationMode>,
 ) -> ExitCode {
     if json_output {
         let report = json!({
             "schema_version": 2, "command": "validate", "scope": scope, "status": "error",
+            "mode": mode.map(mode_name),
             "summary": null, "diagnostics": [],
             "errors": [{ "code": code, "message": message,
                 "path": path.map(|path| path.to_string_lossy()), "path_scope": if path.is_some() { Some(if code == "invalid_selection" { "managed_directory" } else { "filesystem" }) } else { None } }],

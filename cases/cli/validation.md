@@ -28,4 +28,17 @@ Run commands from the repository root. See the [CLI contract](../../docs/cli.md)
   - [ ] Repeat with JSON output and verify status error, null summary, and an io_error entry.
   - [ ] Supply an unknown option with `--format json`; verify valid JSON with usage_error and exit code 2.
 
-These commands validate current local content only. They do not execute tests, check permanent deleted-ID reservations, validate a selected subset, or publish Git content.
+## Selection and completeness
+
+- [ ] Report selected-file scope without claiming whole-catalog validity
+  - [ ] Run `cargo run --locked -- validate --file parser/discovery.md --format json`.
+  - [ ] Verify scope is selected_files and summary counts include only that document.
+  - [ ] Verify validation_context reports the unselected documents read for identity context.
+
+- [ ] Distinguish draft content from locally publish-ready content
+  - [ ] Validate a temporary catalog containing a numeric-ID case, a placeholder, a case without a comment, and a nested step.
+  - [ ] Verify draft mode permits all unassigned cases.
+  - [ ] Verify publish mode returns missing_id errors only for the two unassigned cases, not the step.
+  - [ ] Verify syntax and duplicate errors remain errors in either mode and no files change.
+
+These commands validate current local content only. They do not execute tests, check ID allocation/history policies, or publish Git content. Selected publish validation requires complete IDs only within its selected scope.

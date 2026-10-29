@@ -5,7 +5,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use crate::{DiagnosticKind, ParsedDocument, parse_document};
+use crate::{DiagnosticKind, Identity, ParsedDocument, parse_document};
 
 #[derive(Debug)]
 pub struct CatalogDocument {
@@ -18,6 +18,7 @@ pub struct CatalogDocument {
 #[derive(Debug, PartialEq, Eq)]
 pub enum CatalogDiagnosticKind {
     Document(DiagnosticKind),
+    MissingId,
     DuplicateId {
         id: String,
         first_path: PathBuf,
@@ -38,6 +39,14 @@ pub struct Catalog {
     pub documents: Vec<CatalogDocument>,
     pub diagnostics: Vec<CatalogDiagnostic>,
     pub scope: ValidationScope,
+    pub mode: ValidationMode,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ValidationMode {
+    #[default]
+    Draft,
+    Publish,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -47,6 +56,38 @@ pub enum ValidationScope {
 }
 
 impl Catalog {
+    /// Apply local policy within this catalog's scope. No allocation/history or
+    /// immutable Git-state checks are performed. Reapplying a mode is safe.
+    pub fn validate(&mut self, mode: ValidationMode) {
+        self.diagnostics
+            .retain(|diagnostic| !matches!(diagnostic.kind, CatalogDiagnosticKind::MissingId));
+        self.mode = mode;
+        if mode == ValidationMode::Publish {
+            for document in &self.documents {
+                if !self.is_selected(&document.path) {
+                    continue;
+                }
+                for case in &document.parsed.cases {
+                    if case.identity == Identity::Unassigned {
+                        let range = case.comment_ranges.first().cloned().unwrap_or_else(|| {
+                            document.parsed.items[case.item_index].marker_range.clone()
+                        });
+                        self.diagnostics.push(CatalogDiagnostic {
+                            path: document.path.clone(),
+                            source_range: range,
+                            kind: CatalogDiagnosticKind::MissingId,
+                        });
+                    }
+                }
+            }
+        }
+        self.diagnostics.sort_by(|left, right| {
+            left.path
+                .cmp(&right.path)
+                .then(left.source_range.start.cmp(&right.source_range.start))
+        });
+    }
+
     /// All documents stay loaded as identity context even when not selected.
     pub fn is_selected(&self, path: &Path) -> bool {
         match &self.scope {
@@ -319,6 +360,7 @@ fn validate_documents(documents: Vec<CatalogDocument>) -> Catalog {
         documents,
         diagnostics,
         scope: ValidationScope::ManagedDirectory,
+        mode: ValidationMode::Draft,
     }
 }
 

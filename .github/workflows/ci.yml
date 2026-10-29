@@ -28,6 +28,8 @@ jobs:
         run: cargo +stable run --locked -- validate --managed-dir cases
       - name: Validate QARepo catalog as JSON
         run: cargo +stable run --locked -- validate --managed-dir cases --format json
+      - name: Validate a selected catalog file
+        run: cargo +stable run --locked -- validate --file parser/discovery.md --mode draft --format json
 
   quality:
     runs-on: ubuntu-latest
