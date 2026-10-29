@@ -34,7 +34,7 @@ fn valid_catalog_human_and_json_have_matching_counts_and_leave_files_unchanged()
     assert_eq!(json.status.code(), Some(0));
     assert!(json.stderr.is_empty());
     let report: Value = serde_json::from_slice(&json.stdout).unwrap();
-    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["schema_version"], 2);
     assert_eq!(report["status"], "valid");
     assert_eq!(report["scope"], "managed_directory");
     assert_eq!(
@@ -80,7 +80,7 @@ fn diagnostics_include_unicode_columns_crlf_byte_ranges_and_related_locations() 
     assert_eq!(human.status.code(), Some(1));
     let text = String::from_utf8(human.stdout).unwrap();
     assert!(text.contains("nested/b.md:2:"));
-    assert!(text.contains("First occurrence: a.md:1:"));
+    assert!(text.contains("Related occurrence: a.md:1:"));
     assert!(text.contains("[malformed_metadata]"));
 }
 

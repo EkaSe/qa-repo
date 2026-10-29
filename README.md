@@ -11,6 +11,7 @@ The Rust library extracts checklist cases, interprets numeric identity comments,
 ```powershell
 cargo run --locked -- validate
 cargo run --locked -- validate --format json
+cargo run --locked -- validate --file parser/discovery.md --format json
 ```
 
 Run `cargo test` to verify extraction, identity interpretation, and editing. Extend fixtures under `tests/fixtures/checklists/`, `tests/fixtures/identity/`, and `tests/fixtures/editing/`; each directory has a README.txt explaining its format.

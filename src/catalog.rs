@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     fmt, fs, io,
     ops::Range,
     path::{Component, Path, PathBuf},
@@ -37,11 +37,29 @@ pub struct CatalogDiagnostic {
 pub struct Catalog {
     pub documents: Vec<CatalogDocument>,
     pub diagnostics: Vec<CatalogDiagnostic>,
+    pub scope: ValidationScope,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ValidationScope {
+    ManagedDirectory,
+    SelectedFiles(Vec<PathBuf>),
+}
+
+impl Catalog {
+    /// All documents stay loaded as identity context even when not selected.
+    pub fn is_selected(&self, path: &Path) -> bool {
+        match &self.scope {
+            ValidationScope::ManagedDirectory => true,
+            ValidationScope::SelectedFiles(paths) => paths.iter().any(|selected| selected == path),
+        }
+    }
 }
 
 #[derive(Debug)]
 pub enum CatalogReadErrorKind {
     InvalidManagedDirectory,
+    InvalidSelection,
     LinkOrReparsePoint,
     UnsupportedFileType,
     NotDirectory,
@@ -67,6 +85,9 @@ impl fmt::Display for CatalogReadError {
                 "Only regular files and directories are permitted"
             }
             CatalogReadErrorKind::NotDirectory => "Expected a directory",
+            CatalogReadErrorKind::InvalidSelection => {
+                "Selection requires existing lowercase .md files with exact managed-relative paths, without parent traversal or repeated paths"
+            }
             CatalogReadErrorKind::Io(error) => {
                 return write!(f, "{}: {error}", self.path.display());
             }
@@ -139,6 +160,81 @@ pub fn read_catalog(
         });
     }
     Ok(validate_documents(documents))
+}
+
+/// Validate selected files using full current working-tree identity context.
+/// Reports selected errors/conflicts and blocking unselected metadata errors
+/// that could hide identities. Missing/deleted paths are not deletion operations.
+pub fn read_selected_catalog(
+    repository_root: &Path,
+    managed_directory: &Path,
+    files: &[PathBuf],
+) -> Result<Catalog, CatalogReadError> {
+    let mut selected = BTreeSet::new();
+    if files.is_empty() {
+        return Err(CatalogReadError {
+            path: managed_directory.to_owned(),
+            kind: CatalogReadErrorKind::InvalidSelection,
+        });
+    }
+    for path in files {
+        if path.components().next().is_none()
+            || path
+                .components()
+                .any(|component| !matches!(component, Component::Normal(_)))
+            || path.extension().is_none_or(|extension| extension != "md")
+            || !selected.insert(path.clone())
+        {
+            return Err(CatalogReadError {
+                path: path.clone(),
+                kind: CatalogReadErrorKind::InvalidSelection,
+            });
+        }
+    }
+    let mut catalog = read_catalog(repository_root, managed_directory)?;
+    for path in &selected {
+        if !catalog
+            .documents
+            .iter()
+            .any(|document| &document.path == path)
+        {
+            return Err(CatalogReadError {
+                path: path.clone(),
+                kind: CatalogReadErrorKind::InvalidSelection,
+            });
+        }
+    }
+    catalog.diagnostics = catalog
+        .diagnostics
+        .into_iter()
+        .filter_map(|mut diagnostic| {
+            if selected.contains(&diagnostic.path) {
+                return Some(diagnostic);
+            }
+            match &mut diagnostic.kind {
+                CatalogDiagnosticKind::DuplicateId {
+                    first_path,
+                    first_range,
+                    ..
+                } if selected.contains(first_path) => {
+                    std::mem::swap(&mut diagnostic.path, first_path);
+                    std::mem::swap(&mut diagnostic.source_range, first_range);
+                    Some(diagnostic)
+                }
+                CatalogDiagnosticKind::Document(kind) if *kind != DiagnosticKind::DuplicateId => {
+                    Some(diagnostic)
+                }
+                _ => None,
+            }
+        })
+        .collect();
+    catalog.diagnostics.sort_by(|left, right| {
+        left.path
+            .cmp(&right.path)
+            .then(left.source_range.start.cmp(&right.source_range.start))
+    });
+    catalog.scope = ValidationScope::SelectedFiles(selected.into_iter().collect());
+    Ok(catalog)
 }
 
 fn discover(root: &Path) -> Result<Vec<PathBuf>, CatalogReadError> {
@@ -222,6 +318,7 @@ fn validate_documents(documents: Vec<CatalogDocument>) -> Catalog {
     Catalog {
         documents,
         diagnostics,
+        scope: ValidationScope::ManagedDirectory,
     }
 }
 

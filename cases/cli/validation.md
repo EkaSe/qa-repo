@@ -11,7 +11,7 @@ Run commands from the repository root. See the [CLI contract](../../docs/cli.md)
 
 - [ ] Validate this catalog with machine-readable output
   - [ ] Run `cargo run --locked -- validate --format json` and parse stdout as JSON.
-  - [ ] Verify schema_version is 1, status is valid, and scope is managed_directory.
+  - [ ] Verify schema_version is 2, status is valid, and scope is managed_directory.
   - [ ] Verify summary counts match the human-readable command and both error arrays are empty.
 
   Cargo may print build messages on stderr. They are separate from the executable's report.

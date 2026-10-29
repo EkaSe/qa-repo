@@ -21,11 +21,13 @@ Each document retains original UTF-8 source and its parsed representation. Inval
 
 An empty catalog is allowed at this level. No files are modified. An empty diagnostics list is not publication approval: project history, reserved IDs, and immutable Git state are still outside this implementation.
 
-## Future validation of selected files
+## Selected-file validation
 
 Requirement: callers must eventually be able to validate a selected set of files without parsing the whole managed directory on every operation.
 
-Discovery, document parsing, and catalog validation are separate functions internally. No selected-file public API is implemented yet. This preserves room to load changed documents independently and combine them with an accepted baseline/index.
+`read_selected_catalog(root, managed_directory, files)` loads the full current catalog as context and reports selected-file conflicts and errors. Unselected malformed metadata blocks the check; unrelated duplicate conflicts are suppressed. The returned Catalog retains all source documents for diagnostic locations and explicitly identifies its selected scope. Selection paths must match existing discovered lowercase `.md` files exactly, with no parent traversal, duplicates, or absolute paths. The CLI exposes repeatable `--file` options. This first implementation is a usability feature, not a performance optimization.
+
+Discovery, document parsing, and catalog validation remain separate internally. A revision-bound baseline/index is still a future step; deleted paths cannot yet be supplied as change operations.
 
 Local syntax checks can run on selected documents alone. Global uniqueness cannot: selected files may conflict with unchanged files. A future incremental operation must combine selected replacements and deletions with unchanged identity context from one consistent baseline, plus allocation/history state required by configured policies. Retired-ID reuse is allowed by default; a permanent non-reuse ledger is not mandated. Renames and deleted files must update that context. Report the scope of validation explicitly; checking a subset alone must never imply full-catalog validity. Exact baseline storage, revision tracking, and invalidation remain design decisions.
 

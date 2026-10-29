@@ -9,7 +9,7 @@ mod catalog;
 mod editing;
 pub use catalog::{
     Catalog, CatalogDiagnostic, CatalogDiagnosticKind, CatalogDocument, CatalogReadError,
-    CatalogReadErrorKind, read_catalog,
+    CatalogReadErrorKind, ValidationScope, read_catalog, read_selected_catalog,
 };
 mod identity;
 pub use editing::{AssignId, EditError, assign_ids};

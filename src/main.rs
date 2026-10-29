@@ -7,23 +7,26 @@ use std::{
 };
 
 use qarepo::{
-    Catalog, CatalogDiagnosticKind, CatalogReadErrorKind, DiagnosticKind, Identity, read_catalog,
+    Catalog, CatalogDiagnosticKind, CatalogReadErrorKind, DiagnosticKind, Identity,
+    ValidationScope, read_catalog, read_selected_catalog,
 };
 use serde_json::{Value, json};
 
 const HELP: &str = "QARepo read-only catalog validation
 
-Usage: qarepo validate [--repo-root PATH] [--managed-dir PATH] [--format human|json]
+Usage: qarepo validate [--repo-root PATH] [--managed-dir PATH] [--file PATH ...] [--format human|json]
 
 Defaults: --repo-root . --managed-dir cases --format human
 Exit codes: 0 valid, 1 validation errors, 2 usage/load/output errors.
-This validates the full local managed directory, not publication or reserved ID history.
+--file paths are managed-relative; the full catalog is still read for identity context.
+Local checks do not establish publication or reserved ID history validity.
 Use --help for this message.";
 
 struct Options {
     root: PathBuf,
     managed: PathBuf,
     json: bool,
+    files: Vec<PathBuf>,
 }
 
 fn main() -> ExitCode {
@@ -39,19 +42,48 @@ fn main() -> ExitCode {
         .any(|pair| pair[0] == "--format" && pair[1] == "json");
     let options = match parse_args(&args) {
         Ok(options) => options,
-        Err(message) => return emit_error(json_requested, "usage_error", &message, None),
+        Err(message) => {
+            return emit_error(
+                json_requested,
+                "usage_error",
+                &message,
+                None,
+                if args.iter().any(|arg| arg == "--file") {
+                    "selected_files"
+                } else {
+                    "managed_directory"
+                },
+            );
+        }
     };
-    let catalog = match read_catalog(&options.root, &options.managed) {
+    let scope = if options.files.is_empty() {
+        "managed_directory"
+    } else {
+        "selected_files"
+    };
+    let loaded = if options.files.is_empty() {
+        read_catalog(&options.root, &options.managed)
+    } else {
+        read_selected_catalog(&options.root, &options.managed, &options.files)
+    };
+    let catalog = match loaded {
         Ok(catalog) => catalog,
         Err(error) => {
             let code = match error.kind {
                 CatalogReadErrorKind::InvalidManagedDirectory => "invalid_managed_directory",
+                CatalogReadErrorKind::InvalidSelection => "invalid_selection",
                 CatalogReadErrorKind::LinkOrReparsePoint => "link_or_reparse_point",
                 CatalogReadErrorKind::UnsupportedFileType => "unsupported_file_type",
                 CatalogReadErrorKind::NotDirectory => "not_directory",
                 CatalogReadErrorKind::Io(_) => "io_error",
             };
-            return emit_error(options.json, code, &error.to_string(), Some(&error.path));
+            return emit_error(
+                options.json,
+                code,
+                &error.to_string(),
+                Some(&error.path),
+                scope,
+            );
         }
     };
     let report = catalog_report(&catalog);
@@ -75,15 +107,19 @@ fn parse_args(args: &[OsString]) -> Result<Options, String> {
         root: PathBuf::from("."),
         managed: PathBuf::from("cases"),
         json: false,
+        files: Vec::new(),
     };
     let mut seen = Vec::new();
     let mut args = args[1..].iter();
     while let Some(flag) = args.next() {
         let flag = flag.to_str().ok_or("Option names must be valid Unicode")?;
-        if !matches!(flag, "--repo-root" | "--managed-dir" | "--format") {
+        if !matches!(
+            flag,
+            "--repo-root" | "--managed-dir" | "--format" | "--file"
+        ) {
             return Err(format!("Unknown option: {flag}"));
         }
-        if seen.contains(&flag) {
+        if flag != "--file" && seen.contains(&flag) {
             return Err(format!("Repeated option: {flag}"));
         }
         seen.push(flag);
@@ -94,6 +130,7 @@ fn parse_args(args: &[OsString]) -> Result<Options, String> {
         match flag {
             "--repo-root" => options.root = PathBuf::from(value),
             "--managed-dir" => options.managed = PathBuf::from(value),
+            "--file" => options.files.push(PathBuf::from(value)),
             "--format" => {
                 options.json = match value.to_str() {
                     Some("human") => false,
@@ -108,9 +145,15 @@ fn parse_args(args: &[OsString]) -> Result<Options, String> {
 }
 
 fn catalog_report(catalog: &Catalog) -> Value {
+    let selected: Vec<_> = catalog
+        .documents
+        .iter()
+        .filter(|document| catalog.is_selected(&document.path))
+        .collect();
     let cases = catalog
         .documents
         .iter()
+        .filter(|document| catalog.is_selected(&document.path))
         .flat_map(|document| &document.parsed.cases)
         .collect::<Vec<_>>();
     let diagnostics: Vec<_> = catalog.diagnostics.iter().map(|diagnostic| {
@@ -127,14 +170,17 @@ fn catalog_report(catalog: &Catalog) -> Value {
         json!({
             "code": code, "severity": "error", "message": message,
             "location": location(&document.path, &document.source, diagnostic.source_range.clone()),
-            "related_locations": related,
+            "related_locations": related, "context": !catalog.is_selected(&diagnostic.path),
         })
     }).collect();
     json!({
-        "schema_version": 1, "command": "validate", "scope": "managed_directory",
+        "schema_version": 2, "command": "validate",
+        "scope": if matches!(catalog.scope, ValidationScope::ManagedDirectory) { "managed_directory" } else { "selected_files" },
+        "selected_files": match &catalog.scope { ValidationScope::ManagedDirectory => None, ValidationScope::SelectedFiles(paths) => Some(paths.iter().map(|path| display_path(path)).collect::<Vec<_>>()) },
+        "validation_context": { "source": "working_tree", "files": catalog.documents.len() - selected.len() },
         "status": if diagnostics.is_empty() { "valid" } else { "invalid" },
         "summary": {
-            "files": catalog.documents.len(), "cases": cases.len(),
+            "files": selected.len(), "cases": cases.len(),
             "unassigned_cases": cases.iter().filter(|case| case.identity == Identity::Unassigned).count(),
         },
         "diagnostics": diagnostics, "errors": [],
@@ -169,7 +215,7 @@ fn location(path: &Path, source: &str, range: std::ops::Range<usize>) -> Value {
         }
     }
     json!({
-        "path": path.components().map(|component| component.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"),
+        "path": display_path(path),
         "path_scope": "managed_directory",
         "byte_range": { "start": range.start, "end": range.end },
         "line": line, "column": source[line_start..range.start].chars().count() + 1,
@@ -178,19 +224,27 @@ fn location(path: &Path, source: &str, range: std::ops::Range<usize>) -> Value {
 
 fn human_report(report: &Value) -> String {
     let mut output = String::new();
+    if report["scope"] == "selected_files" {
+        output.push_str(&format!("Selected-file validation; {} unselected files read for identity context. This is not full-catalog validation.\n", report["validation_context"]["files"]));
+    }
     for diagnostic in report["diagnostics"].as_array().unwrap() {
         let location = &diagnostic["location"];
         output.push_str(&format!(
-            "{}:{}:{}: error [{}]: {}\n",
+            "{}:{}:{}: {} [{}]: {}\n",
             location["path"].as_str().unwrap(),
             location["line"],
             location["column"],
+            if diagnostic["context"] == true {
+                "context error"
+            } else {
+                "error"
+            },
             diagnostic["code"].as_str().unwrap(),
             diagnostic["message"].as_str().unwrap()
         ));
         for related in diagnostic["related_locations"].as_array().unwrap() {
             output.push_str(&format!(
-                "  First occurrence: {}:{}:{}\n",
+                "  Related occurrence: {}:{}:{}\n",
                 related["path"].as_str().unwrap(),
                 related["line"],
                 related["column"]
@@ -213,13 +267,26 @@ fn human_report(report: &Value) -> String {
     output
 }
 
-fn emit_error(json_output: bool, code: &str, message: &str, path: Option<&Path>) -> ExitCode {
+fn display_path(path: &Path) -> String {
+    path.components()
+        .map(|component| component.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn emit_error(
+    json_output: bool,
+    code: &str,
+    message: &str,
+    path: Option<&Path>,
+    scope: &str,
+) -> ExitCode {
     if json_output {
         let report = json!({
-            "schema_version": 1, "command": "validate", "scope": "managed_directory", "status": "error",
+            "schema_version": 2, "command": "validate", "scope": scope, "status": "error",
             "summary": null, "diagnostics": [],
             "errors": [{ "code": code, "message": message,
-                "path": path.map(|path| path.to_string_lossy()), "path_scope": if path.is_some() { Some("filesystem") } else { None } }],
+                "path": path.map(|path| path.to_string_lossy()), "path_scope": if path.is_some() { Some(if code == "invalid_selection" { "managed_directory" } else { "filesystem" }) } else { None } }],
         });
         emit(
             &serde_json::to_vec_pretty(&report).expect("Report contains JSON values only"),

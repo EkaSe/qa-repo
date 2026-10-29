@@ -29,6 +29,8 @@ Malformed, misplaced, multiple, and duplicate metadata produce blocking diagnost
 
 ## Confirmed direction and behavior
 
+- Selected-file validation is implemented with full working-tree context scanning. Report selected errors and conflicts involving selected files; block on unreadable context or unselected metadata errors that can hide identities. Suppress unrelated duplicates. No incremental-performance or full-catalog-validity claim. Selection requires existing exact managed-relative Markdown paths. JSON reports use schema version 2 for new scope/context semantics.
+
 - A read-only `validate` CLI with human and versioned JSON output is approved and implemented. Defaults: repository root `.`, managed directory `cases`, human output. Exit codes: 0 local checks passed, 1 semantic diagnostics, 2 usage/load/output failure. JSON uses serde_json serialization, stable diagnostic codes, byte ranges, and human-oriented line/column locations. Reporting does not claim publication validity. See cli.md.
 
 - Managed-directory loading and catalog validation are approved and implemented: recursive exact-lowercase `.md` discovery, sorted relative paths, no link following (reject symlinks/reparse points and special files), and cross-file ID diagnostics. Read errors fail the load; semantic errors retain candidates with diagnostics. Test-only tempfile and a Windows/Linux GitHub Actions workflow are approved.

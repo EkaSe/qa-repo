@@ -15,6 +15,7 @@
 - Preserve existing user work. Do not overwrite unrelated changes.
 - Documentation, Git bootstrap, checklist extraction, numeric identity parsing, minimal ID source editing, catalog validation, Windows/Linux CI, and a read-only human/JSON validation CLI are authorized. ID allocation/reservation, file-write concurrency, server, schema, and UI require their remaining decisions and scope approval before implementation.
 - Direct user instructions and explicit subsequent approvals take precedence over this bootstrap status. Update the documentation when decisions change.
+- Selected-file validation and draft/publish validation modes (roadmap steps 1 and 2) are approved. Keep server-backed policies and immutable Git publication outside this increment.
 
 ## Implementation discipline
 

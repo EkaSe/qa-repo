@@ -9,7 +9,19 @@ cargo run --locked -- validate --repo-root C:\path\to\repo --managed-dir tests/c
 cargo run --locked -- --help
 ```
 
-The command defaults to repository root `.` (the current working directory), managed directory `cases`, and human-readable output. Quote paths containing spaces. Only the full-directory `validate` command exists. There is no configuration-file loader, selected-file option, ID allocator, or publisher.
+The command defaults to repository root `.` (the current working directory), managed directory `cases`, and human-readable output. Quote paths containing spaces. There is no configuration-file loader, ID allocator, or publisher.
+
+## Selected files
+
+```powershell
+cargo run --locked -- validate --file parser/discovery.md --file parser/identity.md --format json
+```
+
+Repeat `--file` for each existing lowercase `.md` file, using exact paths relative to the managed directory, not the repository. Empty, absolute, parent-traversing, missing/deleted, non-Markdown, and repeated paths are rejected with `invalid_selection` (exit 2). Paths are matched against discovered path spelling; Windows filesystem aliases are not silently resolved. No globbing or directory selectors are implemented.
+
+The entire catalog is still read and parsed for identity context. Selected errors and conflicts with other files are reported; duplicate errors wholly unrelated to the selection are omitted. Malformed/misplaced/multiple metadata in unselected files blocks validation because it can hide identity context. Such diagnostics carry `context: true` and human output labels them context errors. Read/link/UTF-8 errors anywhere in the context fail the operation. This is deliberately conservative, not incremental indexing.
+
+Selected-file summary counts include only selected files/cases. `validation_context.files` counts unselected files. Successful partial validation does not imply full-catalog validity. A duplicate is anchored to a selected occurrence even when it sorts before the other file; related locations are other occurrences, not necessarily the first in path order.
 
 Validation is read-only and uses the library's discovery and catalog checks. Unassigned cases and empty catalogs are allowed. Passing means these local checks found no errors; it does not establish accepted Git state, allocation/history-policy validity, or publication eligibility.
 
@@ -31,21 +43,25 @@ Human validation output lists diagnostics followed by file, case, unassigned-cas
 
 JSON emits exactly one report on stdout for validation, usage, and load results. A valid `--format json` pair is honored for usage errors even if another argument is invalid. Help is plain text. A broken output stream may prevent a report; the process returns 2 and attempts to describe that failure on stderr. Cargo's own build output is on stderr and is not part of the CLI report; execute the built binary directly if you require only application output.
 
-## JSON report version 1
+## JSON report version 2
+
+Version 2 adds selected-file scope and explicit context reporting. Consumers requiring version 1 must update before using this release.
 
 Top-level fields:
 
 | Field | Meaning |
 | --- | --- |
-| schema_version | Integer `1`; breaking report changes require a new version |
+| schema_version | Integer `2`; breaking report changes require a new version |
 | command | `validate` |
-| scope | `managed_directory`; never implies selected-file or publication validation |
+| scope | `managed_directory` or `selected_files`; never implies publication validation |
+| selected_files | Sorted managed-relative selected paths, or null for a full-directory report |
+| validation_context | Source `working_tree` and number of unselected files read; available after successful loading |
 | status | `valid`, `invalid` (semantic diagnostics), or `error` (usage/load failure) |
 | summary | `files`, `cases`, `unassigned_cases`; null if loading failed or arguments were invalid |
 | diagnostics | Array of blocking semantic diagnostics |
 | errors | Array of usage/load errors; empty after a complete load |
 
-Each diagnostic contains `code`, `severity` (`error`), `message`, `location`, and `related_locations`. Codes are `malformed_metadata`, `misplaced_metadata`, `multiple_metadata`, and `duplicate_id`. Cross-file duplicates provide the first occurrence as a related location. Consumers should use codes rather than compare message text.
+Each diagnostic contains `code`, `severity` (`error`), `message`, `location`, `related_locations`, and `context`. Codes are `malformed_metadata`, `misplaced_metadata`, `multiple_metadata`, and `duplicate_id`. Cross-file duplicates provide another occurrence as a related location. Consumers should use codes rather than compare message text.
 
 Each location contains:
 
@@ -54,7 +70,7 @@ Each location contains:
 - `byte_range`: zero-based UTF-8 byte offsets, with an exclusive end.
 - `line` and `column`: one-based; columns count Unicode scalar values, not UTF-8 bytes, UTF-16 units, or screen cells. A tab counts as one scalar. LF, CRLF, and bare CR delimit lines.
 
-Usage/load errors contain `code`, `message`, `path`, and `path_scope`. Path and scope are null for usage errors; load-error paths use native filesystem spelling and `filesystem` scope. Codes are `usage_error`, `invalid_managed_directory`, `link_or_reparse_point`, `unsupported_file_type`, `not_directory`, and `io_error`. OS-generated I/O messages are platform-specific. Non-Unicode filenames may be displayed lossily; byte ranges always refer to original UTF-8 document content.
+Usage/load errors contain `code`, `message`, `path`, and `path_scope`. Path and scope are null for usage errors. Most load-error paths use native filesystem spelling and `filesystem` scope; invalid selections use the caller-supplied managed-relative path and `managed_directory` scope. Codes include `usage_error`, `invalid_managed_directory`, `invalid_selection`, `link_or_reparse_point`, `unsupported_file_type`, `not_directory`, and `io_error`. OS-generated I/O messages are platform-specific. Non-Unicode filenames may be displayed lossily; byte ranges always refer to original UTF-8 document content.
 
 ## Tests and extension
 
