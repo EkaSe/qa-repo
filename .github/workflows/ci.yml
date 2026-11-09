@@ -24,12 +24,14 @@ jobs:
         run: rustup toolchain install stable --profile minimal
       - name: Test
         run: cargo +stable test --locked -- --nocapture
-      - name: Validate QARepo catalog
+      - name: Validate qar catalog
         run: cargo +stable run --locked -- validate --managed-dir cases
-      - name: Validate QARepo catalog as JSON
+      - name: Validate qar catalog as JSON
         run: cargo +stable run --locked -- validate --managed-dir cases --format json
       - name: Validate a selected catalog file
         run: cargo +stable run --locked -- validate --file parser/discovery.md --mode draft --format json
+      - name: Validate committed catalog
+        run: cargo +stable run --locked -- validate --revision HEAD --format json
 
   quality:
     runs-on: ubuntu-latest

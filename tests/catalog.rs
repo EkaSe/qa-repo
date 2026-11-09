@@ -1,4 +1,4 @@
-use qarepo::{CatalogDiagnosticKind, CatalogReadErrorKind, read_catalog};
+use qar::{CatalogDiagnosticKind, CatalogReadErrorKind, read_catalog};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -269,9 +269,9 @@ fn rejects_windows_junctions_including_managed_path_ancestors() {
     let link = repo.path().join("cases/junction");
     let output = std::process::Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-Command",
-            "$ErrorActionPreference = 'Stop'; New-Item -ItemType Junction -Path $env:QAREPO_TEST_LINK -Target $env:QAREPO_TEST_TARGET | Out-Null"])
-        .env("QAREPO_TEST_LINK", &link)
-        .env("QAREPO_TEST_TARGET", &target)
+            "$ErrorActionPreference = 'Stop'; New-Item -ItemType Junction -Path $env:QAR_TEST_LINK -Target $env:QAR_TEST_TARGET | Out-Null"])
+        .env("QAR_TEST_LINK", &link)
+        .env("QAR_TEST_TARGET", &target)
         .output()
         .unwrap();
     assert!(

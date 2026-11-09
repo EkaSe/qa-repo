@@ -1,4 +1,4 @@
-use qarepo::{CatalogDiagnosticKind, ValidationMode, read_catalog, read_selected_catalog};
+use qar::{CatalogDiagnosticKind, ValidationMode, read_catalog, read_selected_catalog};
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 use tempfile::{TempDir, tempdir};
@@ -102,11 +102,24 @@ fn complete_and_empty_catalogs_pass_local_publish_checks() {
 }
 
 #[test]
+fn html_attribute_text_cannot_satisfy_publish_identity_requirements() {
+    let repo = repo("- [ ] Case <span title=\"<!-- test id=104 -->\">information</span>");
+    let mut catalog = read_catalog(repo.path(), Path::new("cases")).unwrap();
+    assert!(catalog.diagnostics.is_empty());
+    catalog.validate(ValidationMode::Publish);
+    assert_eq!(catalog.diagnostics.len(), 1);
+    assert!(matches!(
+        catalog.diagnostics[0].kind,
+        CatalogDiagnosticKind::MissingId
+    ));
+}
+
+#[test]
 fn cli_modes_agree_on_exit_codes_and_machine_report() {
     let repo = repo("- [ ] New <!-- test -->");
     for (mode, exit) in [("draft", 0), ("publish", 1)] {
         for format in ["json", "human"] {
-            let output = Command::new(env!("CARGO_BIN_EXE_qarepo"))
+            let output = Command::new(env!("CARGO_BIN_EXE_qar"))
                 .args(["validate", "--repo-root"])
                 .arg(repo.path())
                 .args(["--mode", mode, "--format", format])
@@ -147,7 +160,7 @@ fn invalid_mode_and_missing_selection_are_structured_usage_or_load_errors() {
             Some("publish"),
         ),
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_qarepo"))
+        let output = Command::new(env!("CARGO_BIN_EXE_qar"))
             .args(["validate", "--repo-root"])
             .arg(repo.path())
             .args(arguments)

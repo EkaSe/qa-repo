@@ -1,4 +1,4 @@
-use qarepo::{AssignId, EditError, assign_ids, parse_document};
+use qar::{AssignId, EditError, assign_ids, parse_document};
 use std::{fs, path::Path};
 
 #[test]

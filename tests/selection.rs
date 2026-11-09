@@ -1,4 +1,4 @@
-use qarepo::{CatalogDiagnosticKind, CatalogReadErrorKind, read_selected_catalog};
+use qar::{CatalogDiagnosticKind, CatalogReadErrorKind, read_selected_catalog};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -85,7 +85,7 @@ fn cli_reports_selected_counts_scope_and_context_errors() {
     write(&repo, "nested/b.md", "- [ ] B");
     write(&repo, "context.md", "- [ ] Context");
     let output = || {
-        Command::new(env!("CARGO_BIN_EXE_qarepo"))
+        Command::new(env!("CARGO_BIN_EXE_qar"))
             .arg("validate")
             .arg("--repo-root")
             .arg(repo.path())

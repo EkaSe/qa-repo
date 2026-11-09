@@ -7,10 +7,14 @@ use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
 mod catalog;
 mod editing;
+mod filesystem;
+mod git;
 pub use catalog::{
-    Catalog, CatalogDiagnostic, CatalogDiagnosticKind, CatalogDocument, CatalogReadError,
-    CatalogReadErrorKind, ValidationMode, ValidationScope, read_catalog, read_selected_catalog,
+    Catalog, CatalogDiagnostic, CatalogDiagnosticKind, CatalogDocument, ValidationMode,
+    ValidationScope,
 };
+pub use filesystem::{CatalogReadError, CatalogReadErrorKind, read_catalog, read_selected_catalog};
+pub use git::{GitCatalog, GitReadError, GitReadErrorKind, read_git_catalog};
 mod identity;
 pub use editing::{AssignId, EditError, assign_ids};
 pub use identity::{

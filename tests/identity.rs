@@ -1,4 +1,4 @@
-use qarepo::{DiagnosticKind, Identity, parse_document};
+use qar::{DiagnosticKind, Identity, parse_document};
 use std::{fs, path::Path};
 
 #[test]
@@ -106,6 +106,22 @@ fn multiline_metadata_is_not_a_valid_opening_line_identity() {
             .iter()
             .any(|diagnostic| diagnostic.kind == DiagnosticKind::MalformedMetadata)
     );
+}
+
+#[test]
+fn html_attribute_exclusion_does_not_hide_actual_comments_in_html_blocks() {
+    let source = "<div title=\"<!-- test id=104 -->\">\n<!-- test id=105 -->\n</div>\n\n- [ ] Case <!-- test id=106 -->\n";
+    let parsed = parse_document(source);
+    assert_eq!(parsed.diagnostics.len(), 1);
+    assert_eq!(
+        parsed.diagnostics[0].kind,
+        DiagnosticKind::MisplacedMetadata
+    );
+    assert_eq!(
+        &source[parsed.diagnostics[0].source_range.clone()],
+        "<!-- test id=105 -->"
+    );
+    assert_eq!(parsed.cases[0].identity, Identity::Assigned("106".into()));
 }
 
 #[test]

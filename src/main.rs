@@ -6,19 +6,20 @@ use std::{
     process::ExitCode,
 };
 
-use qarepo::{
+use qar::{
     Catalog, CatalogDiagnosticKind, CatalogReadErrorKind, DiagnosticKind, Identity, ValidationMode,
-    ValidationScope, read_catalog, read_selected_catalog,
+    ValidationScope, read_catalog, read_git_catalog, read_selected_catalog,
 };
 use serde_json::{Value, json};
 
-const HELP: &str = "QARepo read-only catalog validation
+const HELP: &str = "qar read-only catalog validation
 
-Usage: qarepo validate [--repo-root PATH] [--managed-dir PATH] [--file PATH ...] [--mode draft|publish] [--format human|json]
+Usage: qar validate [--repo-root PATH] [--managed-dir PATH] [--revision REV] [--file PATH ...] [--mode draft|publish] [--format human|json]
 
 Defaults: --repo-root . --managed-dir cases --mode draft --format human
 Exit codes: 0 valid, 1 validation errors, 2 usage/load/output errors.
 --file paths are managed-relative; the full catalog is still read for identity context.
+--revision reads a local Git commit without checkout; cannot be combined with --file.
 Local checks do not establish publication or reserved ID history validity.
 Publish mode requires IDs; draft mode permits placeholders.
 Use --help for this message.";
@@ -29,6 +30,7 @@ struct Options {
     json: bool,
     files: Vec<PathBuf>,
     mode: ValidationMode,
+    revision: Option<String>,
 }
 
 fn main() -> ExitCode {
@@ -73,7 +75,25 @@ fn main() -> ExitCode {
     } else {
         "selected_files"
     };
-    let loaded = if options.files.is_empty() {
+    let mut commit_id = None;
+    let loaded = if let Some(revision) = &options.revision {
+        match read_git_catalog(&options.root, &options.managed, revision) {
+            Ok(snapshot) => {
+                commit_id = Some(snapshot.commit_id);
+                Ok(snapshot.catalog)
+            }
+            Err(error) => {
+                return emit_error(
+                    options.json,
+                    error.kind.code(),
+                    &error.to_string(),
+                    None,
+                    scope,
+                    Some(options.mode),
+                );
+            }
+        }
+    } else if options.files.is_empty() {
         read_catalog(&options.root, &options.managed)
     } else {
         read_selected_catalog(&options.root, &options.managed, &options.files)
@@ -100,7 +120,11 @@ fn main() -> ExitCode {
         }
     };
     catalog.validate(options.mode);
-    let report = catalog_report(&catalog);
+    let mut report = catalog_report(&catalog);
+    if let Some(commit_id) = commit_id {
+        report["validation_context"]["source"] = json!("git_commit");
+        report["validation_context"]["commit_id"] = json!(commit_id);
+    }
     let exit = if catalog.diagnostics.is_empty() { 0 } else { 1 };
     if options.json {
         emit(
@@ -123,6 +147,7 @@ fn parse_args(args: &[OsString]) -> Result<Options, String> {
         json: false,
         files: Vec::new(),
         mode: ValidationMode::Draft,
+        revision: None,
     };
     let mut seen = Vec::new();
     let mut args = args[1..].iter();
@@ -130,7 +155,7 @@ fn parse_args(args: &[OsString]) -> Result<Options, String> {
         let flag = flag.to_str().ok_or("Option names must be valid Unicode")?;
         if !matches!(
             flag,
-            "--repo-root" | "--managed-dir" | "--format" | "--file" | "--mode"
+            "--repo-root" | "--managed-dir" | "--format" | "--file" | "--mode" | "--revision"
         ) {
             return Err(format!("Unknown option: {flag}"));
         }
@@ -146,6 +171,14 @@ fn parse_args(args: &[OsString]) -> Result<Options, String> {
             "--repo-root" => options.root = PathBuf::from(value),
             "--managed-dir" => options.managed = PathBuf::from(value),
             "--file" => options.files.push(PathBuf::from(value)),
+            "--revision" => {
+                options.revision = Some(
+                    value
+                        .to_str()
+                        .ok_or("Revision must be valid Unicode")?
+                        .to_owned(),
+                )
+            }
             "--mode" => {
                 options.mode = match value.to_str() {
                     Some("draft") => ValidationMode::Draft,
@@ -162,6 +195,9 @@ fn parse_args(args: &[OsString]) -> Result<Options, String> {
             }
             _ => unreachable!(),
         }
+    }
+    if options.revision.is_some() && !options.files.is_empty() {
+        return Err("--revision cannot be combined with --file in this increment".into());
     }
     Ok(options)
 }
@@ -248,8 +284,14 @@ fn location(path: &Path, source: &str, range: std::ops::Range<usize>) -> Value {
 
 fn human_report(report: &Value) -> String {
     let mut output = String::new();
+    if report["validation_context"]["source"] == "git_commit" {
+        output.push_str(&format!(
+            "Git commit: {}\n",
+            report["validation_context"]["commit_id"].as_str().unwrap()
+        ));
+    }
     if report["mode"] == "publish" {
-        output.push_str("Publish-mode local checks; ID history/reservations and immutable Git state are not checked.\n");
+        output.push_str("Publish-mode local content checks; ID history/reservations and catalog acceptance are not checked.\n");
     }
     if report["scope"] == "selected_files" {
         output.push_str(&format!("Selected-file validation; {} unselected files read for identity context. This is not full-catalog validation.\n", report["validation_context"]["files"]));

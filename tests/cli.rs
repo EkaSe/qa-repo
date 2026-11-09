@@ -7,7 +7,7 @@ use std::{
 use tempfile::tempdir;
 
 fn run(root: &Path, arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_qarepo"))
+    Command::new(env!("CARGO_BIN_EXE_qar"))
         .arg("validate")
         .arg("--repo-root")
         .arg(root)
@@ -129,19 +129,21 @@ fn supports_custom_directory_help_and_rejects_unknown_format() {
     let output = run(root.path(), &["--format", "xml"]);
     assert_eq!(output.status.code(), Some(2));
     assert!(!output.stderr.is_empty());
-    let help = Command::new(env!("CARGO_BIN_EXE_qarepo"))
+    let help = Command::new(env!("CARGO_BIN_EXE_qar"))
         .arg("--help")
         .output()
         .unwrap();
     assert!(help.status.success());
-    assert!(String::from_utf8(help.stdout).unwrap().contains("Usage:"));
+    let help = String::from_utf8(help.stdout).unwrap();
+    assert!(help.starts_with("qar read-only catalog validation\n"));
+    assert!(help.contains("Usage: qar validate"));
 }
 
 #[test]
 fn defaults_to_current_repository_and_escapes_json_error_messages() {
     let root = tempdir().unwrap();
     fs::create_dir(root.path().join("cases")).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_qarepo"))
+    let output = Command::new(env!("CARGO_BIN_EXE_qar"))
         .current_dir(root.path())
         .args(["validate", "--format", "json"])
         .output()

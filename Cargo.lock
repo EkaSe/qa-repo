@@ -92,7 +92,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "qarepo"
+name = "qar"
 version = "0.1.0"
 dependencies = [
  "pulldown-cmark",

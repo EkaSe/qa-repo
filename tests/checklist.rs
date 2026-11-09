@@ -1,6 +1,6 @@
 use std::{fs, path::Path};
 
-use qarepo::parse_checklist;
+use qar::parse_checklist;
 
 /// Every .md fixture is automatically paired with an .expected file.
 #[test]
