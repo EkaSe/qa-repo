@@ -16,9 +16,9 @@ This is an in-memory operation, not an ID allocator or publisher. The caller mus
 
 Use [pulldown-cmark](https://docs.rs/pulldown-cmark/) for the first, checklist-only parser. Explicit long-case blocks are deferred.
 
-The library handles Markdown structure and exposes events with source ranges. QARepo tracks open list items to interpret cases and steps, recognizes identity metadata, and reports domain diagnostics. Keep original Markdown for minimal source edits rather than regenerating the document from parsing events.
+The library handles Markdown structure and exposes events with source ranges. qar tracks open list items to interpret cases and steps, recognizes identity metadata, and reports domain diagnostics. Keep original Markdown for minimal source edits rather than regenerating the document from parsing events.
 
-The selection favors source ranges and a small dependency footprint over a complete navigable tree. The tradeoff is explicit nesting bookkeeping in QARepo. The library uses pulldown-cmark 0.13.5 with default Cargo features disabled and only the task-list parsing option enabled. Cargo.lock records resolved dependencies.
+The selection favors source ranges and a small dependency footprint over a complete navigable tree. The tradeoff is explicit nesting bookkeeping in qar. The library uses pulldown-cmark 0.13.5 with default Cargo features disabled and only the task-list parsing option enabled. Cargo.lock records resolved dependencies.
 
 ## Implemented extraction API
 
@@ -41,6 +41,8 @@ Identity metadata uses case-sensitive HTML comments on the case's opening line, 
 Optional spaces/tabs are permitted inside comment delimiters and between `test` and `id=`. Spaces around `=` and extra fields are not accepted. Comments must fit on one physical line. Multiple test comments are errors even if identical. Misplaced metadata on steps or continuation lines invalidates the owning case; metadata outside cases produces a diagnostic.
 
 The scanner recognizes lowercase `test` followed by whitespace, a closing-comment hyphen, `=`, or end of input. Other comment names are unrelated documentation. Inline/fenced/indented code, escaped comment openings, and contents of ordinary comments are excluded. Recognition is intentionally bounded: arbitrary typos in the keyword are not guessed to be metadata.
+
+Metadata-looking text inside HTML tag attributes is excluded using Markdown HTML regions and quote-aware tag boundaries, including multiline attributes and CRLF event gaps. Actual comments between tags remain eligible for metadata diagnostics. Attribute text cannot supply a case ID or satisfy publish completeness. This boundary scanner does not render HTML or provide HTML sanitization.
 
 Unclosed test comments are diagnosed through the current line, then scanning continues. Checkbox extraction still follows pulldown-cmark: malformed HTML that hides subsequent Markdown may prevent some candidates from being discovered. Errors always block acceptance; recovery does not invent hidden cases. An empty diagnostics list is not publication approval: cross-file uniqueness, reserved IDs, and accepted Git state require later validation.
 

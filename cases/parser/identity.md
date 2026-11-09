@@ -1,6 +1,6 @@
 # Identity comments and diagnostics
 
-Use `qarepo::parse_document` for these checks; see the [catalog instructions](../README.md). Comments in fenced examples are input data, not identities for this catalog. All ranges refer to the exact input string. Diagnostics are blocking errors for future publication, but no publisher exists yet.
+Use `qar::parse_document` for these checks; see the [catalog instructions](../README.md). Comments in fenced examples are input data, not identities for this catalog. All ranges refer to the exact input string. Diagnostics are blocking errors for future publication, but no publisher exists yet.
 
 ## Assigned and unassigned identity
 

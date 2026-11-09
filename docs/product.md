@@ -2,7 +2,9 @@
 
 ## Purpose
 
-QARepo keeps test cases readable and editable as ordinary Markdown in a repository owned by the team. It adds discovery, validation, controlled publication, browsing, test runs, and combined execution results. Git is the source of truth for published cases; runs and results are centrally managed by the server. Ordinary editors, Git, scripts, and AI agents remain usable without QARepo.
+qar is a lightweight execution layer for Git-based test documentation. Teams keep ordinary Markdown, free-form explanations, code snippets, and their existing Git workflow; qar adds shared execution, real-time collaboration, and combined results from humans, automation, and AI agents. Git is the source of truth for published cases; runs and results are centrally managed by the server. Parsing, validation, and source editing support that execution workflow rather than making repository administration the main product.
+
+Implementation now prioritizes a thin shared-run workflow before online allocation and publication automation. Those capabilities remain planned; this change does not remove source validation, stable IDs, snapshots, or accepted-catalog guarantees. See the [roadmap](roadmap.md) for the proposed sequence and unresolved pilot setup decisions.
 
 The initial target is a technically proficient QA engineer or SDET in a small or medium engineering team using both manual and automated testing. This target and its value proposition are hypotheses, not validated market claims.
 
@@ -17,7 +19,7 @@ The initial target is a technically proficient QA engineer or SDET in a small or
 
 ## Repository ownership
 
-A connected QA repository may contain cases/, agents/, scripts/, test-data/, documentation, and arbitrary other content. The managed directory is configurable; cases/ is only an example. QARepo-specific semantic validation applies inside that directory, not to unrelated repository files. Git permissions and repository-wide checks may still apply everywhere. Validation scope and Git publication scope are distinct: one merge may change both managed and unrelated files.
+A connected QA repository may contain cases/, agents/, scripts/, test-data/, documentation, and arbitrary other content. The managed directory is configurable; cases/ is only an example. qar-specific semantic validation applies inside that directory, not to unrelated repository files. Git permissions and repository-wide checks may still apply everywhere. Validation scope and Git publication scope are distinct: one merge may change both managed and unrelated files.
 
 ## Case representation
 

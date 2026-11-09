@@ -1,6 +1,6 @@
 # ID source editing
 
-Call `qarepo::assign_ids` with the exact source string and `AssignId` requests. Case indexes refer to `parse_document(source).cases`; steps are excluded from these indexes. This API returns a new string and never writes files. See the [catalog instructions](../README.md).
+Call `qar::assign_ids` with the exact source string and `AssignId` requests. Case indexes refer to `parse_document(source).cases`; steps are excluded from these indexes. This API returns a new string and never writes files. See the [catalog instructions](../README.md).
 
 ## Missing metadata and placeholders
 

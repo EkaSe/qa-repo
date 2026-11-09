@@ -4,16 +4,18 @@ Status: agreed product direction and proposed technical design. These features a
 
 ## Formatter-like Git workflow — selected first
 
-QARepo must fit a repository's existing branches, reviews, and protected published branch. The published branch is configurable; main and master are examples.
+This is the selected publication-integration style, not the next implementation priority. The execution-first roadmap brings shared runs and results forward; allocation, fix automation, and source submission follow later. For the first slice, initial accepted catalog setup and supplying pilot IDs still need a bounded decision. Local draft and publish content modes are already implemented.
+
+qar must fit a repository's existing branches, reviews, and protected published branch. The published branch is configurable; main and master are examples.
 
 1. Authors edit checklists, retaining existing IDs and allowing new cases without metadata or with `<!-- test -->`.
 2. A future fix command assigns missing IDs and produces minimal Markdown changes for review. Online allocation is the default; offline allocation is an explicit backup mode, never a silent fallback.
 3. Authors commit and push using their repository's normal Git workflow.
 4. A read-only required publish check enforces syntax, complete IDs, uniqueness, and configured identity policies against the exact proposed Git state.
-5. The repository's existing controls govern merge/publication. QARepo does not require an intake branch or an additional manual publication ceremony.
-6. QARepo detects changes to the published branch, validates an exact commit, and updates the accepted catalog and metadata. Invalid content leaves the previous accepted catalog active.
+5. The repository's existing controls govern merge/publication. qar does not require an intake branch or an additional manual publication ceremony.
+6. qar detects changes to the published branch, validates an exact commit, and updates the accepted catalog and metadata. Invalid content leaves the previous accepted catalog active.
 
-Draft validation allows unassigned cases. Publish validation requires assigned IDs. Both must reject current-catalog duplicate IDs; an existing ID appearing in an edited published case is expected, not itself a conflict with the baseline. Currently only draft-style local validation exists.
+Draft validation allows unassigned cases. Publish validation requires assigned IDs. Both reject current-catalog duplicate IDs; an existing ID appearing in an edited published case is expected, not itself a conflict with the baseline. Both local modes are implemented; historical/server-backed publication checks remain future work.
 
 A later dedicated-QA-repository workflow may automate formatting and merge further. Shared intake-branch synchronization is not part of the selected first workflow. Optional editor tasks or bots may invoke fix without changing its explicit write semantics. Formatter integration must not rewrite unrelated repository content.
 

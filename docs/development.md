@@ -6,6 +6,8 @@ A Rust library and read-only validation CLI provide local catalog checks. Native
 
 Run `cargo run --locked -- validate` for human output or add `--format json` for structured output. See [CLI documentation](cli.md) for arguments, exit codes, and reporting guarantees.
 
+Git on PATH is required for `validate --revision` and `tests/git.rs`; ordinary working-file validation does not require it. Git tests use temporary local repositories, including a local bare clone, with no hosting account or network needed. See [Git reading](git-reading.md).
+
 Tools detected on 2026-10-25:
 
 | Tool | Reported version |

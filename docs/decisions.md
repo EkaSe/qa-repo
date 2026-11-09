@@ -4,6 +4,12 @@ This register distinguishes agreements from proposals. Documentation bootstrap d
 
 ## Latest product decisions — supersede earlier assumptions
 
+- Local immutable catalog reads through the installed Git CLI are approved and implemented. Resolve one commit, read the configured managed tree and raw Markdown blobs without checkout, return commit provenance, and reuse existing validation. Missing Git is an operational error, not a fallback to working files. No new dependency, network synchronization, publication acceptance, or Git writes are introduced. See [local Git reads](git-reading.md).
+
+- Rename the product, Rust package/library, and CLI executable to `qar` (short for QA repo). The existing checkout directory and GitHub repository URL remain unchanged; repository relocation is separate from the product rename.
+
+- Position qar as a lightweight execution layer for Git-based test documentation. Prioritize a thin shared-run UI/CLI/API workflow with live combined results before online allocation, formatter automation, or provider write integration. Those features remain planned; execution-first changes sequencing, not identity, source-preservation, or accepted-catalog invariants. Updated ordering and pilot setup proposals are in roadmap.md.
+
 - Implement the formatter-like workflow first: fit normal repository commits and PR/MR checks; no mandatory intake branch. Validation is read-only, while a future fix operation assigns IDs and edits files.
 - Online numeric allocation is the default; offline allocation is an explicit backup, not a silent fallback. Allocation algorithm, reservation storage, and retry semantics are not yet selected.
 - Reuse/reappearance of retired IDs is allowed by default and configurable. No explicit restoration or inferred semantic identity is required. Current-catalog duplicates remain forbidden. This supersedes the original permanent non-reuse rule.
@@ -36,7 +42,7 @@ Malformed, misplaced, multiple, and duplicate metadata produce blocking diagnost
 - A read-only `validate` CLI with human and versioned JSON output is approved and implemented. Defaults: repository root `.`, managed directory `cases`, human output. Exit codes: 0 local checks passed, 1 semantic diagnostics, 2 usage/load/output failure. JSON uses serde_json serialization, stable diagnostic codes, byte ranges, and human-oriented line/column locations. Reporting does not claim publication validity. See cli.md.
 
 - Managed-directory loading and catalog validation are approved and implemented: recursive exact-lowercase `.md` discovery, sorted relative paths, no link following (reject symlinks/reparse points and special files), and cross-file ID diagnostics. Read errors fail the load; semantic errors retain candidates with diagnostics. Test-only tempfile and a Windows/Linux GitHub Actions workflow are approved.
-- Selected-file validation is a future requirement. Keep discovery separate from parsing/global checks; selected-file syntax validation must not claim full-catalog validity without unchanged-file identity context and reservation history.
+- Cached/incremental selected-file validation remains a future requirement beyond the implemented full-context scan. Keep discovery separate from parsing/global checks; partial syntax validation must not claim full-catalog validity without unchanged-file identity context and required history.
 
 - Minimal source editing with caller-supplied numeric IDs is approved and implemented. Insert absent comments before trailing spaces/tabs (and terminal backslash hard breaks); insert the ID inside an existing placeholder without normalizing its whitespace. Existing IDs cannot be overwritten. Reject source diagnostics, invalid requests, and duplicate IDs in the result; reparse and verify structure/identities before returning a new string. ID generation and filesystem writes remain out of scope.
 
@@ -60,7 +66,7 @@ Malformed, misplaced, multiple, and duplicate metadata produce blocking diagnost
 - Outermost checkboxes automatically become cases inside the managed directory; nested checkboxes become steps. Checked and unchecked boxes have the same discovery meaning, independent of results.
 - Identity metadata uses HTML comments. Drafts may omit IDs or use placeholders; the future fix workflow supplies numeric IDs before publish checks, online by default with explicit offline backup.
 - Parsing continues through recoverable errors with location-based diagnostics. Malformed test metadata and invalid/duplicate permanent IDs prohibit publication of the complete catalog. Missing metadata on a new case or a deliberate placeholder is not an error.
-- Use pulldown-cmark as the Markdown parsing library. Consume its event stream and source ranges; QARepo remains responsible for case interpretation, identity metadata, diagnostics, and minimal source edits.
+- Use pulldown-cmark as the Markdown parsing library. Consume its event stream and source ranges; qar remains responsible for case interpretation, identity metadata, diagnostics, and minimal source edits.
 - The first parser supports checklist cases only. Explicit long-case blocks are deferred to a later increment.
 
 ## Accepted limitation

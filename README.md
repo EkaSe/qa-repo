@@ -1,8 +1,12 @@
-# QARepo
+# qar
 
-A repository-native test management system for humans, automation, and AI agents.
+qar is a lightweight execution layer for Git-based test documentation.
 
-Test cases are ordinary Markdown files in a user-owned Git repository. QARepo interprets only a configured test-case directory. Git is authoritative for published content; the server is authoritative for runs and results.
+The name is short for QA repo. Both the Rust crate and CLI executable are named `qar`.
+
+It lets you keep test cases as plain Markdown files, with all the flexibility of free-form text, code snippets, and Git versioning, while adding what Markdown alone can't provide: shared test runs for humans, automation, and AI agents, real-time collaboration, and automated test results in the same run.
+
+Test cases are ordinary Markdown files in a user-owned Git repository. qar interprets only a configured test-case directory. Git is authoritative for published content; the server is authoritative for runs and results.
 
 ## Project status
 
@@ -13,7 +17,10 @@ cargo run --locked -- validate
 cargo run --locked -- validate --format json
 cargo run --locked -- validate --file parser/discovery.md --format json
 cargo run --locked -- validate --mode publish --format json
+cargo run --locked -- validate --revision HEAD --format json
 ```
+
+To install the CLI locally, run `cargo install --locked --path .`, then use `qar validate`.
 
 Run `cargo test` to verify extraction, identity interpretation, and editing. Extend fixtures under `tests/fixtures/checklists/`, `tests/fixtures/identity/`, and `tests/fixtures/editing/`; each directory has a README.txt explaining its format.
 
@@ -29,6 +36,7 @@ Draft mode is the default. Publish mode requires numeric IDs; our catalog curren
 - [Markdown format direction](docs/markdown-format.md)
 - [Catalog validation, subset roadmap, and known limits](docs/catalog-validation.md)
 - [Validation CLI and JSON report](docs/cli.md)
+- [Local Git catalog reads](docs/git-reading.md)
 - [Proposed milestones](docs/milestones.md)
 - [Native Windows development](docs/development.md)
 - [Agent instructions](AGENTS.md)

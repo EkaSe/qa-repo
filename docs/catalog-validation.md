@@ -2,9 +2,11 @@
 
 ## Current API
 
+The filesystem adapter lives in `src/filesystem.rs`: it handles paths, discovery, link checks, UTF-8 reads, and load errors. `src/catalog.rs` handles catalog construction, identity checks, scope, and mode policy without accessing the filesystem. The internal `SourceDocument` input carries owned text and a unique managed-relative path; `parse_catalog` sorts inputs, parses them, and applies catalog checks. The [Git reader](git-reading.md) supplies the same input from committed blobs without a checkout. No generic provider trait is needed; existing filesystem loading APIs remain unchanged.
+
 ```rust
 use std::path::Path;
-use qarepo::read_catalog;
+use qar::read_catalog;
 
 let catalog = read_catalog(Path::new("."), Path::new("cases"))
     .expect("The complete catalog must be readable");
@@ -19,7 +21,7 @@ Files are sorted by relative native `PathBuf` order. This is deterministic for a
 
 Each document retains original UTF-8 source and its parsed representation. Invalid UTF-8 or filesystem errors fail the whole load without returning a partial catalog. Semantic errors return a catalog with blocking diagnostics, including document errors and cross-file duplicate IDs. Cross-file duplicates identify the earlier path and ID range as well as the later occurrence. Per-document identities remain document-local; inspect catalog diagnostics rather than interpreting an Assigned value as globally unique.
 
-An empty catalog is allowed at this level. No files are modified. An empty diagnostics list is not publication approval: project history, reserved IDs, and immutable Git state are still outside this implementation.
+An empty catalog is allowed at this level. No files are modified. An empty diagnostics list is not publication approval: project history, reserved IDs, and server acceptance remain outside this implementation. The filesystem loader does not provide an immutable snapshot; use the Git reader for exact committed input.
 
 Loads default to `ValidationMode::Draft`. Call `catalog.validate(ValidationMode::Publish)` to require assigned IDs within the existing scope. Missing-ID diagnostics are policy-level catalog errors, separate from source parsing. Applying a mode repeatedly does not accumulate errors; switching back to draft removes completeness errors without hiding syntax/duplicate diagnostics. Per-document candidates remain unchanged. These are local rules, not historical policy or accepted-commit validation.
 

@@ -14,6 +14,8 @@ The command defaults to repository root `.` (the current working directory), man
 
 ## Draft and publish modes
 
+Use `--revision REV` to read a local Git commit instead of working files. The installed Git CLI is required only for this option. Human output includes the resolved commit; JSON adds `validation_context.source: "git_commit"` and `validation_context.commit_id` to schema 2. Without this option the source remains `working_tree`. Git reads cannot currently be combined with `--file`. See [local Git reads](git-reading.md) for errors, supported entries, and limitations.
+
 `--mode draft` is the default and permits missing comments or `<!-- test -->` placeholders. `--mode publish` adds a `missing_id` error for each unassigned case in scope, pointing to its placeholder or checkbox marker. Steps never require independent IDs. Malformed identities remain syntax errors rather than being relabeled as missing IDs. Existing syntax, placement, and duplicate checks apply in both modes. Neither mode edits files or allocates IDs.
 
 For partial publish checks, only selected cases require complete IDs; unassigned context cases do not block that selection. Full publish checks require IDs in every case. Use full-directory publish validation for a required completeness gate, not a selected-only check.

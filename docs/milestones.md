@@ -1,6 +1,6 @@
 # Milestones
 
-The [current roadmap](roadmap.md) is the authoritative proposed sequence for future work, including formatter-first publication and live run editing. This file retains implementation history; the older candidate ordering below is superseded by the roadmap. See [product workflows](product-workflows.md) for agreed behavior versus open mechanisms.
+The [current roadmap](roadmap.md) is the authoritative proposed sequence for future work. It prioritizes shared execution before formatter automation and source editing, while preserving the formatter-like publication design. This file retains implementation history; older candidate ordering below is superseded by the roadmap. See [product workflows](product-workflows.md) for agreed behavior versus open mechanisms.
 
 ## Bootstrap — authorized
 
@@ -21,6 +21,10 @@ Read-only full-directory validation with human-readable and JSON output, file/ca
 ## Selected files and validation modes — approved and implemented
 
 Repeatable managed-relative file selection validates against full current working-tree identity context, with explicit partial scope and context-error labeling. Draft/publish local policy separates editable placeholders from ID-complete content. JSON schema version 2 reports scope, mode, selected paths, and context. Tests cover cross-file order, malformed/unreadable context, invalid paths, repeated policy application, and both output formats. Publish mode does not check ID history/reservations or accepted Git state.
+
+## Local immutable Git reads — approved and implemented
+
+Installed Git CLI, local commit resolution, managed-tree discovery, raw blob loading, and `validate --revision` with commit provenance. Existing content rules apply without accepting/publishing a catalog. Tests cover exact revision/source preservation, dirty working state, bare repositories, invalid input and unsupported entries, and missing Git. Remote operations, Git subset selection, and service acceptance remain deferred. See [Git reading](git-reading.md).
 
 ## Earlier first-milestone proposal — historical scope
 

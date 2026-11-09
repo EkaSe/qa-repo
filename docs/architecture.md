@@ -28,7 +28,9 @@ Validation must bind to the exact state accepted. Storage and atomic advancement
 
 Track the base version of an edit and compare it with the current published version before publication. If it changed, report a conflict and relevant differences and require explicit resolution. Automatic merging is not required. Validation and publication must also protect against races after the comparison.
 
-Retaining raw source, parsed structures, and source ranges separately is a promising direction, not an approved parser implementation. Avoid whole-file AST round trips that normalize unrelated Markdown.
+The implemented parser retains raw source, parsed structures, and source ranges separately. Avoid whole-file AST round trips that normalize unrelated Markdown. Filesystem acquisition is isolated from source-independent catalog construction so the Git reader reuses the same parsing/validation pipeline without introducing a provider trait hierarchy.
+
+The local Git reader now reuses that pipeline: `read_git_catalog` returns a resolved commit ID plus a catalog from raw blobs. The CLI exposes it through `--revision`. This establishes source consistency for the read, not server acceptance or publication eligibility. See [Git reading](git-reading.md).
 
 ## Persistence and deployment
 

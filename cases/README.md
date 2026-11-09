@@ -1,8 +1,8 @@
-# QARepo test catalog
+# qar test catalog
 
-This is the managed directory for testing QARepo against its own repository. Load it using `read_catalog(repository_root, Path::new("cases"))`. There is no application configuration-file loader yet.
+This is the managed directory for testing qar against its own repository. Load it using `read_catalog(repository_root, Path::new("cases"))`. There is no application configuration-file loader yet.
 
-Only currently implemented behavior belongs in this catalog: checklist extraction, identity diagnostics, in-memory ID source editing, and managed-directory catalog validation. Server operations, permanent ID allocation, and publication are not available yet. Their design documents are not executable acceptance claims.
+Only currently implemented behavior belongs in this catalog: checklist extraction, identity diagnostics, in-memory ID source editing, managed-directory catalog validation, and local committed catalog reads. Server operations, permanent ID allocation, and publication are not available yet. Their design documents are not executable acceptance claims.
 
 ## How to use these files
 
@@ -18,7 +18,7 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 ```
 
-Run `cargo run --locked -- validate` or `cargo run --locked -- validate --format json` to validate this entire catalog. These read-only commands do not execute the described checks or assign IDs. For direct API checks, invoke `qarepo::parse_checklist` in a Rust integration test with the example input. An item's `parent` is a zero-based index into that document's returned vector, not a permanent case ID. `None` means a case; `Some(index)` means a nested step.
+Run `cargo run --locked -- validate` or `cargo run --locked -- validate --format json` to validate this entire catalog. These read-only commands do not execute the described checks or assign IDs. For direct API checks, invoke `qar::parse_checklist` in a Rust integration test with the example input. An item's `parent` is a zero-based index into that document's returned vector, not a permanent case ID. `None` means a case; `Some(index)` means a nested step.
 
 ## Contents
 
@@ -27,6 +27,7 @@ Run `cargo run --locked -- validate` or `cargo run --locked -- validate --format
 - [Identity comments and diagnostics](parser/identity.md)
 - [ID source editing](parser/editing.md)
 - [Catalog discovery and validation](catalog/loading.md)
+- [Local Git reads](catalog/git-reading.md)
 - [Validation CLI](cli/validation.md)
 
 These documents intentionally mix prose, ordinary lists, inline code, comments, fenced examples, and real checklists. Fenced examples are inputs to individual checks, not additional catalog cases. This README contains no actual test checkboxes.
