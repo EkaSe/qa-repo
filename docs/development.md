@@ -1,51 +1,45 @@
-# Native Windows development
+# Development and trying qar
 
-## Current setup
+Use native Rust/Cargo and Git on PATH. Windows/PowerShell and Linux are supported; WSL and Docker are not required. Check `rustc --version`, `cargo --version`, and `git --version` before relying on local tools/linkers. Ordinary working-file validation does not need Git; committed validation and Git integration tests do.
 
-A Rust library and read-only validation CLI provide local catalog checks. Native Windows compilation and integration tests have succeeded. No server or database exists yet. Cargo.lock is retained for reproducible development checks.
+## Try it
 
-Run `cargo run --locked -- validate` for human output or add `--format json` for structured output. See [CLI documentation](cli.md) for arguments, exit codes, and reporting guarantees.
-
-Git on PATH is required for `validate --revision` and `tests/git.rs`; ordinary working-file validation does not require it. Git tests use temporary local repositories, including a local bare clone, with no hosting account or network needed. See [Git reading](git-reading.md).
-
-Tools detected on 2026-10-25:
-
-| Tool | Reported version |
-| --- | --- |
-| Git for Windows | 2.20.1.windows.1 |
-| rustc | 1.99.0 (b940084d7 2026-09-28) |
-| Cargo | 1.99.0 (5f94df478 2026-08-27) |
-
-## Check the environment
-
-Run in PowerShell:
+From the checkout:
 
 ```powershell
-git --version
-rustc --version
-cargo --version
-git status --short --branch
+cargo run --locked -- validate
+cargo run --locked -- validate --format json
+cargo run --locked -- validate --revision HEAD --format json
+cargo run --locked --example run_model
 ```
 
-Do not assume these tools or a native linker exist on another machine. Before the approved Rust milestone, verify the selected native toolchain and build prerequisites with a minimal build as part of that milestone. Do not require WSL or Docker.
+The example uses synthetic accepted-source data, prints the run lifecycle, and discards results on exit. It makes no repository changes and is not an interface for real persistent/shared runs. To inspect the library API, use `cargo doc --no-deps --open`; start with `AcceptedCatalog`, `Run`, and `RunError`.
 
-Run checks in PowerShell from the repository root:
+Use `--repo-root C:\path\to\repo --managed-dir cases` for another catalog, `--file parser/discovery.md` for working-file selection, or `--mode publish` for ID completeness. This repository's cases deliberately have no IDs, so publish validation fails until publication support supplies them. [CLI reference](cli.md) documents exit codes/reporting; [architecture](architecture.md) documents source boundaries and limitations.
+
+To install the current executable locally:
 
 ```powershell
-cargo test
+cargo install --locked --path .
+qar validate --help
+```
+
+## Checks and fixtures
+
+```powershell
+cargo test --locked -- --nocapture
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
+cargo clippy --locked --all-targets -- -D warnings
 ```
 
-Add paired fixtures under `tests/fixtures/checklists/` or `tests/fixtures/identity/`, or editing triples under `tests/fixtures/editing/`. Each suite has a README.txt. Fixtures repeat with CRLF. Catalog filesystem tests use the test-only `tempfile` dependency for isolated directory trees.
+Focused runs: `cargo test --locked --test runs` or `cargo test --locked --test git`. Parser fixtures are extensible Markdown/expected pairs under `tests/fixtures/checklists/` and `identity/`, and source/ID/expected triples under `editing/`; each directory has a README.txt. Fixtures repeat with CRLF. `tests/runs.rs` covers domain invariants; `tests/git.rs` covers temporary local repositories and a local bare clone, without hosting accounts/network.
 
-The GitHub Actions workflow runs `cargo test --locked` on Windows and Linux, plus formatting and Clippy on Linux. Initial hosted CI succeeded for commit 426133b; later changes need fresh verification. Use `cargo test --locked -- --nocapture` to see explicitly skipped permission-sensitive assertions. Windows junction setup uses built-in Windows PowerShell; symlink creation may need Developer Mode or privileges. No WSL or Docker is needed. See [catalog validation](catalog-validation.md) for limits and the future selected-file validation requirement.
+CI runs native Windows/Linux tests, catalog validation, and the demo; formatting/Clippy run on Linux. Permission-sensitive Unix assertions may skip for privileged users. Windows filesystem symlink assertions may skip without Developer Mode/privileges; junction checks use built-in PowerShell and remain required. Git object-mode link/submodule tests do not need filesystem symlink privileges. Do not infer hosted success from local checks.
 
-## Git conventions
+## Repository conventions
 
-- Use main as the initial local branch.
-- Use English commit messages and review focused changes before committing.
-- Do not configure a remote, push, or change global Git configuration as part of bootstrap.
-- Commit Cargo.lock when a runnable Rust application is introduced.
-- Markdown uses UTF-8 and LF in this source repository. These source-repository settings do not authorize rewriting Markdown in connected QA repositories.
-- Keep credentials and machine-local environment files out of version control.
+- Keep changes focused, commit messages in English, Cargo.lock checked in, and credentials/machine-local files out of Git.
+- Use the existing checkout unless another is needed. Never automatically force-push or rewrite history.
+- Source-repository Markdown uses UTF-8/LF; these settings never authorize normalizing documents in connected repositories.
+- Read `cases/README.md` before changing the self-test catalog; leave new IDs unassigned. Fixtures remain outside the managed directory.
+- Product behavior belongs in product.md, technical rationale in architecture.md, scope/open decisions in roadmap.md. Update the relevant source of truth rather than copying the same rule everywhere.

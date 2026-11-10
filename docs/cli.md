@@ -14,7 +14,7 @@ The command defaults to repository root `.` (the current working directory), man
 
 ## Draft and publish modes
 
-Use `--revision REV` to read a local Git commit instead of working files. The installed Git CLI is required only for this option. Human output includes the resolved commit; JSON adds `validation_context.source: "git_commit"` and `validation_context.commit_id` to schema 2. Without this option the source remains `working_tree`. Git reads cannot currently be combined with `--file`. See [local Git reads](git-reading.md) for errors, supported entries, and limitations.
+Use `--revision REV` to read a local Git commit instead of working files. The installed Git CLI is required only for this option. Human output includes the resolved commit; JSON adds `validation_context.source: "git_commit"` and `validation_context.commit_id` to schema 2. Without this option the source remains `working_tree`. Git reads cannot currently be combined with `--file`. See [local Git reads](architecture.md#immutable-git-reads) for supported entries and limitations.
 
 `--mode draft` is the default and permits missing comments or `<!-- test -->` placeholders. `--mode publish` adds a `missing_id` error for each unassigned case in scope, pointing to its placeholder or checkbox marker. Steps never require independent IDs. Malformed identities remain syntax errors rather than being relabeled as missing IDs. Existing syntax, placement, and duplicate checks apply in both modes. Neither mode edits files or allocates IDs.
 
@@ -67,7 +67,7 @@ Top-level fields:
 | scope | `managed_directory` or `selected_files`; never implies publication validation |
 | mode | `draft` or `publish`; null for an invalid mode argument |
 | selected_files | Sorted managed-relative selected paths, or null for a full-directory report |
-| validation_context | Source `working_tree` and number of unselected files read; available after successful loading |
+| validation_context | Source `working_tree` or `git_commit`, number of unselected files read, and `commit_id` for Git; available after successful loading |
 | status | `valid`, `invalid` (semantic diagnostics), or `error` (usage/load failure) |
 | summary | `files`, `cases`, `unassigned_cases`; null if loading failed or arguments were invalid |
 | diagnostics | Array of blocking semantic diagnostics |
@@ -83,6 +83,8 @@ Each location contains:
 - `line` and `column`: one-based; columns count Unicode scalar values, not UTF-8 bytes, UTF-16 units, or screen cells. A tab counts as one scalar. LF, CRLF, and bare CR delimit lines.
 
 Usage/load errors contain `code`, `message`, `path`, and `path_scope`. Path and scope are null for usage errors. Most load-error paths use native filesystem spelling and `filesystem` scope; invalid selections use the caller-supplied managed-relative path and `managed_directory` scope. Codes include `usage_error`, `invalid_managed_directory`, `invalid_selection`, `link_or_reparse_point`, `unsupported_file_type`, `not_directory`, and `io_error`. OS-generated I/O messages are platform-specific. Non-Unicode filenames may be displayed lossily; byte ranges always refer to original UTF-8 document content.
+
+Git load errors have null path/scope and use `git_not_found`, `git_process_io`, `invalid_repository`, `invalid_revision`, `invalid_managed_directory`, `unsupported_git_entry`, `git_invalid_utf8`, `git_invalid_output`, `git_partial_clone_unsupported`, or `git_command_failed`. No fallback to working files occurs.
 
 ## Tests and extension
 

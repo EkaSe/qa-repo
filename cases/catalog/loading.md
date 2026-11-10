@@ -1,6 +1,6 @@
 # Catalog loading and validation
 
-Use `qar::read_catalog` with a temporary repository root and a relative managed-directory path. Tests must never modify the live catalog to create failures. See the [catalog instructions](../README.md) and [implementation limits](../../docs/catalog-validation.md).
+Use `qar::read_catalog` with a temporary repository root and a relative managed-directory path. Tests must never modify the live catalog to create failures. See the [catalog instructions](../README.md) and [implementation limits](../../docs/architecture.md#catalog-loading-and-validation).
 
 ## Directory scope
 

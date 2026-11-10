@@ -1,64 +1,56 @@
-# Product and scope
+# Product and workflows
 
-## Purpose
+qar is a lightweight execution layer for Git-based test documentation. Teams keep ordinary Markdown and their existing Git workflow; qar adds shared runs with combined results from humans, automation, and AI agents. The initial audience is a technically proficient QA engineer or SDET in a small or medium team; this is a product hypothesis, not validated demand.
 
-qar is a lightweight execution layer for Git-based test documentation. Teams keep ordinary Markdown, free-form explanations, code snippets, and their existing Git workflow; qar adds shared execution, real-time collaboration, and combined results from humans, automation, and AI agents. Git is the source of truth for published cases; runs and results are centrally managed by the server. Parsing, validation, and source editing support that execution workflow rather than making repository administration the main product.
+These rules are agreed direction. See the [roadmap](roadmap.md) for implementation status. Prioritize useful shared runs before allocation and Git-provider automation.
 
-Implementation now prioritizes a thin shared-run workflow before online allocation and publication automation. Those capabilities remain planned; this change does not remove source validation, stable IDs, snapshots, or accepted-catalog guarantees. See the [roadmap](roadmap.md) for the proposed sequence and unresolved pilot setup decisions.
+## Repository and cases
 
-The initial target is a technically proficient QA engineer or SDET in a small or medium engineering team using both manual and automated testing. This target and its value proposition are hypotheses, not validated market claims.
+Git is authoritative for published cases; the future server owns runs/results. Only the configured managed directory is case-validated. A connected repository can also contain scripts, data, documentation, and unrelated application code. `cases/` is this project's catalog, not a hard-coded product requirement.
 
-## Primary workflow
+Outermost checkboxes become cases, nested checkboxes become steps, and checkbox state does not represent a result. Opening-line numeric IDs survive moves and renames. Drafts may omit IDs/use placeholders; published catalogs require assigned, unique IDs. See the [Markdown reference](markdown-format.md) for grammar and recovery. Preserve source and unrelated content when interpreting or editing documents.
 
-1. Maintain Markdown test cases in a repository.
-2. Publish valid changes through a controlled Git workflow.
-3. Create a run containing all cases from the latest accepted catalog.
-4. Execute cases manually and import results from CI, automation, or AI agents.
-5. Inspect combined results and explicitly adopt newer case versions when necessary.
-6. Close the run and preserve its historical state.
+Retired-ID reuse is configurable and allowed by default, without restoration workflows or semantic inference. Historical snapshots survive deletion/reuse. Links keyed only by an ID may follow an unrelated reused case; qar cannot distinguish that from restoration.
 
-## Repository ownership
+## Publication workflow
 
-A connected QA repository may contain cases/, agents/, scripts/, test-data/, documentation, and arbitrary other content. The managed directory is configurable; cases/ is only an example. qar-specific semantic validation applies inside that directory, not to unrelated repository files. Git permissions and repository-wide checks may still apply everywhere. Validation scope and Git publication scope are distinct: one merge may change both managed and unrelated files.
+The selected integration style fits existing commits, reviews, and protected branches:
 
-## Case representation
+1. Edit checklists, preserving existing IDs and allowing placeholders for new cases.
+2. A future explicit formatter-like `fix` assigns missing IDs with minimal source edits.
+3. Commit/push normally. Required read-only publish checks validate the exact proposed state, complete IDs, uniqueness, and configured identity policy.
+4. Existing repository controls govern merge to the configured published branch (`main`/`master`, for example). No intake branch or extra manual publication ceremony is required.
+5. qar validates that published commit and advances accepted catalog/hash together. Invalid content retains the previous accepted catalog and exposes the discrepancy.
 
-- Every case has a stable project-unique ID that survives moves and renames.
-- Invalid and duplicate current IDs prohibit publication. Draft cases may lack metadata or use a placeholder; the future formatter-like fix workflow fills IDs before publish checks.
-- Retired-ID reuse/reappearance is configurable and allowed by default, without explicit restoration. Historical snapshots remain intact; ID-only automation links follow a reused ID.
-- Markdown may contain ordinary documentation alongside case blocks.
-- Preserve original source and unrecognized content; editing one case must not rewrite unrelated text.
-- Outermost checkboxes automatically become cases; nested checkboxes become steps. Checked and unchecked states do not represent execution results.
-- Identity metadata belongs on the case opening line: `<!-- test id=104 -->` assigns a positive decimal identity without leading zeros; `<!-- test -->` or absent metadata means unassigned. Prefixes and the former `id=new` proposal are not used. Explicit blocks for longer cases remain deferred.
+An existing ID on an edited case is expected, not a duplicate against its own predecessor. Current-catalog duplicates are always invalid. Numeric allocation is online by default, with explicit offline backup and no silent fallback. Offline allocation cannot guarantee conflict avoidance across branches. Allocation/reservations, safe file writes, historical/reuse checks, and publication automation are not implemented.
 
-Parsing preserves unrelated content and continues with recognizable cases where recovery is possible. Malformed test metadata produces location-based diagnostics and prohibits publication, preventing silent case disappearance or identity replacement in an accepted catalog. See [Markdown format direction](markdown-format.md) for examples and open decisions.
+Keep metadata small: settings, branch naming, accepted commit, published IDs, and reserved/retired records only as required. Housekeeping can follow later. Dedicated-QA-repository automation may simplify formatting/merge further; it is not the first workflow.
 
 ## Runs and results
 
-- A new run contains all cases from one consistent latest accepted catalog and stores full content snapshots.
-- Multiple open runs are allowed. Custom selections and separately versioned suites are deferred.
-- A case has at most one current result in a run. No result means no record, not a fifth status.
-- Statuses are passed, failed, skipped, and blocked.
-- Optional details may contain arbitrary data and do not determine status independently.
-- Writing over an existing result requires an explicit overwrite operation. Replacement includes all details; omitted details do not preserve old values.
-- Concurrent writes must be atomic. Exact revision mechanics are unresolved.
-- Other open runs do not automatically adopt published changes. An accepted edit initiated from a run automatically updates that originating open run's row; other adoptions require explicit action and relevant differences.
-- Switching preserves an existing result but marks it stale. Freshness is metadata separate from status. Rechecking and updating the result makes it current; switching without a result does not create one.
-- Closed runs and their snapshots/results are immutable. Exact lifecycle transitions remain unresolved.
-- First-class attempts, result history, and audit logs are deferred.
+A new run uses the stored accepted commit of the configured published branch, never an arbitrary revision or working files. If branch HEAD differs, use accepted state without waiting and show the discrepancy. No accepted catalog means no eligible source. Initially include all cases; later support selection by managed-relative files, directories, and/or test IDs.
+
+- Retain full source snapshots, paths, surrounding instructions, and case/step ranges. Edits/moves/deletions must not destroy historical readability.
+- Multiple open runs have independent results, each pinned to one accepted catalog.
+- Each case has at most one current result: passed, failed, skipped, or blocked. No result means no record, not a fifth status.
+- Optional details are arbitrary JSON and do not determine status. Explicit overwrite replaces status and all details; omitted details clear old details.
+- First write creates revision 1. Overwrite requires the current per-result revision and increments it on success. Conflicts leave state unchanged. Keep only the latest result/number; attempts, history, and audit logs are deferred.
+- Runs start open and can close with unexecuted cases. Closed snapshots/results are immutable. Reopening/clearing results are outside the current increment.
+
+The intended UI shows all run rows together, grouped/collapsible by files/folders. Passing should be as easy as checking a box; other statuses and details/defect links may take extra clicks. UI, CLI, automation, and agents use a common API. WebSockets are required for live shared updates; they do not themselves prevent conflicting writes. A future VS Code tree/webview can use the same API/protocol. Results never change source checkboxes.
 
 ## Imports
 
-An import with runId targets an existing run. Without runId, it creates a run from the latest accepted catalog and imports into it. Imports must be atomic under their selected conflict policy. Unknown IDs, IDs absent from the run, and exact conflict-policy behavior remain unresolved.
+An import targets an existing run when `runId` is provided, otherwise creates a run from accepted state. Imports must be atomic under their eventual conflict policy. Unknown/out-of-run IDs and retries remain undecided.
 
-The MVP does not require an execution commit or case version in imported results. Consequently, it cannot prove that the executed case version matches the run snapshot. This limitation is accepted.
+Accepted limitation: MVP imports need not identify the executed commit/case version, so qar cannot prove execution matched the run snapshot.
 
-## Editing and interfaces
+## Source editing from runs — future
 
-The intended web flow supports case browsing, source and diffs, unpublished edits, explicit publication, run management, manual results, and imports. Drafts do not affect the published catalog or runs. Persistent drafts and previews remain scope questions.
+Users should be able to edit/add/delete original cases through the repository's Git workflow. Drafts/pending changes do not replace accepted content. Remember the editing base and require explicit resolution of conflicts instead of overwriting newer source. Automatic merging is unnecessary for the MVP.
 
-A common REST API with OpenAPI documentation should support the web UI, a thin CLI, and eventually a VS Code extension. Local validation may read files directly; the CLI must not write directly to the server database. Do not design the entire API before domain behavior exists.
+After an originating edit is published and accepted, automatically update its row in the originating open run. Preserve any result but mark it stale; absent results stay absent. Other runs retain pinned snapshots and offer explicit adoption with differences. Freshness is separate from status; rechecking/updating a result makes it current.
 
-The intended run view is a shared checklist with fast pass marking, other statuses, optional details, and collapsible directory/file groups. Live updates use WebSockets. Source edit/add/delete actions submit to the repository's existing Git workflow. Deleted originals remain visible in runs with a deleted indicator, preserving snapshots/results. Drafts do not replace accepted run content. Exact race, membership, and deletion-freshness rules remain open.
+Deleted originals leave visible rows with a deleted indicator, saved snapshots, and results. Closed runs never change, including when a pending edit publishes after closure. Deleting source and removing a run row are distinct operations.
 
-The formatter-like workflow is selected first. Online allocation is the default with explicit offline backup. No intake branch is required. See [product workflows](product-workflows.md) for lifecycle details and [roadmap](roadmap.md) for dependencies.
+Auto-add membership, deletion freshness, ID-reuse behavior, draft persistence, and race handling remain unresolved. See [architecture](architecture.md) for technical proposals and [roadmap](roadmap.md) for open decisions.

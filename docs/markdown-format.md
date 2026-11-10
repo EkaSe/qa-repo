@@ -24,9 +24,9 @@ The selection favors source ranges and a small dependency footprint over a compl
 
 `parse_checklist(&str)` returns a vector of checkbox items in document order. Each item contains a complete Markdown list-item byte range, a checkbox-marker byte range, and an optional parent index pointing to its nearest checkbox ancestor. No parent means a case; a parent means a step. Ordinary list wrappers do not themselves become cases. Deeper checkbox relationships are preserved without defining execution semantics.
 
-Ranges belong to the exact input version, include Markdown children for complete items, and may overlap through nesting. The caller keeps the source. Comments and continuation paragraphs remain in the source ranges; no title normalization, ID interpretation, diagnostics, or insertion-point calculation occurs yet. Code examples follow the Markdown parser's structural interpretation.
+Ranges belong to the exact input version, include Markdown children for complete items, and may overlap through nesting. The caller keeps the source. This extraction function does not normalize titles, interpret IDs, diagnose metadata, or calculate insertion points; use `parse_document` and `assign_ids` for those later stages. Code examples follow the Markdown parser's structural interpretation.
 
-This API is extraction only: even malformed identity comments are not checked yet, and its output must never be treated as publication approval.
+This API is extraction only: it does not check malformed identity comments, and its output must never be treated as publication approval.
 
 ## Agreed behavior
 
@@ -44,7 +44,7 @@ The scanner recognizes lowercase `test` followed by whitespace, a closing-commen
 
 Metadata-looking text inside HTML tag attributes is excluded using Markdown HTML regions and quote-aware tag boundaries, including multiline attributes and CRLF event gaps. Actual comments between tags remain eligible for metadata diagnostics. Attribute text cannot supply a case ID or satisfy publish completeness. This boundary scanner does not render HTML or provide HTML sanitization.
 
-Unclosed test comments are diagnosed through the current line, then scanning continues. Checkbox extraction still follows pulldown-cmark: malformed HTML that hides subsequent Markdown may prevent some candidates from being discovered. Errors always block acceptance; recovery does not invent hidden cases. An empty diagnostics list is not publication approval: cross-file uniqueness, reserved IDs, and accepted Git state require later validation.
+Unclosed test comments are diagnosed through the current line, then scanning continues. Checkbox extraction still follows pulldown-cmark: malformed HTML that hides subsequent Markdown may prevent some candidates from being discovered. Errors always block acceptance; recovery does not invent hidden cases. Document diagnostics alone do not establish cross-file validity or acceptance: the catalog validator checks global uniqueness; reservations/history and server acceptance remain future work.
 
 Preserve original source and unrelated Markdown. Parsing continues through recoverable errors, returning recognizable cases and location-based diagnostics rather than failing the entire extraction. Recovery must not silently invent identities or boundaries. Exact recovery rules for ambiguous regions remain unresolved.
 
@@ -77,10 +77,8 @@ Examples of errors that must be reported and block publication:
 ## Remaining proposals and questions
 
 - Explicit opening and closing HTML comments for longer cases; checkboxes inside would belong to that case.
-- Markdown-aware list detection excluding fenced code examples; exact Markdown dialect is undecided.
 - Folders, documents, and headings providing navigation groups independently of stable case identity.
-- Raw source, parsed candidates, and source ranges kept separately; UTF-8 byte offsets are proposed.
 - Richer content semantics, required content, and future extensions to marker recognition/recovery.
 - Coordinating ID allocation and minimal source edits with validation of the exact published Git state.
 
-Extraction and document-level identity diagnostics are approved and implemented. The broader catalog validator and CLI still require scope approval and remaining decisions.
+Extraction, identity diagnostics, minimal source editing, catalog validation, and the read-only CLI are implemented. Source and parsed state are separate, using UTF-8 byte ranges. CommonMark with task lists is the selected dialect; longer cases and richer content semantics remain deferred. See [status and open decisions](roadmap.md).

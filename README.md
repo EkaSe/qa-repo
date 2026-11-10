@@ -12,13 +12,23 @@ Test cases are ordinary Markdown files in a user-owned Git repository. qar inter
 
 The Rust library extracts checklist cases, interprets numeric identity comments, inserts caller-supplied IDs, and loads a managed directory with document and cross-file diagnostics. A read-only CLI validates catalogs with human-readable or JSON output. ID allocation, file writes, and publication are not implemented. This repository's own [test catalog](cases/README.md) lives in `cases/`. No configuration-file format has been introduced.
 
+The library also provides an in-memory run/result model: immutable accepted-catalog snapshots, four result statuses, revision-checked overwrites, and closure. Runs are not yet exposed through the CLI, persisted, or shared over a server.
+
+## Try it now
+
+From this checkout, with Rust/Cargo and Git installed:
+
 ```powershell
 cargo run --locked -- validate
 cargo run --locked -- validate --format json
 cargo run --locked -- validate --file parser/discovery.md --format json
-cargo run --locked -- validate --mode publish --format json
 cargo run --locked -- validate --revision HEAD --format json
+cargo run --locked --example run_model
 ```
+
+The example prints case snapshots, records/replaces a result, rejects a stale revision, and closes the run. It uses a synthetic catalog/commit and discards results when it exits; it is a library demonstration, not publication or a persistent run command.
+
+To validate another repository, add `--repo-root C:\path\to\repo --managed-dir cases`. Add `--mode publish` to require assigned IDs. No command executes the checklist steps automatically.
 
 To install the CLI locally, run `cargo install --locked --path .`, then use `qar validate`.
 
@@ -30,15 +40,10 @@ Draft mode is the default. Publish mode requires numeric IDs; our catalog curren
 
 - [Product and scope](docs/product.md)
 - [Architecture and invariants](docs/architecture.md)
-- [Publication and shared-run workflows](docs/product-workflows.md)
-- [Current roadmap](docs/roadmap.md)
-- [Decision register](docs/decisions.md)
+- [Status, roadmap, and open decisions](docs/roadmap.md)
 - [Markdown format direction](docs/markdown-format.md)
-- [Catalog validation, subset roadmap, and known limits](docs/catalog-validation.md)
 - [Validation CLI and JSON report](docs/cli.md)
-- [Local Git catalog reads](docs/git-reading.md)
-- [Proposed milestones](docs/milestones.md)
 - [Native Windows development](docs/development.md)
 - [Agent instructions](AGENTS.md)
 
-Start with the decision register before implementing a feature. Proposals are not approvals.
+Start with the roadmap's approval status and open decisions before implementing a feature. Proposals are not approvals.

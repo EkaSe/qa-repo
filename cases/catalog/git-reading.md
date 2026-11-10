@@ -1,6 +1,6 @@
 # Local committed catalog reads
 
-Use a temporary local Git repository with a `cases/` directory. Git must be on PATH. Do not edit this live catalog to create invalid examples. See the [catalog instructions](../README.md) and [Git reader limits](../../docs/git-reading.md).
+Use a temporary local Git repository with a `cases/` directory. Git must be on PATH. Do not edit this live catalog to create invalid examples. See the [catalog instructions](../README.md) and [Git reader limits](../../docs/architecture.md#immutable-git-reads).
 
 - [ ] Read committed content while working files contain different text
   - [ ] Commit a Markdown case with a numeric identity and record the commit ID

@@ -1,53 +1,54 @@
-# Roadmap
+# Status, roadmap, and open decisions
 
-This is the current proposed sequence, not blanket authorization to implement it. Each increment needs a bounded scope and remaining decisions resolved. Preserve native Windows development, small tests, and a modular monolith. Do not scaffold distant layers in early milestones.
+This is the single source for implementation/approval status. [Product](product.md) defines agreed behavior; [architecture](architecture.md) distinguishes implemented mechanisms from proposals. Future steps are not blanket implementation authorization. Historical milestones/superseded proposals remain in Git history.
 
-## Execution-first priority
+## Approved and implemented
 
-qar is a lightweight execution layer for existing Git-based test documentation. The next usable outcome is a shared run containing immutable case snapshots, filled through UI/CLI/API by humans and tools, with live updates and conflict-safe results. Online allocation, formatter automation, and Git-provider write integration must not delay this first execution loop.
+- Checklist/step extraction, numeric identity grammar/placeholders, recoverable diagnostics, source ranges, minimal in-memory ID insertion.
+- Managed-directory loading, cross-file checks, selected-file validation with full working context, draft/publish rules.
+- Read-only human/JSON validation CLI (report schema 2).
+- Local immutable Git reads through installed Git, exact commit provenance, no checkout/network/writes.
+- In-memory runs: all cases from trusted accepted state, immutable documents/case snapshots, four statuses, JSON details, explicit per-result revision-checked overwrite, latest result only, closure with unexecuted cases.
+- Windows/Linux CI configuration, extensible parser fixtures, and self-test catalog. Local checks passed; hosted verification applies to specific commits/workflow runs.
 
-The first slice can use a small catalog with assigned IDs and one explicitly validated Git revision. This is a proposed pilot setup, not a new allocation policy or automatic acceptance mechanism. Decide initial accepted-catalog creation and how pilot IDs are supplied before implementing that slice. Missing IDs must not silently pass publish validation; online-by-default allocation with explicit offline backup remains the intended later product behavior.
+Product/crate/CLI naming is `qar` (QA repo); checkout/GitHub names remain unchanged. Documentation consolidation is approved. Service/persistence/schema/UI, allocation, safe file writes, synchronization/acceptance storage, and providers still require bounded scope and remaining decisions.
 
-## Completed foundation
+## Try it now
 
-- Source-preserving checklist/step extraction with pulldown-cmark.
-- Opening-line numeric identity parsing, placeholders, recoverable diagnostics, and document-local duplicate checks.
-- Minimal in-memory ID insertion with caller-supplied IDs; source revalidation and whitespace preservation.
-- Managed-directory loading, path/link policy, cross-file duplicate diagnostics, and filesystem tests.
-- Read-only validation CLI with human and versioned JSON reports.
-- Selected-file validation with current working-tree identity context and explicit partial scope.
-- Draft/publish local content rules; JSON report schema version 2.
-- Local immutable Git catalog reads through the installed CLI; `validate --revision` reports the resolved commit without checkout. See [Git reading](git-reading.md).
-- Self-test catalog in cases/ and automated tests/fixtures.
-- Initial Git commit and GitHub remote. Initial hosted workflow succeeded for commit 426133b on Windows/Linux; subsequent changes still need CI verification.
+See the [README quick start](../README.md#try-it-now). Validation is usable today. `cargo run --locked --example run_model` demonstrates the library with a synthetic accepted-source fixture, not a real published baseline or persistent/shared execution.
 
-## Next increments
+## Proposed next milestones
 
-| Step | Deliverable | Decisions/dependencies | Verification |
-| --- | --- | --- | --- |
-| 1 (implemented) | Minimal immutable Git catalog reading | Installed Git CLI; exact local commit and configured directory without checkout. No allocation ledger, server acceptance, remote synchronization, or provider write integration. | Temporary repositories, exact revision, dirty working trees, scope, renames/deletions |
-| 2 | Small run/result domain | All cases from one validated accepted catalog; immutable snapshots, four statuses, optional details, explicit overwrite, closure. Decide basic result revisions and initial catalog acceptance. Start with focused domain tests. | Historical readability, no-result absence, overwrite conflicts, immutable closed runs |
-| 3 | Durable run service, REST/OpenAPI, and CLI | Choose web/database libraries deliberately; introduce PostgreSQL for actual shared run state. Create/read runs and submit results through the same API for humans, automation, and agents. No allocation service prerequisite. | Concurrent callers, transactions, persistence/restart, one run receiving manual-style and tool-submitted results |
-| 4 | Live shared-run delivery | Required WebSockets; define run revisions, subscriptions, notifications, reconnect/resync, bounded delivery. Proposed REST writes plus notifications. Keep one service. | Two clients, simultaneous writes, missed events, reconnects, closure; no silent overwrites |
-| 5 | Minimal checklist-style UI | Quick pass, other statuses, details/defect links, collapsible file/directory groups. Use the same API as CLI; defer source editing initially. | Complete a shared run from two clients, including CLI/API submissions, then close it and retain history |
-| 6 | Practical result imports and execution integrations | Add atomic batch import and conveniences for CI/agents beyond individual submission. Decide unknown/out-of-run IDs and retry behavior; keep the accepted lack of executed-version proof explicit. | Mixed-source run, conflicts/overwrite policy, atomic failure, optional run creation |
-| 7 | Ongoing accepted-catalog synchronization and version adoption | Fetch/poll proposal, webhook later; transactional accepted-commit/index updates, invalid-head fallback, per-case change detection and explicit adoption/staleness in open runs. Initial explicit catalog loading must already preserve a consistent accepted source. | Invalid commits never replace valid catalogs; lag, retries, restart, diff/adoption, closed runs |
-| 8 | Online allocation and formatter-like fix command | Online default/explicit offline backup; decide reservation/retry/reuse settings and metadata recovery. Reuse the run service/database, rather than creating a separate service. Add safe minimal file writes and reviewable diffs. | Parallel allocation, repeated requests, offline conflicts, byte preservation, concurrent file changes |
-| 9 | Repository publish checks and automation | Exact proposed Git state, complete IDs, configured reuse/reservation policies; fit normal Git/PR controls. No mandatory intake branch. This strengthens existing local publish validation. | Parallel branches/merge results, offline conflicts, provider checks and bypass fallback |
-| 10 | Source edit/add/delete submission from runs | Per-case source boundaries, diff, optimistic base checks, branch/commit/PR adapter, pending operation state. Decide draft persistence and addition-to-run membership. | Unrelated Markdown preserved, moves/conflicts/deletions, pending submission and failed checks |
-| 11 | Automatic originating-run update after acceptance | Link source operation to run/case; automatic accepted edit adoption, stale-result preservation, visible deleted rows. Other runs offer explicit updates; closed runs never mutate. | Delayed merges, retries, concurrent row switches/results, closed origin, reuse/deletion behavior |
-| 12 | Optional integrations and operations | VS Code shared-run view, more Git providers, webhook acceleration, dedicated-QA automation, reserved/retired housekeeping, cached subset context, and deployment hardening. Prioritize separately. | Extension reconnects, provider compatibility, cleanup safety, index invalidation, deployment security |
+| Step | Deliverable | Decisions and verification |
+| --- | --- | --- |
+| 1 | Durable accepted-catalog/run service, minimal REST/OpenAPI and CLI | Libraries/schema, bootstrap/pilot IDs; restart persistence and transactional results/closure |
+| 2 | WebSocket live delivery | Subscriptions, event revisions, bounded notifications, reconnect/resync; two clients and conflicts |
+| 3 | Minimal shared checklist UI | Grouped rows, quick pass, statuses/details; UI and CLI/API contribute to one run |
+| 4 | Atomic batch imports/execution integrations | Unknown/out-of-run IDs, overwrite policy, retries, optional run creation; retain lack of executed-version proof |
+| 5 | Ongoing published synchronization and adoption | Fetch/poll proposal, invalid-head fallback, atomic acceptance, differences/freshness, recovery |
+| 6 | Online allocation and formatter-like fix | Online default/explicit offline backup; reservations/retries/reuse, source version checks, safe minimal writes |
+| 7 | Publication checks/automation | Exact merge state, identity policy, existing branch protections, provider checks; no intake branch |
+| 8 | Source edits/additions/deletions from runs | Git submission, base conflicts, pending state, retry-safe origin adoption, stale results, visible deleted rows |
+| 9 | Optional integrations/hardening | VS Code, providers/webhooks, dedicated-QA automation, housekeeping, cached subsets, limits/portability, deployment security |
 
-Some steps should split into smaller learning-sized increments. The first end-to-end target is steps 1–5: load a known valid Git catalog, create a durable run, record shared results through UI/CLI/API, deliver updates, and close the run. Batch imports and routine Git synchronization then make that loop convenient for daily use. A server/database is justified by shared results before ID allocation is implemented. Authentication remains deferred for trusted local work, but multi-user deployment beyond localhost requires a separate access-control/network decision before exposure.
+The usable shared-run MVP is steps 1–3: load accepted published content, create a durable run, contribute through UI/CLI/API, receive live updates, and close it. Allocation/provider automation need not precede it. No framework, persistence library, full schema, or infrastructure is approved by this sequence.
 
-## Constraints to preserve now
+## Decisions needed next
 
-- Keep parsing, source editing, discovery, validation policy, and publication separate enough to reuse across CLI, server, and future editor integrations; no speculative trait/crate hierarchy.
-- Keep original text and exact-version source ranges. Indexes are temporary implementation references, never persistent case or run identities.
-- A subset needs unchanged identity context; cached context must be bound to a known revision and account for deletions/renames.
-- Keep ID allocation separate from read-only validation. Reuse of retired IDs and reservation allocation/recycling are separate policies.
-- Record the exact accepted Git state and retain run snapshots. Keep source location separate from identity/content-version comparison.
-- Publication operations initiated from runs need origin tracking and idempotent completion. Never mutate a closed run or silently replace a concurrent result.
-- Repository synchronization and live WebSocket delivery serve different purposes. A single server with transactional persistence is sufficient initially; no broker or distributed architecture is implied.
+1. **Accepted-state bootstrap and pilot IDs.** Runs use the stored accepted published commit, not arbitrary revisions. Decide how to establish/update that record and provision IDs; the library currently trusts its caller. A small preassigned pilot catalog is proposed, not a new allocation policy. Missing IDs still fail publish checks.
+2. **Service implementation.** PostgreSQL and REST/OpenAPI are preferred. Choose Rust web/database libraries, native Windows setup, and a small schema. Define transactions, run identity, timestamps, recovery, and result-versus-closure races.
+3. **Live protocol.** Per-result revisions are agreed; event ordering, subscriptions, resync, and notification durability are separate choices.
 
-See [product workflows](product-workflows.md) for agreed behavior and [decision register](decisions.md) for open choices.
+## Deferred questions
+
+- File/directory/ID run filters: union/intersection and unknown selectors. Separately versioned suites are deferred.
+- Longer cases, richer continuation/nesting semantics, and heading/file/folder navigation. Current Markdown is CommonMark with task lists.
+- Historic ID policy, reservations, payload-bound retries, gaps/recycling/cleanup, offline conflicts. No smart restoration.
+- Acceptance atomicity/recovery, invalid initial repositories, branch rewrites, out-of-order synchronization. No automatic history rewriting.
+- Case-version fingerprints, formatting/move semantics, adoption/freshness, and races with results/closure.
+- Import unknown/out-of-run IDs, atomic conflict policy, retries. MVP imports need not prove executed versions.
+- Draft/preview persistence, safe multi-file writes, auto-add membership, deletion freshness, ID reuse in runs, source deletion versus row removal.
+- Result clearing, reopening, attempts/history/audit logs; outside the current model.
+- Filename portability, size/depth/time limits, hostile/concurrent filesystem access, Git subsets, revision-bound cached identity context.
+
+Choose one consequential question at a time. Record approved behavior in product.md, technical rationale in architecture.md, and status/open choices here. Avoid repeating decisions across documents.
