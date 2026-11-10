@@ -16,9 +16,14 @@ pub use catalog::{
 pub use filesystem::{CatalogReadError, CatalogReadErrorKind, read_catalog, read_selected_catalog};
 pub use git::{GitCatalog, GitReadError, GitReadErrorKind, read_git_catalog};
 mod identity;
+mod runs;
 pub use editing::{AssignId, EditError, assign_ids};
 pub use identity::{
     CaseCandidate, Diagnostic, DiagnosticKind, Identity, ParsedDocument, parse_document,
+};
+pub use runs::{
+    AcceptedCatalog, AcceptedCatalogError, CaseResult, CaseSnapshot, ResultStatus, Run, RunError,
+    RunState,
 };
 
 /// A Markdown checkbox item. Checkbox state has no execution-result meaning.

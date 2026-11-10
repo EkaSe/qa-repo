@@ -32,6 +32,8 @@ jobs:
         run: cargo +stable run --locked -- validate --file parser/discovery.md --mode draft --format json
       - name: Validate committed catalog
         run: cargo +stable run --locked -- validate --revision HEAD --format json
+      - name: Demonstrate in-memory runs
+        run: cargo +stable run --locked --example run_model
 
   quality:
     runs-on: ubuntu-latest

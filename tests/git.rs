@@ -287,3 +287,24 @@ fn cli_without_git_keeps_working_file_validation_available() {
         }
     }
 }
+
+#[test]
+fn a_trusted_published_git_snapshot_can_back_a_run_after_source_deletion() {
+    let root = repository();
+    fs::write(
+        root.path().join("cases/a.md"),
+        "Instructions\n\n- [ ] Case <!-- test id=1 -->\n",
+    )
+    .unwrap();
+    let id = commit(root.path());
+    let snapshot = read_git_catalog(root.path(), Path::new("cases"), &id).unwrap();
+    // This test stands in for the accepted-state owner identifying this commit.
+    let accepted = qar::AcceptedCatalog::from_published(snapshot).unwrap();
+    root.close().unwrap();
+    let mut run = qar::Run::new(&accepted);
+    run.record_result("1", qar::ResultStatus::Passed, None)
+        .unwrap();
+    assert_eq!(run.catalog().commit_id(), id);
+    assert!(run.catalog().documents()[0].source.contains("Instructions"));
+    run.close().unwrap();
+}
