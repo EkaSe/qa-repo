@@ -1,4 +1,4 @@
-//! Localhost HTTP/PostgreSQL foundation. No project/run API is implemented yet.
+//! Localhost HTTP/PostgreSQL service and local pilot project/run endpoints.
 
 use std::{
     env, fmt,
@@ -8,7 +8,15 @@ use std::{
     time::Duration,
 };
 
-use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
+use crate::local_runs::{self, ApiError, Project, RegisterProject, StoredRun};
+use axum::{
+    Json, Router,
+    extract::{Path, Request, State, rejection::JsonRejection},
+    http::StatusCode,
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
 use serde_json::{Value, json};
 use sqlx::{
     ConnectOptions, PgPool, SqlSafeStr,
@@ -16,6 +24,7 @@ use sqlx::{
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 use tokio::{net::TcpListener, sync::oneshot, time::timeout};
+use uuid::Uuid;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const READY_TIMEOUT: Duration = Duration::from_secs(2);
@@ -131,13 +140,22 @@ impl std::error::Error for ServiceError {}
 /// Embedded SQL means installed binaries need neither a source checkout nor a
 /// database at compile time. Add reviewed migrations here as the schema evolves.
 pub fn migrator() -> Migrator {
-    Migrator::with_migrations(vec![Migration::new(
-        1,
-        "service foundation".into(),
-        MigrationType::Simple,
-        include_str!("../migrations/0001_service_foundation.sql").into_sql_str(),
-        false,
-    )])
+    Migrator::with_migrations(vec![
+        Migration::new(
+            1,
+            "service foundation".into(),
+            MigrationType::Simple,
+            include_str!("../migrations/0001_service_foundation.sql").into_sql_str(),
+            false,
+        ),
+        Migration::new(
+            2,
+            "local runs".into(),
+            MigrationType::Simple,
+            include_str!("../migrations/0002_local_runs.sql").into_sql_str(),
+            false,
+        ),
+    ])
 }
 
 async fn connect_and_migrate(config: &ServiceConfig) -> Result<PgPool, ServiceError> {
@@ -166,7 +184,103 @@ fn router(pool: PgPool) -> Router {
             get(|| async { Json(json!({"status":"alive"})) }),
         )
         .route("/health/ready", get(readiness))
+        .merge(
+            Router::new()
+                .route("/api/projects", post(register_project))
+                .route("/api/projects/{project}", get(get_project))
+                .route("/api/projects/{project}/accept", post(accept_project))
+                .route("/api/projects/{project}/runs", post(create_run))
+                .route("/api/projects/{project}/runs/{run}", get(get_run))
+                .route_layer(middleware::from_fn(local_api)),
+        )
         .with_state(pool)
+}
+
+// This pilot has no browser client or authentication. Reject browser-origin
+// requests; every mutation also requires JSON to avoid simple cross-site forms.
+async fn local_api(request: Request, next: Next) -> Response {
+    if request.headers().contains_key("origin") {
+        return (StatusCode::FORBIDDEN, Json(json!({"code":"browser_origin_rejected","message":"The local pilot API accepts CLI clients only"}))).into_response();
+    }
+    next.run(request).await
+}
+
+fn body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, ApiError> {
+    body.map(|Json(value)| value).map_err(|_| ApiError {
+        status: StatusCode::BAD_REQUEST,
+        code: "invalid_json",
+        message: "Expected a valid JSON request with the documented fields",
+    })
+}
+
+fn identifier(value: &str) -> Result<Uuid, ApiError> {
+    Uuid::parse_str(value).map_err(|_| ApiError {
+        status: StatusCode::BAD_REQUEST,
+        code: "invalid_id",
+        message: "Expected a project/run UUID",
+    })
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Empty {}
+
+async fn register_project(
+    State(pool): State<PgPool>,
+    request: Result<Json<RegisterProject>, JsonRejection>,
+) -> Result<Json<Project>, ApiError> {
+    Ok(Json(local_runs::register(&pool, body(request)?).await?))
+}
+async fn get_project(
+    State(pool): State<PgPool>,
+    Path(project): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let project = local_runs::project(&pool, identifier(&project)?).await?;
+    let path = std::path::PathBuf::from(&project.repository_path);
+    let branch = project.published_branch.clone();
+    let published =
+        tokio::task::spawn_blocking(move || crate::git::local_branch_commit(&path, &branch).ok())
+            .await
+            .ok()
+            .flatten();
+    let state = match (&project.accepted_commit, &published) {
+        (None, _) => "not_accepted",
+        (Some(a), Some(b)) if a == b => "matches",
+        (Some(_), Some(_)) => "differs",
+        _ => "unavailable",
+    };
+    Ok(Json(
+        json!({"project":project,"published_commit":published,"published_state":state}),
+    ))
+}
+async fn accept_project(
+    State(pool): State<PgPool>,
+    Path(project): Path<String>,
+    request: Result<Json<Empty>, JsonRejection>,
+) -> Result<Json<Project>, ApiError> {
+    body(request)?;
+    Ok(Json(
+        local_runs::accept(&pool, identifier(&project)?).await?,
+    ))
+}
+async fn create_run(
+    State(pool): State<PgPool>,
+    Path(project): Path<String>,
+    request: Result<Json<Empty>, JsonRejection>,
+) -> Result<(StatusCode, Json<StoredRun>), ApiError> {
+    body(request)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(local_runs::create_run(&pool, identifier(&project)?).await?),
+    ))
+}
+async fn get_run(
+    State(pool): State<PgPool>,
+    Path((project, run)): Path<(String, String)>,
+) -> Result<Json<StoredRun>, ApiError> {
+    Ok(Json(
+        local_runs::read_run(&pool, identifier(&project)?, identifier(&run)?).await?,
+    ))
 }
 
 async fn readiness(State(pool): State<PgPool>) -> (StatusCode, Json<Value>) {
@@ -261,11 +375,15 @@ pub fn run_from_env() -> Result<(), ServiceError> {
         .enable_all()
         .build()
         .map_err(|_| ServiceError::RuntimeFailed)?;
-    runtime.block_on(async {
+    let result = runtime.block_on(async {
         let service = LocalService::start(config).await?;
         println!("qar listening on http://{}", service.local_address()?);
         service.serve(shutdown_signal()).await
-    })
+    });
+    // A dropped HTTP request cannot cancel an already-running blocking Git
+    // subprocess. Bound runtime teardown rather than wait forever for it.
+    runtime.shutdown_timeout(CONNECT_TIMEOUT);
+    result
 }
 
 #[cfg(test)]
@@ -339,6 +457,48 @@ mod tests {
         let body = to_bytes(ready.into_body(), 1024).await.unwrap();
         let value: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(value["code"], "database_unavailable");
+    }
+
+    #[tokio::test]
+    async fn pilot_routes_reject_browser_and_invalid_mutations_before_storage() {
+        let pool = PgPoolOptions::new()
+            .connect_lazy("postgres://localhost/qar")
+            .unwrap();
+        pool.close().await;
+        let app = router(pool);
+        let path = "/api/projects/00000000-0000-4000-8000-000000000001/runs";
+        for (content_type, payload, expected) in [
+            (None, "{}", StatusCode::BAD_REQUEST),
+            (
+                Some("application/json"),
+                "{\"revision\":\"HEAD\"}",
+                StatusCode::BAD_REQUEST,
+            ),
+        ] {
+            let mut request = Request::builder().method("POST").uri(path);
+            if let Some(content_type) = content_type {
+                request = request.header("content-type", content_type);
+            }
+            let response = app
+                .clone()
+                .oneshot(request.body(Body::from(payload)).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected);
+        }
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(path)
+                    .header("Origin", "http://example.invalid")
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]

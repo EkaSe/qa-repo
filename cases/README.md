@@ -2,13 +2,13 @@
 
 This is the managed directory for testing qar against its own repository. Root `qar.toml` configures it for the CLI; explicit library calls can use `read_catalog(repository_root, Path::new("cases"))`.
 
-Only currently implemented behavior belongs in this catalog: checklist extraction, identity diagnostics, in-memory ID source editing, managed-directory catalog validation, local committed catalog reads, offline initialization/configuration, in-memory runs/results, and localhost service health. Shared project/run operations, permanent ID allocation, and publication are not available yet. Their design documents are not executable acceptance claims.
+Only currently implemented behavior belongs in this catalog: checklist extraction, identity diagnostics, in-memory ID source editing, managed-directory catalog validation, local committed catalog reads, offline initialization/configuration, in-memory runs/results, and localhost service health. Local project registration, acceptance, and persistent run creation/read are also available; follow `docs/development.md` for the walkthrough and the opt-in PostgreSQL integration suite for automated coverage. Persistent result updates, permanent ID allocation, and remote publication are not available yet.
 
 ## How to use these files
 
 Read each document's setup, input examples, checklist, and expected outcomes together. Outermost checkboxes are cases; nested checkboxes describe execution steps. Checkbox state is not a recorded execution result, so leave cases unchecked when recording a result elsewhere.
 
-Cases currently omit identity comments deliberately. They are new, unassigned cases; future publication should assign permanent IDs once that feature and its grammar exist. Do not manually allocate IDs for this initial catalog.
+The initial 46 cases received IDs 1–46 in an explicitly approved, one-time local pilot bootstrap. Preserve those identities. Leave newly added cases unassigned until allocation support exists; the bootstrap is not a general allocation workflow.
 
 Run the existing automated checks from the repository root in PowerShell:
 

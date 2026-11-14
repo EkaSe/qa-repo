@@ -40,10 +40,14 @@ Keep metadata small: settings, branch naming, accepted commit, published IDs, an
 
 ## Runs and results
 
+A future local-only mode should allow creating, executing, and retaining runs on one machine without a shared service. The current local pilot still uses a localhost service and PostgreSQL. Standalone storage, commands, and any exchange with shared projects require a separate design; this direction does not change accepted-source or snapshot invariants.
+
 A new run uses the stored accepted commit of the configured published branch, never an arbitrary revision or working files. If branch HEAD differs, use accepted state without waiting and show the discrepancy. No accepted catalog means no eligible source. Initially include all cases; later support selection by managed-relative files, directories, and/or test IDs.
 
+Runs starting from the same accepted source share an immutable catalog and its case index. Exact document versions can also be shared across catalogs, independently of paths. Acceptance records the validated commit; its catalog is retained when the first run needs it. Later edits belong to that run's working documents and never mutate the shared starting catalog. Stored run snapshots remain readable without the Git repository. The local pilot creates/reads these snapshots; editing/results and retention/deletion remain separate increments.
+
 - Retain full source snapshots, paths, surrounding instructions, and case/step ranges. Edits/moves/deletions must not destroy historical readability.
-- Multiple open runs have independent results, each pinned to one accepted catalog.
+- Each run retains its starting catalog and owns its working Markdown and annotations independently.
 - Each case has at most one current result: passed, failed, skipped, or blocked. No result means no record, not a fifth status.
 - Optional details are arbitrary JSON and do not determine status. Explicit overwrite replaces status and all details; omitted details clear old details.
 - First write creates revision 1. Overwrite requires the current per-result revision and increments it on success. Conflicts leave state unchanged. Keep only the latest result/number; attempts, history, and audit logs are deferred.
@@ -51,7 +55,7 @@ A new run uses the stored accepted commit of the configured published branch, ne
 
 Future scope includes a case's history across recent runs, without requiring general cross-run reporting. This uses each run's retained current result and snapshot, not a history of overwritten results within a run. ID-reuse and case-version context must remain visible rather than implying semantic continuity.
 
-The intended UI shows all run rows together, grouped/collapsible by files/folders. Passing should be as easy as checking a box; other statuses and details/defect links may take extra clicks. UI, CLI, automation, and agents use a common API. WebSockets are required for live shared updates; they do not themselves prevent conflicting writes. A future VS Code tree/webview can use the same API/protocol. Results never change source checkboxes.
+The annotated checklist displays each Markdown file in source order, including prose and nested steps. A gutter beside each identified case row shows its status and editable comment. Passing takes one click. An unexecuted row displays “Not run”. UI, CLI, automation, and agents share the run API, with live updates over WebSockets.
 
 ## Imports
 
@@ -63,10 +67,10 @@ JSON run export/import is agreed future scope for portable run exchange/archive,
 
 ## Source editing from runs — future
 
-Users should be able to edit/add/delete original cases through the repository's Git workflow. Drafts/pending changes do not replace accepted content. Remember the editing base and require explicit resolution of conflicts instead of overwriting newer source. Automatic merging is unnecessary for the MVP.
+Executors edit the Markdown directly in the annotated checklist. Saved edits are immediately visible and executable in that open run. Validation shows problems inline. An incomplete edit preserves existing annotations. Git publication governs the starting catalog for future runs.
 
-After an originating edit is published and accepted, automatically update its row in the originating open run. Preserve any result but mark it stale; absent results stay absent. Other runs retain pinned snapshots and offer explicit adoption with differences. Freshness is separate from status; rechecking/updating a result makes it current.
+Status and comment follow the case ID across edits and moves. For manual results, compare the instruction text on the identified opening checkbox row with the version tested. A wording change preserves the result and shows “Changed since tested”. Moving the row or editing prose or nested steps leaves freshness unchanged. Rechecking records the version now tested.
 
-Deleted originals leave visible rows with a deleted indicator, saved snapshots, and results. Closed runs never change, including when a pending edit publishes after closure. Deleting source and removing a run row are distinct operations.
+Deleting a case leaves its last text and annotations visible under Deleted cases. Closing freezes the working documents and annotations together.
 
-Auto-add membership, deletion freshness, ID-reuse behavior, draft persistence, and race handling remain unresolved. See [architecture](architecture.md) for technical proposals and [roadmap](roadmap.md) for open decisions.
+Review edits shows a file diff including prose. Offer Download patch at closure when edits exist and keep it available afterward. The patch contains only Markdown changes and identifies its base commit for local application. Later, executors can explicitly bring a newer accepted published revision into an open run.

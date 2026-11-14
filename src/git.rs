@@ -214,6 +214,14 @@ pub fn read_configured_git_catalog(
     managed_override: Option<&Path>,
     revision: &str,
 ) -> Result<GitCatalog, GitReadError> {
+    read_configured_git_snapshot(root, managed_override, revision).map(|(catalog, _)| catalog)
+}
+
+pub(crate) fn read_configured_git_snapshot(
+    root: &Path,
+    managed_override: Option<&Path>,
+    revision: &str,
+) -> Result<(GitCatalog, PathBuf), GitReadError> {
     let git = Git {
         executable: OsStr::new("git"),
         root,
@@ -254,7 +262,43 @@ pub fn read_configured_git_catalog(
             .as_ref()
             .map_or(Path::new("cases"), |config| config.managed_directory())
     });
-    read_managed_tree(&git, managed, commit_id)
+    read_managed_tree(&git, managed, commit_id).map(|catalog| (catalog, managed.to_owned()))
+}
+
+/// Physical local repository identity; linked worktrees share their common dir.
+/// Does not attempt to equate separate clones or interpret remote URLs.
+pub(crate) fn local_repository(start: &Path, branch: &str) -> Result<PathBuf, GitReadError> {
+    let root = git_worktree_root(start)?;
+    let git = Git {
+        executable: OsStr::new("git"),
+        root: &root,
+    };
+    git.run(
+        &["check-ref-format", &format!("refs/heads/{branch}")],
+        GitReadErrorKind::InvalidRevision,
+    )?;
+    let output = git.run(
+        &["rev-parse", "--git-common-dir"],
+        GitReadErrorKind::InvalidRepository,
+    )?;
+    let text = std::str::from_utf8(&output).map_err(|_| invalid_output())?;
+    let path = root.join(text.trim_end_matches(['\r', '\n']));
+    path.canonicalize().map_err(|_| {
+        error(
+            GitReadErrorKind::InvalidRepository,
+            "Cannot resolve the local Git common directory",
+        )
+    })
+}
+
+pub(crate) fn local_branch_commit(root: &Path, branch: &str) -> Result<String, GitReadError> {
+    resolve_commit(
+        &Git {
+            executable: OsStr::new("git"),
+            root,
+        },
+        &format!("refs/heads/{branch}"),
+    )
 }
 
 /// Resolve a working checkout root using Git's own worktree discovery.

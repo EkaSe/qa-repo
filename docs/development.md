@@ -16,7 +16,7 @@ cargo run --locked --example run_model
 
 `init` writes missing root configuration/directories, preserves existing files, and runs draft validation. It works offline from checkout subdirectories; repeated invocation does not overwrite config. Validation resolves explicit managed-directory arguments, then config, then defaults. See [CLI configuration](cli.md#initialization-and-configuration). The run example uses synthetic accepted-source data, prints the lifecycle, and discards results on exit. It makes no repository changes and is not an interface for persistent/shared runs. To inspect the library API, use `cargo doc --no-deps --open`; start with `AcceptedCatalog`, `Run`, and `RunError`.
 
-Use `--repo-root C:\path\to\repo --managed-dir cases` for another catalog, `--file parser/discovery.md` for working-file selection, or `--mode publish` for ID completeness. This repository's cases deliberately have no IDs, so publish validation fails until publication support supplies them. [CLI reference](cli.md) documents exit codes/reporting; [architecture](architecture.md) documents source boundaries and limitations.
+Use `--repo-root C:\path\to\repo --managed-dir cases` for another catalog, `--file parser/discovery.md` for working-file selection, or `--mode publish` for ID completeness. This repository's initial pilot cases have assigned IDs from a one-time bootstrap; new unassigned cases block publish validation. [CLI reference](cli.md) documents exit codes/reporting; [architecture](architecture.md) documents source boundaries and limitations.
 
 To install the current executable locally:
 
@@ -60,7 +60,18 @@ cargo run --locked -- serve
 
 In another terminal, use `Invoke-RestMethod http://127.0.0.1:8080/health/live` and `/health/ready`. Ctrl+C drains requests and closes the pool; startup fails clearly when PostgreSQL is unavailable. Keep actual credentials out of Git/shell history; `.env.example` lists variable names only as documentation, and `.env` is not automatically loaded. Avoid putting real passwords in copied terminal transcripts.
 
-Migrations are embedded in the executable and applied/verified at startup, with version/checksum tracking. The initial baseline creates no project/run tables. For a new reviewed migration, add a numbered SQL file and include it in `service::migrator()`; no SQLx CLI, query metadata preparation, or running DB is required to compile. Do not edit a migration already applied to a database; add a new migration instead.
+With the service running, create/read a local run from this repository in another shell:
+
+```powershell
+$project = (cargo run --quiet --locked -- project register --repo-root . --branch main --format json | ConvertFrom-Json).id
+cargo run --quiet --locked -- project accept $project --format json
+$run = (cargo run --quiet --locked -- run create $project --format json | ConvertFrom-Json).id
+cargo run --quiet --locked -- run show $project $run
+```
+
+The pilot case IDs must first be committed to `main` through the ordinary Git workflow; acceptance cannot see working-file IDs. Registration is repeatable. Acceptance validates and stores the exact local branch commit; it does not push/fetch or require that the remote matches. Run creation materializes source only on the first run for that accepted commit. PostgreSQL retains runs across service restarts. These commands create/read snapshots only: recording persistent results, closing runs, and viewing/editing in a browser are next increments. Set `QAR_SERVICE_URL` or pass `--service` for another loopback port. See [HTTP/CLI contracts](cli.md#local-project-and-run-pilot).
+
+Migrations are embedded in the executable and applied/verified at startup, with version/checksum tracking. Migration 1 is a baseline; migration 2 adds the six local-pilot tables. For a new reviewed migration, add a numbered SQL file and include it in `service::migrator()`; no SQLx CLI, query metadata preparation, or running DB is required to compile. Do not edit a migration already applied to a database; add a new migration instead.
 
 Default `cargo test --locked` needs no PostgreSQL. Run the explicit integration suite with a separate disposable test database:
 

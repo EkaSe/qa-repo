@@ -14,6 +14,8 @@ use tokio::{
     sync::oneshot,
     time::timeout,
 };
+#[path = "support/local_pilot.rs"]
+mod local_pilot;
 
 async fn http(address: SocketAddr, path: &str) -> String {
     timeout(Duration::from_secs(5), async {
@@ -89,11 +91,14 @@ async fn postgres_migrations_restart_readiness_and_shutdown_use_an_isolated_sche
         assert_eq!(count, 1);
         let tables: Vec<String> = sqlx::query_scalar("SELECT table_name FROM information_schema.tables WHERE table_schema = $1 AND table_type = 'BASE TABLE'")
             .bind(&checks_schema).fetch_all(&probe).await.unwrap();
-        assert_eq!(tables, vec!["_sqlx_migrations"]);
+        let mut tables = tables;
+        tables.sort();
+        assert_eq!(tables, vec!["_sqlx_migrations", "catalog_cases", "catalog_documents", "catalogs", "document_versions", "projects", "runs"]);
         // Starting again verifies the ledger instead of reapplying the baseline.
         check_http_and_shutdown(&checks_url).await;
         let count: i64 = sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations").fetch_one(&probe).await.unwrap();
-        assert_eq!(count, 1);
+        assert_eq!(count, 2);
+        local_pilot::check(&checks_url).await;
         sqlx::query("UPDATE _sqlx_migrations SET checksum = $1 WHERE version = 1")
             .bind(vec![0_u8]).execute(&probe).await.unwrap();
         let config = ServiceConfig::from_values(Some(&checks_url), Some("127.0.0.1:0")).unwrap();

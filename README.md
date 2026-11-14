@@ -10,11 +10,11 @@ Test cases are ordinary Markdown files in a user-owned Git repository. qar inter
 
 ## Project status
 
-The Rust library extracts checklist cases, interprets numeric identity comments, inserts caller-supplied IDs, and validates managed catalogs from working files or Git commits. `qar init` creates repository configuration and missing managed directories; `qar validate` is read-only with human/JSON output. ID allocation, case-file writes, service connection, and publication are not implemented. This repository's own [test catalog](cases/README.md) lives in `cases/`, configured by root `qar.toml`.
+The Rust library extracts checklist cases, interprets numeric identity comments, inserts caller-supplied IDs, and validates managed catalogs from working files or Git commits. `qar init` creates repository configuration and missing managed directories; `qar validate` is read-only with human/JSON output. General ID allocation, case-file writes, remote service connection, and publication automation are not implemented. This repository's own [test catalog](cases/README.md) lives in `cases/`, configured by root `qar.toml`.
 
-The library also provides an in-memory run/result model: immutable accepted-catalog snapshots, four result statuses, revision-checked overwrites, and closure. Runs are not yet exposed through the CLI, persisted, or shared over a server.
+The library also provides an in-memory run/result model: immutable accepted-catalog snapshots, four result statuses, revision-checked overwrites, and closure. Persistent run creation/read is available through the local service and CLI; persistent result writes and closure are not implemented yet.
 
-`qar serve` now provides a localhost HTTP/PostgreSQL foundation with migrations and health checks. Project registration and persistent run APIs are still planned. See [service setup](docs/development.md#local-postgresql-service).
+`qar serve` provides localhost HTTP/PostgreSQL with migrations, health checks, explicit local project registration and acceptance, and persistent runs sharing immutable catalog snapshots. See [service setup and create/read walkthrough](docs/development.md#local-postgresql-service). The local pilot uses a configured local published branch; remote discovery/synchronization and the viewer remain planned.
 
 ## Try it now
 
@@ -39,7 +39,7 @@ To install the CLI locally, run `cargo install --locked --path .`, then use `qar
 
 Run `cargo test` to verify extraction, identity interpretation, and editing. Extend fixtures under `tests/fixtures/checklists/`, `tests/fixtures/identity/`, and `tests/fixtures/editing/`; each directory has a README.txt explaining its format.
 
-Draft mode is the default. Publish mode requires numeric IDs; our catalog currently has unassigned cases, so it intentionally fails that completeness check until IDs are supplied. Selected-file checks still read the full catalog for identity context and do not imply full-catalog validity. See the CLI documentation for report version 2 and the limits of local publish checks.
+Draft mode is the default. Publish mode requires numeric IDs; this repository's initial pilot cases have assigned IDs. Newly added cases may remain unassigned until allocation support exists. Selected-file checks still read the full catalog for identity context and do not imply full-catalog validity. See the CLI documentation for report version 2 and the limits of local publish checks.
 
 ## Documentation
 

@@ -24,6 +24,7 @@ pub use git::{
     read_git_catalog,
 };
 mod identity;
+pub mod local_runs;
 mod runs;
 pub mod service;
 pub use editing::{AssignId, EditError, assign_ids};

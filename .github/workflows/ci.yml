@@ -73,5 +73,5 @@ jobs:
           persist-credentials: false
       - name: Install stable Rust
         run: rustup toolchain install stable --profile minimal
-      - name: Test migrations, readiness, restart, and shutdown
+      - name: Test local runs, snapshot isolation, migrations, and shutdown
         run: cargo +stable test --locked --features postgres-tests --test postgres -- --nocapture

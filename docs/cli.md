@@ -4,7 +4,35 @@
 
 `qar serve` takes no arguments; use `qar serve --help` for usage. Set `DATABASE_URL` to an existing PostgreSQL database and optionally `QAR_LISTEN_ADDR` (default `127.0.0.1:8080`). Numeric loopback addresses only; public/wildcard binds are rejected. Configuration/connection/migration/bind/runtime errors return exit 2 with redacted stage codes on stderr. A clean Ctrl+C shutdown returns 0; Unix also handles SIGTERM. The service does not use the validation JSON report format.
 
-The listener is served only after successful pool creation and embedded migration verification. `GET /health/live` returns `{"status":"alive"}` (200); `GET /health/ready` returns `{"status":"ready"}` (200) after a DB probe, or `{"status":"not_ready","code":"database_unavailable"}` (503). Live checks require no DB query; readiness has a two-second deadline. These are operational probes, not project/catalog acceptance. No project/run HTTP API exists yet. See [native setup and DB tests](development.md#local-postgresql-service).
+The listener is served only after successful pool creation and embedded migration verification. `GET /health/live` returns `{"status":"alive"}` (200); `GET /health/ready` returns `{"status":"ready"}` (200) after a DB probe, or `{"status":"not_ready","code":"database_unavailable"}` (503). Live checks require no DB query; readiness has a two-second deadline. These are operational probes, not project/catalog acceptance. See [native setup and DB tests](development.md#local-postgresql-service).
+
+## Local project and run pilot
+
+```text
+qar project register --repo-root PATH --branch main
+qar project show PROJECT_ID
+qar project accept PROJECT_ID
+qar run create PROJECT_ID
+qar run show PROJECT_ID RUN_ID
+```
+
+These commands accept `--service http://127.0.0.1:8080` and `--format human|json` (human by default). Service precedence is explicit option, `QAR_SERVICE_URL`, then that default. Only numeric loopback HTTP origins are supported: no credentials, URL paths, redirects, proxies, TLS, or automatic retries. Commands call HTTP, never PostgreSQL. Success returns exit 0; usage, connection, and service errors return exit 2 on stderr. JSON mode prints the successful response as JSON; errors currently remain text. `run show` human output includes complete saved Markdown; `run create` prints its IDs, commit, and case count. Project human output currently uses readable JSON.
+
+Registration requires an explicit local checkout path and branch; the path must be visible to the service on the same machine. A canonical Git common directory identifies this pilot project, making repeat registration/linked worktrees converge; separate clones and relocation need later identity support. Conflicting branch settings return `settings_conflict`. The service reads committed configuration, not working edits. Acceptance validates the configured `refs/heads/<branch>` in publish mode and stores its hash; it does not fetch, prove a remote push, or create snapshot rows. Invalid content keeps the previous accepted commit.
+
+Run creation takes no revision/selection and includes the whole accepted catalog. The first run persists immutable documents/cases atomically; later runs share that catalog, even if local Git becomes unavailable. `project show` includes `published_commit` and `published_state`: `not_accepted`, `matches`, `differs`, or `unavailable`. CLI creation observes this state first and reports a discrepancy, then creates from accepted state; the observation is not a lock on the Git branch. Every successful create request makes a distinct run. A timeout, lost response, or post-commit read failure may leave a committed run: inspect stored state before deciding to retry; listing/reconciliation/idempotency are deferred. No result writes, closure, viewer, or deletion exists yet.
+
+| HTTP method/path | Request | Success |
+| --- | --- | --- |
+| `POST /api/projects` | `{"repository_path":"...","published_branch":"main"}` | 200 project with UUID, local identity/path, branch, accepted hash/revision |
+| `GET /api/projects/{project}` | None | 200 `{project, published_commit, published_state}` |
+| `POST /api/projects/{project}/accept` | `{}` | 200 updated project |
+| `POST /api/projects/{project}/runs` | `{}` | 201 run snapshot |
+| `GET /api/projects/{project}/runs/{run}` | None | 200 saved run snapshot |
+
+Mutation requests require `application/json`; unknown fields are rejected. Run responses include `id`, `project_id`, `starting_catalog_id`, `commit_id`, `managed_directory`, `index_version`, `created_at` (UTC), `documents` (`path`, `document_version_id`, complete `source`), and `cases` (`id`, `document_path`, `source_start`, `source_end`). Offsets are UTF-8 bytes with exclusive ends into the matching saved document. JSON escapes control characters without changing stored source. These responses are not the future archive/import format.
+
+Application errors use `{code,message}`: 400 invalid JSON/UUID, 404 unknown or cross-project run, 409 settings/acceptance conflicts or missing accepted state, 422 Git/catalog rejection, 503 storage failure. Framework routing/body-size failures may use their own response format; OpenAPI generation remains deferred. Browser Origin headers are rejected for the pilot API; there is no authenticated/public service or browser client.
 
 ## Initialization and configuration
 
