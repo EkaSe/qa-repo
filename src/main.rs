@@ -8,15 +8,20 @@ use std::{
 
 use qar::{
     Catalog, CatalogDiagnosticKind, CatalogReadErrorKind, DiagnosticKind, Identity, ValidationMode,
-    ValidationScope, read_catalog, read_git_catalog, read_selected_catalog,
+    ValidationScope, find_repository_root, init_repository, read_catalog,
+    read_configured_git_catalog, read_repository_config, read_selected_catalog,
 };
 use serde_json::{Value, json};
 
-const HELP: &str = "qar read-only catalog validation
+const HELP: &str = "qar repository setup and catalog validation
 
 Usage: qar validate [--repo-root PATH] [--managed-dir PATH] [--revision REV] [--file PATH ...] [--mode draft|publish] [--format human|json]
+       qar init [--repo-root PATH] [--managed-dir PATH] [--format human|json]
 
-Defaults: --repo-root . --managed-dir cases --mode draft --format human
+Managed directory: explicit --managed-dir, then root qar.toml, then cases/.
+Without --repo-root, discover the nearest checkout root; otherwise use the current directory.
+Defaults: --mode draft --format human
+init creates missing configuration/directories and runs draft validation; it does not publish.
 Exit codes: 0 valid, 1 validation errors, 2 usage/load/output errors.
 --file paths are managed-relative; the full catalog is still read for identity context.
 --revision reads a local Git commit without checkout; cannot be combined with --file.
@@ -26,7 +31,9 @@ Use --help for this message.";
 
 struct Options {
     root: PathBuf,
-    managed: PathBuf,
+    managed: Option<PathBuf>,
+    root_explicit: bool,
+    init: bool,
     json: bool,
     files: Vec<PathBuf>,
     mode: ValidationMode,
@@ -37,6 +44,7 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     if args.as_slice() == [OsString::from("--help")]
         || args.as_slice() == [OsString::from("validate"), OsString::from("--help")]
+        || args.as_slice() == [OsString::from("init"), OsString::from("--help")]
     {
         return emit(HELP.as_bytes(), false, 0);
     }
@@ -53,10 +61,10 @@ fn main() -> ExitCode {
             _ => None,
         })
         .unwrap_or(Some(ValidationMode::Draft));
-    let options = match parse_args(&args) {
+    let mut options = match parse_args(&args) {
         Ok(options) => options,
         Err(message) => {
-            return emit_error(
+            return emit_command_error(
                 json_requested,
                 "usage_error",
                 &message,
@@ -67,6 +75,11 @@ fn main() -> ExitCode {
                     "managed_directory"
                 },
                 requested_mode,
+                if args.first().is_some_and(|arg| arg == "init") {
+                    "init"
+                } else {
+                    "validate"
+                },
             );
         }
     };
@@ -76,8 +89,47 @@ fn main() -> ExitCode {
         "selected_files"
     };
     let mut commit_id = None;
+    let mut initialization = None;
+    if options.init {
+        match init_repository(&options.root, options.managed.as_deref()) {
+            Ok(result) => {
+                initialization = Some(json!({"configured":true, "created":result.created,
+                    "repository_root": result.root.to_string_lossy(),
+                    "managed_directory": display_path(result.config.managed_directory()),
+                    "connected":false, "accepted_catalog":false}));
+                options.root = result.root;
+                options.managed = Some(result.config.managed_directory().to_owned());
+            }
+            Err(error) => {
+                return emit_command_error(
+                    options.json,
+                    error.code,
+                    &error.to_string(),
+                    error.path.as_deref(),
+                    scope,
+                    Some(options.mode),
+                    "init",
+                );
+            }
+        }
+    } else if !options.root_explicit {
+        match find_repository_root(&options.root) {
+            Ok(Some(root)) => options.root = root,
+            Ok(None) => (),
+            Err(error) => {
+                return emit_error(
+                    options.json,
+                    error.code,
+                    &error.to_string(),
+                    error.path.as_deref(),
+                    scope,
+                    Some(options.mode),
+                );
+            }
+        }
+    }
     let loaded = if let Some(revision) = &options.revision {
-        match read_git_catalog(&options.root, &options.managed, revision) {
+        match read_configured_git_catalog(&options.root, options.managed.as_deref(), revision) {
             Ok(snapshot) => {
                 commit_id = Some(snapshot.commit_id);
                 Ok(snapshot.catalog)
@@ -93,10 +145,31 @@ fn main() -> ExitCode {
                 );
             }
         }
-    } else if options.files.is_empty() {
-        read_catalog(&options.root, &options.managed)
     } else {
-        read_selected_catalog(&options.root, &options.managed, &options.files)
+        let config = match read_repository_config(&options.root) {
+            Ok(config) => config,
+            Err(error) => {
+                return emit_command_error(
+                    options.json,
+                    error.code,
+                    &error.to_string(),
+                    error.path.as_deref(),
+                    scope,
+                    Some(options.mode),
+                    if options.init { "init" } else { "validate" },
+                );
+            }
+        };
+        let managed = options.managed.as_deref().unwrap_or_else(|| {
+            config
+                .as_ref()
+                .map_or(Path::new("cases"), |config| config.managed_directory())
+        });
+        if options.files.is_empty() {
+            read_catalog(&options.root, managed)
+        } else {
+            read_selected_catalog(&options.root, managed, &options.files)
+        }
     };
     let mut catalog = match loaded {
         Ok(catalog) => catalog,
@@ -109,18 +182,28 @@ fn main() -> ExitCode {
                 CatalogReadErrorKind::NotDirectory => "not_directory",
                 CatalogReadErrorKind::Io(_) => "io_error",
             };
-            return emit_error(
+            let message = if options.init {
+                format!("Repository configured locally, but draft catalog loading failed: {error}")
+            } else {
+                error.to_string()
+            };
+            return emit_command_error(
                 options.json,
                 code,
-                &error.to_string(),
+                &message,
                 Some(&error.path),
                 scope,
                 Some(options.mode),
+                if options.init { "init" } else { "validate" },
             );
         }
     };
     catalog.validate(options.mode);
     let mut report = catalog_report(&catalog);
+    if let Some(initialization) = initialization {
+        report["command"] = json!("init");
+        report["initialization"] = initialization;
+    }
     if let Some(commit_id) = commit_id {
         report["validation_context"]["source"] = json!("git_commit");
         report["validation_context"]["commit_id"] = json!(commit_id);
@@ -138,12 +221,17 @@ fn main() -> ExitCode {
 }
 
 fn parse_args(args: &[OsString]) -> Result<Options, String> {
-    if args.first().is_none_or(|command| command != "validate") {
-        return Err("Expected the validate command; use --help for usage".into());
+    if args
+        .first()
+        .is_none_or(|command| command != "validate" && command != "init")
+    {
+        return Err("Expected validate or init; use --help for usage".into());
     }
     let mut options = Options {
         root: PathBuf::from("."),
-        managed: PathBuf::from("cases"),
+        managed: None,
+        root_explicit: false,
+        init: args[0] == "init",
         json: false,
         files: Vec::new(),
         mode: ValidationMode::Draft,
@@ -159,6 +247,9 @@ fn parse_args(args: &[OsString]) -> Result<Options, String> {
         ) {
             return Err(format!("Unknown option: {flag}"));
         }
+        if options.init && !matches!(flag, "--repo-root" | "--managed-dir" | "--format") {
+            return Err(format!("Option {flag} is not supported by init"));
+        }
         if flag != "--file" && seen.contains(&flag) {
             return Err(format!("Repeated option: {flag}"));
         }
@@ -168,8 +259,11 @@ fn parse_args(args: &[OsString]) -> Result<Options, String> {
             .filter(|value| !value.to_string_lossy().starts_with("--"))
             .ok_or_else(|| format!("Missing value for {flag}"))?;
         match flag {
-            "--repo-root" => options.root = PathBuf::from(value),
-            "--managed-dir" => options.managed = PathBuf::from(value),
+            "--repo-root" => {
+                options.root = PathBuf::from(value);
+                options.root_explicit = true;
+            }
+            "--managed-dir" => options.managed = Some(PathBuf::from(value)),
             "--file" => options.files.push(PathBuf::from(value)),
             "--revision" => {
                 options.revision = Some(
@@ -284,6 +378,12 @@ fn location(path: &Path, source: &str, range: std::ops::Range<usize>) -> Value {
 
 fn human_report(report: &Value) -> String {
     let mut output = String::new();
+    if report["command"] == "init" {
+        let init = &report["initialization"];
+        output.push_str(&format!("Repository {}: {}\nManaged directory: {}\nConfigured locally; no service connection or accepted catalog was established.\n",
+            if init["created"] == true { "initialized" } else { "already initialized" },
+            init["repository_root"].as_str().unwrap(), init["managed_directory"].as_str().unwrap()));
+    }
     if report["validation_context"]["source"] == "git_commit" {
         output.push_str(&format!(
             "Git commit: {}\n",
@@ -358,9 +458,21 @@ fn emit_error(
     scope: &str,
     mode: Option<ValidationMode>,
 ) -> ExitCode {
+    emit_command_error(json_output, code, message, path, scope, mode, "validate")
+}
+
+fn emit_command_error(
+    json_output: bool,
+    code: &str,
+    message: &str,
+    path: Option<&Path>,
+    scope: &str,
+    mode: Option<ValidationMode>,
+    command: &str,
+) -> ExitCode {
     if json_output {
         let report = json!({
-            "schema_version": 2, "command": "validate", "scope": scope, "status": "error",
+            "schema_version": 2, "command": command, "scope": scope, "status": "error",
             "mode": mode.map(mode_name),
             "summary": null, "diagnostics": [],
             "errors": [{ "code": code, "message": message,

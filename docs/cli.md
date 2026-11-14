@@ -1,4 +1,31 @@
-# Validation CLI
+# Repository setup and validation CLI
+
+## Initialization and configuration
+
+```powershell
+qar init
+qar init --managed-dir qa/checklists --format json
+qar init --repo-root C:\path\to\checkout
+```
+
+`init` requires installed Git and an existing working checkout, not a bare repository. From any subdirectory it discovers the worktree root (including linked worktrees), creates missing managed-directory components, and creates root `qar.toml`:
+
+```toml
+version = 1
+managed_directory = "cases"
+```
+
+There are exactly two required fields; unknown fields, duplicate keys, unsupported versions, and malformed TOML are errors. Tracked paths are UTF-8, slash-separated, relative normal components without `.git`, parent traversal, trailing dots/spaces, Windows-reserved names/characters, or collision with root `qar.toml`. Windows CLI path separators are converted when creating configuration. This stricter config-path policy does not claim complete filesystem containment.
+
+Existing configuration is validated and preserved byte-for-byte. Repeating init with a different `--managed-dir` fails with `configuration_conflict`; edit the file explicitly instead. No source text, IDs, Git index/refs, credentials, or service state is changed. Configuration creation uses create-new semantics to prevent overwriting another file; this is not a transactional multi-file operation. A failed draft check leaves configuration/directories in place. Concurrent readers during initial writing may need to retry; an interrupted initial write may need manual correction. No files are deleted for rollback.
+
+After setup, init runs draft validation: exit 0 for successful checks (unassigned cases allowed), 1 for semantic diagnostics, 2 for operational/usage errors. JSON uses command `init` with the draft catalog report and an `initialization` object: `configured`, `created`, `repository_root`, `managed_directory`, `connected: false`, and `accepted_catalog: false`. Failures before catalog reporting use the normal error envelope; a catalog-load failure explicitly says configuration exists. Successful setup/checks never imply publication readiness or connection. Only `--repo-root`, `--managed-dir`, and `--format` are accepted by init.
+
+Validation precedence: explicit `--managed-dir` > valid root `qar.toml` > `cases/`. Invalid existing config is never silently ignored, even with an override. Without `--repo-root`, working-file validation discovers the nearest `.git` marker without invoking Git, falling back to the current directory outside Git. Explicit `--repo-root` is the caller's anchor and is not searched upward. Only root configuration is read; nested configs do not shadow it. Ordinary working-file validation remains available without installed Git and outside repositories. It never creates files/directories.
+
+For `--revision`, config and case contents come from the same resolved commit, including in bare repositories. Uncommitted config is ignored; a missing committed config uses `cases/`. An explicit managed path still overrides valid committed config. Config must be a regular blob. The existing `read_git_catalog` library function remains explicitly path-driven; `read_configured_git_catalog` adds optional override/config/default resolution.
+
+Config errors use `invalid_configuration`, `unsupported_configuration_version`, `invalid_managed_directory`, `configuration_conflict`, or ordinary link/path/I/O codes. Git config parse/version failures use `invalid_configuration` with an explanatory message. No service/project UUID or machine settings belong in this file. `qar connect` is not implemented.
 
 Run from the repository root using native Cargo:
 
@@ -10,7 +37,7 @@ cargo run --locked -- validate --repo-root C:\path\to\repo --managed-dir tests/c
 cargo run --locked -- --help
 ```
 
-The command defaults to repository root `.` (the current working directory), managed directory `cases`, draft validation, and human-readable output. Quote paths containing spaces. There is no configuration-file loader, ID allocator, or publisher.
+Validation defaults to discovered checkout root (current directory outside Git), configured directory or `cases`, draft mode, and human output. Quote paths containing spaces. No ID allocator or publisher is implemented.
 
 ## Draft and publish modes
 
@@ -63,7 +90,7 @@ Top-level fields:
 | Field | Meaning |
 | --- | --- |
 | schema_version | Integer `2`; breaking report changes require a new version |
-| command | `validate` |
+| command | `validate` or `init` |
 | scope | `managed_directory` or `selected_files`; never implies publication validation |
 | mode | `draft` or `publish`; null for an invalid mode argument |
 | selected_files | Sorted managed-relative selected paths, or null for a full-directory report |

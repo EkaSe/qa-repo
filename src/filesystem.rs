@@ -226,7 +226,7 @@ fn discover(root: &Path) -> Result<Vec<PathBuf>, CatalogReadError> {
     Ok(files)
 }
 
-fn inspect(path: &Path) -> Result<fs::Metadata, CatalogReadError> {
+pub(crate) fn inspect(path: &Path) -> Result<fs::Metadata, CatalogReadError> {
     let metadata = fs::symlink_metadata(path).map_err(|error| io_error(path, error))?;
     if is_link(&metadata) {
         return Err(CatalogReadError {

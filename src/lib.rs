@@ -6,6 +6,11 @@ use std::ops::Range;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
 mod catalog;
+mod config;
+pub use config::{
+    ConfigError, InitResult, RepositoryConfig, find_repository_root, init_repository,
+    read_repository_config,
+};
 mod editing;
 mod filesystem;
 mod git;
@@ -14,7 +19,10 @@ pub use catalog::{
     ValidationScope,
 };
 pub use filesystem::{CatalogReadError, CatalogReadErrorKind, read_catalog, read_selected_catalog};
-pub use git::{GitCatalog, GitReadError, GitReadErrorKind, read_git_catalog};
+pub use git::{
+    GitCatalog, GitReadError, GitReadErrorKind, git_worktree_root, read_configured_git_catalog,
+    read_git_catalog,
+};
 mod identity;
 mod runs;
 pub use editing::{AssignId, EditError, assign_ids};

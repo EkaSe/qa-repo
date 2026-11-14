@@ -135,7 +135,7 @@ fn supports_custom_directory_help_and_rejects_unknown_format() {
         .unwrap();
     assert!(help.status.success());
     let help = String::from_utf8(help.stdout).unwrap();
-    assert!(help.starts_with("qar read-only catalog validation\n"));
+    assert!(help.starts_with("qar repository setup and catalog validation\n"));
     assert!(help.contains("Usage: qar validate"));
 }
 

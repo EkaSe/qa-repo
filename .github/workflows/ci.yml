@@ -26,6 +26,8 @@ jobs:
         run: cargo +stable test --locked -- --nocapture
       - name: Validate qar catalog
         run: cargo +stable run --locked -- validate --managed-dir cases
+      - name: Check repository initialization
+        run: cargo +stable run --locked -- init --format json
       - name: Validate qar catalog as JSON
         run: cargo +stable run --locked -- validate --managed-dir cases --format json
       - name: Validate a selected catalog file

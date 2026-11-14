@@ -29,6 +29,7 @@ pub enum GitReadErrorKind {
     InvalidOutput,
     CommandFailed,
     PartialCloneUnsupported,
+    InvalidConfiguration,
 }
 
 impl GitReadErrorKind {
@@ -44,6 +45,7 @@ impl GitReadErrorKind {
             Self::InvalidOutput => "git_invalid_output",
             Self::CommandFailed => "git_command_failed",
             Self::PartialCloneUnsupported => "git_partial_clone_unsupported",
+            Self::InvalidConfiguration => "invalid_configuration",
         }
     }
 }
@@ -199,13 +201,85 @@ fn read_with_git(
             "Managed directory must be a nonempty repository-relative path without parent components",
         ));
     }
+    let git = Git { executable, root };
+    let commit_id = resolve_commit(&git, revision)?;
+    read_managed_tree(&git, managed, commit_id)
+}
+
+/// Read repository configuration and cases from the same immutable commit.
+/// An explicit managed path overrides valid configuration; absent configuration
+/// defaults to cases/. Malformed/unsupported configuration is never ignored.
+pub fn read_configured_git_catalog(
+    root: &Path,
+    managed_override: Option<&Path>,
+    revision: &str,
+) -> Result<GitCatalog, GitReadError> {
+    let git = Git {
+        executable: OsStr::new("git"),
+        root,
+    };
+    let commit_id = resolve_commit(&git, revision)?;
+    let config = git
+        .entries(&commit_id)?
+        .into_iter()
+        .find(|entry| entry.name == b"qar.toml");
+    let configured = if let Some(entry) = config {
+        if !matches!(entry.mode.as_str(), "100644" | "100755") {
+            return Err(error(
+                GitReadErrorKind::InvalidConfiguration,
+                "qar.toml must be a regular Git blob",
+            ));
+        }
+        let bytes = git.run(
+            &["cat-file", "blob", &entry.oid],
+            GitReadErrorKind::CommandFailed,
+        )?;
+        let source = std::str::from_utf8(&bytes).map_err(|_| {
+            error(
+                GitReadErrorKind::InvalidConfiguration,
+                "qar.toml must be UTF-8",
+            )
+        })?;
+        Some(crate::RepositoryConfig::parse(source).map_err(|cause| {
+            error(
+                GitReadErrorKind::InvalidConfiguration,
+                format!("qar.toml: {cause}"),
+            )
+        })?)
+    } else {
+        None
+    };
+    let managed = managed_override.unwrap_or_else(|| {
+        configured
+            .as_ref()
+            .map_or(Path::new("cases"), |config| config.managed_directory())
+    });
+    read_managed_tree(&git, managed, commit_id)
+}
+
+/// Resolve a working checkout root using Git's own worktree discovery.
+pub fn git_worktree_root(start: &Path) -> Result<PathBuf, GitReadError> {
+    let git = Git {
+        executable: OsStr::new("git"),
+        root: start,
+    };
+    let output = git.run(
+        &["rev-parse", "--show-toplevel"],
+        GitReadErrorKind::InvalidRepository,
+    )?;
+    let text = std::str::from_utf8(&output).map_err(|_| invalid_output())?;
+    let text = text.strip_suffix('\n').unwrap_or(text);
+    let text = text.strip_suffix('\r').unwrap_or(text);
+    Ok(PathBuf::from(text))
+}
+
+fn resolve_commit(git: &Git<'_>, revision: &str) -> Result<String, GitReadError> {
     if revision.is_empty() || revision.starts_with('-') || revision.contains(['\0', '\n', '\r']) {
         return Err(error(
             GitReadErrorKind::InvalidRevision,
             "Expected a nonempty Git revision, not an option",
         ));
     }
-    let git = Git { executable, root };
     git.run(
         &["rev-parse", "--git-dir"],
         GitReadErrorKind::InvalidRepository,
@@ -240,6 +314,25 @@ fn read_with_git(
         .to_owned();
     if !is_oid(&commit_id) {
         return Err(invalid_output());
+    }
+    Ok(commit_id)
+}
+
+fn read_managed_tree(
+    git: &Git<'_>,
+    managed: &Path,
+    commit_id: String,
+) -> Result<GitCatalog, GitReadError> {
+    let components: Vec<_> = managed.components().collect();
+    if components.is_empty()
+        || components
+            .iter()
+            .any(|part| !matches!(part, Component::Normal(_)))
+    {
+        return Err(error(
+            GitReadErrorKind::InvalidManagedDirectory,
+            "Managed directory must be a nonempty repository-relative path without parent components",
+        ));
     }
     let mut tree = commit_id.clone();
     for component in components {

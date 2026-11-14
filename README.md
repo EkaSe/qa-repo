@@ -10,7 +10,7 @@ Test cases are ordinary Markdown files in a user-owned Git repository. qar inter
 
 ## Project status
 
-The Rust library extracts checklist cases, interprets numeric identity comments, inserts caller-supplied IDs, and loads a managed directory with document and cross-file diagnostics. A read-only CLI validates catalogs with human-readable or JSON output. ID allocation, file writes, and publication are not implemented. This repository's own [test catalog](cases/README.md) lives in `cases/`. No configuration-file format has been introduced.
+The Rust library extracts checklist cases, interprets numeric identity comments, inserts caller-supplied IDs, and validates managed catalogs from working files or Git commits. `qar init` creates repository configuration and missing managed directories; `qar validate` is read-only with human/JSON output. ID allocation, case-file writes, service connection, and publication are not implemented. This repository's own [test catalog](cases/README.md) lives in `cases/`, configured by root `qar.toml`.
 
 The library also provides an in-memory run/result model: immutable accepted-catalog snapshots, four result statuses, revision-checked overwrites, and closure. Runs are not yet exposed through the CLI, persisted, or shared over a server.
 
@@ -19,6 +19,7 @@ The library also provides an in-memory run/result model: immutable accepted-cata
 From this checkout, with Rust/Cargo and Git installed:
 
 ```powershell
+cargo run --locked -- init
 cargo run --locked -- validate
 cargo run --locked -- validate --format json
 cargo run --locked -- validate --file parser/discovery.md --format json
@@ -29,6 +30,8 @@ cargo run --locked --example run_model
 The example prints case snapshots, records/replaces a result, rejects a stale revision, and closes the run. It uses a synthetic catalog/commit and discards results when it exits; it is a library demonstration, not publication or a persistent run command.
 
 To validate another repository, add `--repo-root C:\path\to\repo --managed-dir cases`. Add `--mode publish` to require assigned IDs. No command executes the checklist steps automatically.
+
+From anywhere inside a Git checkout, `qar init` finds its root, creates version-1 `qar.toml` and a missing `cases/` directory, then runs draft validation. Use `--managed-dir qa/checklists` for another layout. Existing configuration and checklist text are preserved. Validation uses an explicit `--managed-dir` first, then configuration, then `cases/`; Git revision checks read configuration from that same commit. Initialization does not connect to a service or establish accepted published state.
 
 To install the CLI locally, run `cargo install --locked --path .`, then use `qar validate`.
 

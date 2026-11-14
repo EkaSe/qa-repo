@@ -7,13 +7,14 @@ Use native Rust/Cargo and Git on PATH. Windows/PowerShell and Linux are supporte
 From the checkout:
 
 ```powershell
+cargo run --locked -- init
 cargo run --locked -- validate
 cargo run --locked -- validate --format json
 cargo run --locked -- validate --revision HEAD --format json
 cargo run --locked --example run_model
 ```
 
-The example uses synthetic accepted-source data, prints the run lifecycle, and discards results on exit. It makes no repository changes and is not an interface for real persistent/shared runs. To inspect the library API, use `cargo doc --no-deps --open`; start with `AcceptedCatalog`, `Run`, and `RunError`.
+`init` writes missing root configuration/directories, preserves existing files, and runs draft validation. It works offline from checkout subdirectories; repeated invocation does not overwrite config. Validation resolves explicit managed-directory arguments, then config, then defaults. See [CLI configuration](cli.md#initialization-and-configuration). The run example uses synthetic accepted-source data, prints the lifecycle, and discards results on exit. It makes no repository changes and is not an interface for persistent/shared runs. To inspect the library API, use `cargo doc --no-deps --open`; start with `AcceptedCatalog`, `Run`, and `RunError`.
 
 Use `--repo-root C:\path\to\repo --managed-dir cases` for another catalog, `--file parser/discovery.md` for working-file selection, or `--mode publish` for ID completeness. This repository's cases deliberately have no IDs, so publish validation fails until publication support supplies them. [CLI reference](cli.md) documents exit codes/reporting; [architecture](architecture.md) documents source boundaries and limitations.
 
