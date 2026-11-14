@@ -10,7 +10,7 @@ Use `qar::parse_document` for these checks; see the [catalog instructions](../RE
 - [ ] Implicit placeholder
 ```
 
-- [ ] Distinguish assigned identity from new cases
+- [ ] Distinguish assigned identity from new cases <!-- test id=29 -->
   - [ ] Parse the example above.
   - [ ] Verify identities are Assigned("104"), Unassigned, and Unassigned.
   - [ ] Verify there are no diagnostics and the numeric source slice is exactly `104`.
@@ -24,7 +24,7 @@ Use `qar::parse_document` for these checks; see the [catalog instructions](../RE
 - [ ] Correct <!-- test id=105 -->
 ```
 
-- [ ] Retain valid candidates while reporting malformed metadata
+- [ ] Retain valid candidates while reporting malformed metadata <!-- test id=30 -->
   - [ ] Parse the example above with LF, then with CRLF.
   - [ ] Verify the first identity is Invalid, the second is Assigned("105"), and MalformedMetadata points to the first comment.
   - [ ] Repeat using ID values `0`, `01`, `-1`, `TC-104`, and `new`; verify each is invalid.
@@ -33,17 +33,17 @@ Use `qar::parse_document` for these checks; see the [catalog instructions](../RE
 
 ## Ownership and uniqueness
 
-- [ ] Reject misplaced identity comments
+- [ ] Reject misplaced identity comments <!-- test id=31 -->
   - [ ] Put a test comment on a continuation line or a nested step instead of the case opening line.
   - [ ] Verify MisplacedMetadata is returned and the owning case is Invalid.
 
-- [ ] Reject duplicate IDs and repeated metadata
+- [ ] Reject duplicate IDs and repeated metadata <!-- test id=32 -->
   - [ ] Parse two cases using numeric ID `104`; verify both identities are Invalid and DuplicateId points to the later ID.
   - [ ] Parse one case with two identical test comments; verify Invalid identity and MultipleMetadata.
 
 ## Documentation and source preservation
 
-- [ ] Ignore metadata examples in code
+- [ ] Ignore metadata examples in code <!-- test id=33 -->
   - [ ] Parse a case with an inline-code example of a test comment, plus a fenced code example containing malformed metadata.
   - [ ] Verify examples produce no identity assignment or diagnostics.
   - [ ] Verify the source remains unchanged.

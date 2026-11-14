@@ -19,14 +19,14 @@ Input:
 - [X] Logout
 ```
 
-- [ ] Discover cases and their immediate checkbox steps
+- [ ] Discover cases and their immediate checkbox steps <!-- test id=19 -->
   - [ ] Parse the Authentication input above.
   - [ ] Verify that four items are returned in source order.
   - [ ] Verify parent values are `None`, `Some(0)`, `Some(0)`, and `None`.
 
   Expected: Login and Logout are cases; Enter credentials and Submit belong to Login. Checked state does not exclude items or create execution results.
 
-- [ ] Treat checked and unchecked boxes equally for discovery
+- [ ] Treat checked and unchecked boxes equally for discovery <!-- test id=20 -->
   - [ ] Parse `- [ ] Login`, `- [x] Login`, and `- [X] Login` separately.
   - [ ] Verify that each input yields one item with no parent.
 
@@ -46,7 +46,7 @@ Input:
 - [ ] Logout
 ```
 
-- [ ] Find the nearest checkbox ancestor through ordinary list wrappers
+- [ ] Find the nearest checkbox ancestor through ordinary list wrappers <!-- test id=21 -->
   - [ ] Parse the Feature group input above.
   - [ ] Verify five checkbox items are returned; ordinary list items are not returned.
   - [ ] Verify parent values are `None`, `Some(0)`, `Some(1)`, `Some(0)`, and `None`.
@@ -76,7 +76,7 @@ Inline `- [ ] example` is documentation.
 - [ ] Actual case
 ````
 
-- [ ] Ignore checkbox-looking text in code and HTML comments
+- [ ] Ignore checkbox-looking text in code and HTML comments <!-- test id=22 -->
   - [ ] Parse the Notes input above.
   - [ ] Verify exactly one item is returned, for Actual case.
 
@@ -84,7 +84,7 @@ Inline `- [ ] example` is documentation.
 
 <!-- Maintainer note: this comment is documentation, not case identity metadata. -->
 
-- [ ] Return no cases for an empty document or plain documentation
+- [ ] Return no cases for an empty document or plain documentation <!-- test id=23 -->
   - [ ] Parse an empty string.
   - [ ] Parse a heading followed by prose and an ordinary bullet list without checkboxes.
   - [ ] Verify both results are empty vectors.

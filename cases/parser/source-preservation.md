@@ -21,7 +21,7 @@ Introduction 🦀
 
 The comment above is the approved unassigned placeholder. These checks call `parse_checklist`, which preserves it without interpreting identity; `parse_document` adds identity interpretation.
 
-- [ ] Include continuation content and nested steps in a case source range
+- [ ] Include continuation content and nested steps in a case source range <!-- test id=34 -->
   - [ ] Parse the Login input above.
   - [ ] Verify three items are returned with parents `None`, `Some(0)`, and `None`.
   - [ ] Slice the original source using the first item's `source_range`.
@@ -30,7 +30,7 @@ The comment above is the approved unassigned placeholder. These checks call `par
 
   Expected: the case range includes the whole Markdown item. The child step's range is contained within it; the introduction is outside it.
 
-- [ ] Locate checkbox markers independently of complete item ranges
+- [ ] Locate checkbox markers independently of complete item ranges <!-- test id=35 -->
   - [ ] Slice each item's `marker_range` from the same input.
   - [ ] Verify the slices are `[ ]`, `[x]`, and `[ ]` respectively.
   - [ ] Verify each marker range lies inside its complete item range.
@@ -50,7 +50,7 @@ Input:
 + [ ] Close café
 ```
 
-- [ ] Return valid UTF-8 byte ranges around multibyte text
+- [ ] Return valid UTF-8 byte ranges around multibyte text <!-- test id=36 -->
   - [ ] Parse the Café input above.
   - [ ] Verify four items with parents `None`, `Some(0)`, `Some(1)`, and `None`.
   - [ ] Slice every marker and complete item from the original string.
@@ -58,7 +58,7 @@ Input:
 
   Expected: offsets are byte positions, not character counts. Changing bullet styles does not change checkbox discovery.
 
-- [ ] Preserve structure and original CRLF bytes
+- [ ] Preserve structure and original CRLF bytes <!-- test id=37 -->
   - [ ] Parse separate LF and CRLF versions of the Login input.
   - [ ] Verify identical item counts and parent relationships.
   - [ ] Check each version's ranges against its own source string.
@@ -68,7 +68,7 @@ Input:
 
 ## Read-only extraction
 
-- [ ] Preserve source across repeated extraction
+- [ ] Preserve source across repeated extraction <!-- test id=38 -->
   - [ ] Keep an original copy of the Login input and parse it twice.
   - [ ] Verify the source still matches the original copy byte for byte.
   - [ ] Verify both calls return equal items and ranges.

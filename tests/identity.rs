@@ -126,15 +126,28 @@ fn html_attribute_exclusion_does_not_hide_actual_comments_in_html_blocks() {
 
 #[test]
 fn self_catalog_examples_do_not_become_live_identity_metadata() {
-    for (name, source) in [
-        ("README", include_str!("../cases/README.md")),
-        ("discovery", include_str!("../cases/parser/discovery.md")),
+    for (name, source, expected_ids) in [
+        ("README", include_str!("../cases/README.md"), 0..0),
+        (
+            "discovery",
+            include_str!("../cases/parser/discovery.md"),
+            19..24,
+        ),
         (
             "source preservation",
             include_str!("../cases/parser/source-preservation.md"),
+            34..39,
         ),
-        ("identity", include_str!("../cases/parser/identity.md")),
-        ("editing", include_str!("../cases/parser/editing.md")),
+        (
+            "identity",
+            include_str!("../cases/parser/identity.md"),
+            29..34,
+        ),
+        (
+            "editing",
+            include_str!("../cases/parser/editing.md"),
+            24..29,
+        ),
     ] {
         let parsed = parse_document(source);
         assert!(
@@ -142,11 +155,15 @@ fn self_catalog_examples_do_not_become_live_identity_metadata() {
             "{name}: {:?}",
             parsed.diagnostics
         );
-        assert!(
+        assert_eq!(
             parsed
                 .cases
-                .iter()
-                .all(|case| case.identity == Identity::Unassigned),
+                .into_iter()
+                .map(|case| case.identity)
+                .collect::<Vec<_>>(),
+            expected_ids
+                .map(|id| Identity::Assigned(id.to_string()))
+                .collect::<Vec<_>>(),
             "{name}"
         );
     }
