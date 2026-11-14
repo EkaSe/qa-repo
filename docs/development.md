@@ -37,6 +37,40 @@ Focused runs: `cargo test --locked --test runs` or `cargo test --locked --test g
 
 CI runs native Windows/Linux tests, catalog validation, and the demo; formatting/Clippy run on Linux. Permission-sensitive Unix assertions may skip for privileged users. Windows filesystem symlink assertions may skip without Developer Mode/privileges; junction checks use built-in PowerShell and remain required. Git object-mode link/submodule tests do not need filesystem symlink privileges. Do not infer hosted success from local checks.
 
+## Local PostgreSQL service
+
+Install a supported native PostgreSQL version; Docker/WSL are optional, not prerequisites. The service uses SQLx's Rust driver, so `psql` is a setup/administration tool rather than a runtime dependency. Create dedicated application/test roles and databases using an administrative `psql` session; for example:
+
+```sql
+CREATE ROLE qar LOGIN;
+\password qar
+CREATE DATABASE qar OWNER qar;
+CREATE ROLE qar_test LOGIN;
+\password qar_test
+CREATE DATABASE qar_test OWNER qar_test;
+```
+
+The `\password` commands prompt without embedding passwords in SQL history. The database owner can apply this baseline and create private test schemas; no superuser or cluster-wide CREATEDB privilege is needed by qar itself. Use application credentials, not the administrative account. Set shell variables (replace placeholders; percent-encode URL-special password characters):
+
+```powershell
+$env:DATABASE_URL = 'postgres://qar:replace-me@127.0.0.1:5432/qar'
+$env:QAR_LISTEN_ADDR = '127.0.0.1:8080'
+cargo run --locked -- serve
+```
+
+In another terminal, use `Invoke-RestMethod http://127.0.0.1:8080/health/live` and `/health/ready`. Ctrl+C drains requests and closes the pool; startup fails clearly when PostgreSQL is unavailable. Keep actual credentials out of Git/shell history; `.env.example` lists variable names only as documentation, and `.env` is not automatically loaded. Avoid putting real passwords in copied terminal transcripts.
+
+Migrations are embedded in the executable and applied/verified at startup, with version/checksum tracking. The initial baseline creates no project/run tables. For a new reviewed migration, add a numbered SQL file and include it in `service::migrator()`; no SQLx CLI, query metadata preparation, or running DB is required to compile. Do not edit a migration already applied to a database; add a new migration instead.
+
+Default `cargo test --locked` needs no PostgreSQL. Run the explicit integration suite with a separate disposable test database:
+
+```powershell
+$env:QAR_TEST_DATABASE_URL = 'postgres://qar_test:replace-me@127.0.0.1:5432/qar_test'
+cargo test --locked --features postgres-tests --test postgres -- --nocapture
+```
+
+The opted-in suite must fail if its connection is missing or unavailable. It creates/drops only a uniquely named schema, including cleanup after assertion failure; never point it at production. CI uses a PostgreSQL 18 service container on Linux; native Windows development remains supported. Quality checks use `cargo clippy --locked --all-targets --all-features -- -D warnings` to compile the integration target without connecting. Existing domain/parser tests and examples remain database-independent.
+
 ## Repository conventions
 
 - Keep changes focused, commit messages in English, Cargo.lock checked in, and credentials/machine-local files out of Git.

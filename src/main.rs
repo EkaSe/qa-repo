@@ -17,11 +17,13 @@ const HELP: &str = "qar repository setup and catalog validation
 
 Usage: qar validate [--repo-root PATH] [--managed-dir PATH] [--revision REV] [--file PATH ...] [--mode draft|publish] [--format human|json]
        qar init [--repo-root PATH] [--managed-dir PATH] [--format human|json]
+       qar serve
 
 Managed directory: explicit --managed-dir, then root qar.toml, then cases/.
 Without --repo-root, discover the nearest checkout root; otherwise use the current directory.
 Defaults: --mode draft --format human
 init creates missing configuration/directories and runs draft validation; it does not publish.
+serve uses DATABASE_URL and QAR_LISTEN_ADDR (default 127.0.0.1:8080); loopback only.
 Exit codes: 0 valid, 1 validation errors, 2 usage/load/output errors.
 --file paths are managed-relative; the full catalog is still read for identity context.
 --revision reads a local Git commit without checkout; cannot be combined with --file.
@@ -42,9 +44,25 @@ struct Options {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if args.first().is_some_and(|command| command == "serve")
+        && args.get(1).is_none_or(|arg| arg != "--help")
+    {
+        if args.len() != 1 {
+            return emit(b"error [usage_error]: serve takes no arguments; configure DATABASE_URL and QAR_LISTEN_ADDR in the environment", true, 2);
+        }
+        return match qar::service::run_from_env() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => emit(
+                format!("error [{}]: {error}\n", error.code()).as_bytes(),
+                true,
+                2,
+            ),
+        };
+    }
     if args.as_slice() == [OsString::from("--help")]
         || args.as_slice() == [OsString::from("validate"), OsString::from("--help")]
         || args.as_slice() == [OsString::from("init"), OsString::from("--help")]
+        || args.as_slice() == [OsString::from("serve"), OsString::from("--help")]
     {
         return emit(HELP.as_bytes(), false, 0);
     }

@@ -14,6 +14,8 @@ The Rust library extracts checklist cases, interprets numeric identity comments,
 
 The library also provides an in-memory run/result model: immutable accepted-catalog snapshots, four result statuses, revision-checked overwrites, and closure. Runs are not yet exposed through the CLI, persisted, or shared over a server.
 
+`qar serve` now provides a localhost HTTP/PostgreSQL foundation with migrations and health checks. Project registration and persistent run APIs are still planned. See [service setup](docs/development.md#local-postgresql-service).
+
 ## Try it now
 
 From this checkout, with Rust/Cargo and Git installed:

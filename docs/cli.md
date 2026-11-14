@@ -1,5 +1,11 @@
 # Repository setup and validation CLI
 
+## Local service
+
+`qar serve` takes no arguments; use `qar serve --help` for usage. Set `DATABASE_URL` to an existing PostgreSQL database and optionally `QAR_LISTEN_ADDR` (default `127.0.0.1:8080`). Numeric loopback addresses only; public/wildcard binds are rejected. Configuration/connection/migration/bind/runtime errors return exit 2 with redacted stage codes on stderr. A clean Ctrl+C shutdown returns 0; Unix also handles SIGTERM. The service does not use the validation JSON report format.
+
+The listener is served only after successful pool creation and embedded migration verification. `GET /health/live` returns `{"status":"alive"}` (200); `GET /health/ready` returns `{"status":"ready"}` (200) after a DB probe, or `{"status":"not_ready","code":"database_unavailable"}` (503). Live checks require no DB query; readiness has a two-second deadline. These are operational probes, not project/catalog acceptance. No project/run HTTP API exists yet. See [native setup and DB tests](development.md#local-postgresql-service).
+
 ## Initialization and configuration
 
 ```powershell

@@ -21,6 +21,7 @@
 - PostgreSQL, Axum, Tokio, SQLx, and Serde are selected; initially use parameterized runtime-checked SQL. REST-style HTTP/JSON with OpenAPI is agreed, WebSocket notifications follow, and Utoipa can be added when endpoints stabilize. Schema, API contracts, and bounded implementation scope still require discussion. Future remote Git access must use bare partial clones without silently falling back to full clones; the current local reader rejects partial clones by design.
 - Agreed onboarding: offline `qar init` writes versioned root `qar.toml` with managed path, while repeatable `qar connect` discovers service-owned projects through the chosen Git remote or explicit project URL. No mandatory tracked UUID, credentials, or service address; defaults/associations are local. Matching/uniqueness and implementation scope remain to be agreed. See docs/product.md.
 - Offline init/config-aware validation is approved and implemented: create missing directories/config without overwriting existing files, preserve checklists, and run draft checks. Explicit managed options override valid config then defaults; committed checks use committed config. Service connection remains planned; case-file writes/allocation are separate.
+- The localhost PostgreSQL service foundation is approved: env-based configuration, pool, embedded migration baseline, health endpoints, graceful shutdown, and isolated opt-in database tests. No project/run schema, connect, remote Git, allocation, or write API is included.
 
 ## Implementation discipline
 

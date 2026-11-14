@@ -25,6 +25,7 @@ pub use git::{
 };
 mod identity;
 mod runs;
+pub mod service;
 pub use editing::{AssignId, EditError, assign_ids};
 pub use identity::{
     CaseCandidate, Diagnostic, DiagnosticKind, Identity, ParsedDocument, parse_document,

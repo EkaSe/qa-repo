@@ -2,7 +2,7 @@
 
 This is the managed directory for testing qar against its own repository. Root `qar.toml` configures it for the CLI; explicit library calls can use `read_catalog(repository_root, Path::new("cases"))`.
 
-Only currently implemented behavior belongs in this catalog: checklist extraction, identity diagnostics, in-memory ID source editing, managed-directory catalog validation, local committed catalog reads, offline initialization/configuration, and in-memory runs/results. Server operations, permanent ID allocation, and publication are not available yet. Their design documents are not executable acceptance claims.
+Only currently implemented behavior belongs in this catalog: checklist extraction, identity diagnostics, in-memory ID source editing, managed-directory catalog validation, local committed catalog reads, offline initialization/configuration, in-memory runs/results, and localhost service health. Shared project/run operations, permanent ID allocation, and publication are not available yet. Their design documents are not executable acceptance claims.
 
 ## How to use these files
 
@@ -31,6 +31,7 @@ Run `cargo run --locked -- validate` or `cargo run --locked -- validate --format
 - [In-memory runs/results](runs/model.md)
 - [Validation CLI](cli/validation.md)
 - [Initialization and configuration](cli/initialization.md)
+- [Local service foundation](service/foundation.md)
 
 These documents intentionally mix prose, ordinary lists, inline code, comments, fenced examples, and real checklists. Fenced examples are inputs to individual checks, not additional catalog cases. This README contains no actual test checkboxes.
 

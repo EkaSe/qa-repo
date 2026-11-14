@@ -10,11 +10,12 @@ This is the single source for implementation/approval status. [Product](product.
 - Offline `qar init`, strict version-1 root `qar.toml`, missing-directory creation, non-overwriting repeat behavior, and config-aware validation (explicit managed path > config > defaults). Git revision validation uses committed config; ordinary validation works without installed Git.
 - Local immutable Git reads through installed Git, exact commit provenance, no checkout/network/writes.
 - In-memory runs: all cases from trusted accepted state, immutable documents/case snapshots, four statuses, JSON details, explicit per-result revision-checked overwrite, latest result only, closure with unexecuted cases.
+- Localhost PostgreSQL service foundation: `qar serve`, env settings, connection pool, embedded baseline migrations, liveness/readiness, bounded graceful shutdown, isolated opt-in DB tests. No application schema or persistent project/run operations yet.
 - Windows/Linux CI configuration, extensible parser fixtures, and self-test catalog. Local checks passed; hosted verification applies to specific commits/workflow runs.
 
 Product/crate/CLI naming is `qar` (QA repo); checkout/GitHub names remain unchanged. Documentation consolidation is approved. Service/persistence/schema/UI, allocation, safe file writes, synchronization/acceptance storage, and providers still require bounded scope and remaining decisions.
 
-PostgreSQL, Axum, Tokio, SQLx (parameterized runtime-checked SQL initially), and Serde are selected, not yet integrated. REST-style HTTP/JSON with OpenAPI is agreed, with WebSocket notifications later and Utoipa added when endpoints stabilize. Schema, concrete API contracts, and bounded implementation scope remain to be agreed. Future remote Git must use bare partial clones without silently downloading full repositories; local reads stay network-free.
+PostgreSQL, Axum, Tokio, SQLx, and Serde are integrated for the service foundation; runtime-checked parameterized SQL remains the policy. REST-style HTTP/JSON with OpenAPI is agreed; application endpoints, OpenAPI generation, and WebSocket notifications remain future increments. Project/run schema and further scope still require agreement. Future remote Git must use bare partial clones without silently downloading full repositories; local reads stay network-free.
 
 ## Try it now
 
