@@ -45,8 +45,11 @@ impl RepositoryConfig {
                 "Managed directory must be UTF-8",
             )
         })?;
-        #[cfg(windows)]
-        let path = path.replace('\\', "/");
+        let path = if cfg!(windows) {
+            path.replace('\\', "/")
+        } else {
+            path.to_owned()
+        };
         validate_managed(&path)?;
         Ok(Self {
             version: 1,
