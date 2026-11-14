@@ -2,7 +2,7 @@
 
 This is the managed directory for testing qar against its own repository. Root `qar.toml` configures it for the CLI; explicit library calls can use `read_catalog(repository_root, Path::new("cases"))`.
 
-Only currently implemented behavior belongs in this catalog: checklist extraction, identity diagnostics, in-memory ID source editing, managed-directory catalog validation, local committed catalog reads, offline initialization/configuration, in-memory runs/results, and localhost service health. Local project registration, acceptance, and persistent run creation/read are also available; follow `docs/development.md` for the walkthrough and the opt-in PostgreSQL integration suite for automated coverage. Persistent result updates, permanent ID allocation, and remote publication are not available yet.
+Include only implemented behavior; the [roadmap](../docs/roadmap.md) owns feature status. Follow the [development walkthrough](../docs/development.md) for local runs/results and opt-in PostgreSQL coverage. Design documents alone are not executable acceptance claims.
 
 ## How to use these files
 

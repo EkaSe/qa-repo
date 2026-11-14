@@ -9,6 +9,7 @@ use std::{
 };
 
 use crate::local_runs::{self, ApiError, Project, RegisterProject, StoredRun};
+use crate::persistent_results::{self, OverwriteResult, RecordResult, StoredResult};
 use axum::{
     Json, Router,
     extract::{Path, Request, State, rejection::JsonRejection},
@@ -155,6 +156,13 @@ pub fn migrator() -> Migrator {
             include_str!("../migrations/0002_local_runs.sql").into_sql_str(),
             false,
         ),
+        Migration::new(
+            3,
+            "run results".into(),
+            MigrationType::Simple,
+            include_str!("../migrations/0003_run_results.sql").into_sql_str(),
+            false,
+        ),
     ])
 }
 
@@ -191,6 +199,11 @@ fn router(pool: PgPool) -> Router {
                 .route("/api/projects/{project}/accept", post(accept_project))
                 .route("/api/projects/{project}/runs", post(create_run))
                 .route("/api/projects/{project}/runs/{run}", get(get_run))
+                .route(
+                    "/api/projects/{project}/runs/{run}/results/{case}",
+                    post(record_result).put(overwrite_result),
+                )
+                .route("/api/projects/{project}/runs/{run}/close", post(close_run))
                 .route_layer(middleware::from_fn(local_api)),
         )
         .with_state(pool)
@@ -296,6 +309,48 @@ async fn readiness(State(pool): State<PgPool>) -> (StatusCode, Json<Value>) {
             Json(json!({"status":"not_ready", "code":"database_unavailable"})),
         ),
     }
+}
+
+async fn record_result(
+    State(pool): State<PgPool>,
+    Path((project, run, case)): Path<(String, String, String)>,
+    request: Result<Json<RecordResult>, JsonRejection>,
+) -> Result<(StatusCode, Json<StoredResult>), ApiError> {
+    let result = persistent_results::record(
+        &pool,
+        identifier(&project)?,
+        identifier(&run)?,
+        &case,
+        body(request)?,
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(result)))
+}
+async fn overwrite_result(
+    State(pool): State<PgPool>,
+    Path((project, run, case)): Path<(String, String, String)>,
+    request: Result<Json<OverwriteResult>, JsonRejection>,
+) -> Result<Json<StoredResult>, ApiError> {
+    Ok(Json(
+        persistent_results::overwrite(
+            &pool,
+            identifier(&project)?,
+            identifier(&run)?,
+            &case,
+            body(request)?,
+        )
+        .await?,
+    ))
+}
+async fn close_run(
+    State(pool): State<PgPool>,
+    Path((project, run)): Path<(String, String)>,
+    request: Result<Json<Empty>, JsonRejection>,
+) -> Result<Json<StoredRun>, ApiError> {
+    body(request)?;
+    Ok(Json(
+        persistent_results::close(&pool, identifier(&project)?, identifier(&run)?).await?,
+    ))
 }
 
 pub struct LocalService {

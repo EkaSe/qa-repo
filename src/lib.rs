@@ -25,6 +25,7 @@ pub use git::{
 };
 mod identity;
 pub mod local_runs;
+pub mod persistent_results;
 mod runs;
 pub mod service;
 pub use editing::{AssignId, EditError, assign_ids};

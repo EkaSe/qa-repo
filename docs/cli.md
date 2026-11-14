@@ -14,13 +14,16 @@ qar project show PROJECT_ID
 qar project accept PROJECT_ID
 qar run create PROJECT_ID
 qar run show PROJECT_ID RUN_ID
+qar result record PROJECT_ID RUN_ID CASE_ID --status passed
+qar result overwrite PROJECT_ID RUN_ID CASE_ID --expected-revision 1 --status failed
+qar run close PROJECT_ID RUN_ID
 ```
 
 These commands accept `--service http://127.0.0.1:8080` and `--format human|json` (human by default). Service precedence is explicit option, `QAR_SERVICE_URL`, then that default. Only numeric loopback HTTP origins are supported: no credentials, URL paths, redirects, proxies, TLS, or automatic retries. Commands call HTTP, never PostgreSQL. Success returns exit 0; usage, connection, and service errors return exit 2 on stderr. JSON mode prints the successful response as JSON; errors currently remain text. `run show` human output includes complete saved Markdown; `run create` prints its IDs, commit, and case count. Project human output currently uses readable JSON.
 
 Registration requires an explicit local checkout path and branch; the path must be visible to the service on the same machine. A canonical Git common directory identifies this pilot project, making repeat registration/linked worktrees converge; separate clones and relocation need later identity support. Conflicting branch settings return `settings_conflict`. The service reads committed configuration, not working edits. Acceptance validates the configured `refs/heads/<branch>` in publish mode and stores its hash; it does not fetch, prove a remote push, or create snapshot rows. Invalid content keeps the previous accepted commit.
 
-Run creation takes no revision/selection and includes the whole accepted catalog. The first run persists immutable documents/cases atomically; later runs share that catalog, even if local Git becomes unavailable. `project show` includes `published_commit` and `published_state`: `not_accepted`, `matches`, `differs`, or `unavailable`. CLI creation observes this state first and reports a discrepancy, then creates from accepted state; the observation is not a lock on the Git branch. Every successful create request makes a distinct run. A timeout, lost response, or post-commit read failure may leave a committed run: inspect stored state before deciding to retry; listing/reconciliation/idempotency are deferred. No result writes, closure, viewer, or deletion exists yet.
+Run creation takes no revision/selection and includes the whole accepted catalog. The first run persists immutable documents/cases atomically; later runs share that catalog, even if local Git becomes unavailable. `project show` includes `published_commit` and `published_state`: `not_accepted`, `matches`, `differs`, or `unavailable`. CLI creation observes this state first and reports a discrepancy, then creates from accepted state; the observation is not a lock on the Git branch. Every successful create request makes a distinct run. A timeout, lost response, or post-commit read failure may leave a committed run: inspect stored state before deciding to retry; listing/reconciliation/idempotency are deferred. Viewer, source editing, and deletion remain future increments.
 
 | HTTP method/path | Request | Success |
 | --- | --- | --- |
@@ -29,10 +32,21 @@ Run creation takes no revision/selection and includes the whole accepted catalog
 | `POST /api/projects/{project}/accept` | `{}` | 200 updated project |
 | `POST /api/projects/{project}/runs` | `{}` | 201 run snapshot |
 | `GET /api/projects/{project}/runs/{run}` | None | 200 saved run snapshot |
+| `POST /api/projects/{project}/runs/{run}/results/{case}` | `{"status":"passed","details":...}` | 201 first result, revision 1 |
+| `PUT /api/projects/{project}/runs/{run}/results/{case}` | `{"status":"failed","expected_revision":1,"details":...}` | 200 replacement result |
+| `POST /api/projects/{project}/runs/{run}/close` | `{}` | 200 closed run snapshot |
 
 Mutation requests require `application/json`; unknown fields are rejected. Run responses include `id`, `project_id`, `starting_catalog_id`, `commit_id`, `managed_directory`, `index_version`, `created_at` (UTC), `documents` (`path`, `document_version_id`, complete `source`), and `cases` (`id`, `document_path`, `source_start`, `source_end`). Offsets are UTF-8 bytes with exclusive ends into the matching saved document. JSON escapes control characters without changing stored source. These responses are not the future archive/import format.
 
 Application errors use `{code,message}`: 400 invalid JSON/UUID, 404 unknown or cross-project run, 409 settings/acceptance conflicts or missing accepted state, 422 Git/catalog rejection, 503 storage failure. Framework routing/body-size failures may use their own response format; OpenAPI generation remains deferred. Browser Origin headers are rejected for the pilot API; there is no authenticated/public service or browser client.
+
+### Results and closure
+
+All statuses are lowercase `passed`, `failed`, `skipped`, or `blocked`; absence of a result means not run. `record` requires absence; it never overwrites. `overwrite` requires an existing result and a positive `--expected-revision` (signed 64-bit). Both accept `--details-file PATH`, a UTF-8 file containing any single JSON value. No details file, or JSON null, clears replacement details. This is a single-result command, not batch import. Revisions are per run/case, starting at 1; every successful overwrite increments once and retains no old result.
+
+Result responses contain `case_id`, `status`, `details`, `revision`, and `execution_version: "unknown"`. These are ID-only submissions. A run's saved commit does not prove the submitted result executed that version. Top-level tested-version/provenance fields are not accepted; arbitrary details remain uninterpreted. `run show` adds `state` (`open`/`closed`), nullable UTC `closed_at`, and a `results` array to its existing snapshot fields. Human output includes current results and the unknown execution-version limitation. Reads retain source and annotations across service restarts.
+
+Errors include 400 `invalid_result`, 404 `unknown_case`/`not_found`, and 409 `result_exists`, `result_missing`, `revision_conflict`, `revision_exhausted`, or `run_closed`. Closure permits unexecuted cases; closed runs reject writes and repeated closure. Failed requests preserve state. After ambiguous delivery inspect `run show`; clients never retry automatically. See [product](product.md#runs-and-results) for invariants and [architecture](architecture.md#acceptance-and-transactions) for locking.
 
 ## Initialization and configuration
 
@@ -99,9 +113,7 @@ Validation is read-only and uses the library's discovery and catalog checks. Una
 
 ## Why JSON
 
-Human output is intended for reading in a terminal and may change wording. JSON is for CI, scripts, editor integrations, and AI agents: consumers can use explicit diagnostic codes and fields rather than scrape sentences. Both formats use the same catalog checks and exit codes. JSON does not add validation guarantees.
-
-`serde_json` performs serialization and escaping, including paths and messages. CLI reporting is separate from domain types; the library does not need serialization derives or depend on the CLI format.
+Human wording may change. JSON provides stable fields/codes for CI, scripts, editors, and agents; use them instead of scraping sentences. Both formats run the same checks and provide the same guarantees.
 
 ## Exit codes and streams
 
@@ -147,8 +159,4 @@ Usage/load errors contain `code`, `message`, `path`, and `path_scope`. Path and 
 
 Git load errors have null path/scope and use `git_not_found`, `git_process_io`, `invalid_repository`, `invalid_revision`, `invalid_managed_directory`, `unsupported_git_entry`, `git_invalid_utf8`, `git_invalid_output`, `git_partial_clone_unsupported`, or `git_command_failed`. No fallback to working files occurs.
 
-## Tests and extension
-
-`tests/cli.rs` launches the actual executable, verifies both output formats and exit codes, checks JSON decoding, Unicode columns, CRLF offsets, related duplicate locations, argument errors, and unchanged source. Library fixture sets remain independently extensible.
-
-CI runs both CLI formats against this repository's `cases/` directory on Windows and Linux. The initial workflow for commit 426133b succeeded; later changes require fresh CI results.
+Test commands and extensible fixtures are documented in [development](development.md#checks-and-fixtures).

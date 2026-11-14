@@ -4,19 +4,7 @@ Use native Rust/Cargo and Git on PATH. Windows/PowerShell and Linux are supporte
 
 ## Try it
 
-From the checkout:
-
-```powershell
-cargo run --locked -- init
-cargo run --locked -- validate
-cargo run --locked -- validate --format json
-cargo run --locked -- validate --revision HEAD --format json
-cargo run --locked --example run_model
-```
-
-`init` writes missing root configuration/directories, preserves existing files, and runs draft validation. It works offline from checkout subdirectories; repeated invocation does not overwrite config. Validation resolves explicit managed-directory arguments, then config, then defaults. See [CLI configuration](cli.md#initialization-and-configuration). The run example uses synthetic accepted-source data, prints the lifecycle, and discards results on exit. It makes no repository changes and is not an interface for persistent/shared runs. To inspect the library API, use `cargo doc --no-deps --open`; start with `AcceptedCatalog`, `Run`, and `RunError`.
-
-Use `--repo-root C:\path\to\repo --managed-dir cases` for another catalog, `--file parser/discovery.md` for working-file selection, or `--mode publish` for ID completeness. This repository's initial pilot cases have assigned IDs from a one-time bootstrap; new unassigned cases block publish validation. [CLI reference](cli.md) documents exit codes/reporting; [architecture](architecture.md) documents source boundaries and limitations.
+Start with the [README quick start](../README.md#try-it-now); use the [CLI reference](cli.md) for options and output contracts. `cargo doc --no-deps --open` opens the library API; start with `AcceptedCatalog`, `Run`, and `RunError`.
 
 To install the current executable locally:
 
@@ -30,7 +18,7 @@ qar validate --help
 ```powershell
 cargo test --locked -- --nocapture
 cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
+cargo clippy --locked --all-targets --all-features -- -D warnings
 ```
 
 Focused runs: `cargo test --locked --test runs` or `cargo test --locked --test git`. Parser fixtures are extensible Markdown/expected pairs under `tests/fixtures/checklists/` and `identity/`, and source/ID/expected triples under `editing/`; each directory has a README.txt. Fixtures repeat with CRLF. `tests/runs.rs` covers domain invariants; `tests/git.rs` covers temporary local repositories and a local bare clone, without hosting accounts/network.
@@ -67,11 +55,17 @@ $project = (cargo run --quiet --locked -- project register --repo-root . --branc
 cargo run --quiet --locked -- project accept $project --format json
 $run = (cargo run --quiet --locked -- run create $project --format json | ConvertFrom-Json).id
 cargo run --quiet --locked -- run show $project $run
+cargo run --quiet --locked -- result record $project $run 1 --status passed
+cargo run --quiet --locked -- result overwrite $project $run 1 --expected-revision 1 --status failed
+cargo run --quiet --locked -- run show $project $run --format json
+cargo run --quiet --locked -- run close $project $run
 ```
 
-The pilot case IDs must first be committed to `main` through the ordinary Git workflow; acceptance cannot see working-file IDs. Registration is repeatable. Acceptance validates and stores the exact local branch commit; it does not push/fetch or require that the remote matches. Run creation materializes source only on the first run for that accepted commit. PostgreSQL retains runs across service restarts. These commands create/read snapshots only: recording persistent results, closing runs, and viewing/editing in a browser are next increments. Set `QAR_SERVICE_URL` or pass `--service` for another loopback port. See [HTTP/CLI contracts](cli.md#local-project-and-run-pilot).
+Acceptance reads committed `main`, so commit catalog changes first. The example uses this repository's case ID 1; use `run show` IDs for other catalogs. Set `QAR_SERVICE_URL` or pass `--service` for another loopback port. Result/closure semantics and errors are in the [HTTP/CLI reference](cli.md#results-and-closure).
 
-Migrations are embedded in the executable and applied/verified at startup, with version/checksum tracking. Migration 1 is a baseline; migration 2 adds the six local-pilot tables. For a new reviewed migration, add a numbered SQL file and include it in `service::migrator()`; no SQLx CLI, query metadata preparation, or running DB is required to compile. Do not edit a migration already applied to a database; add a new migration instead.
+For details, save one JSON value to a UTF-8 file, for example `{"comment":"Observed error","defect":"BUG-7"}`, then pass `--details-file PATH`. After an ambiguous mutation failure, inspect `run show` before retrying.
+
+Migrations are embedded and verified at startup. Add reviewed numbered SQL files to `service::migrator()`; no SQLx CLI, query preparation, or running DB is required to compile. Never edit an applied migration; add another. Schema/transaction rationale is in [architecture](architecture.md#persistent-schema).
 
 Default `cargo test --locked` needs no PostgreSQL. Run the explicit integration suite with a separate disposable test database:
 
@@ -84,8 +78,4 @@ The opted-in suite must fail if its connection is missing or unavailable. It cre
 
 ## Repository conventions
 
-- Keep changes focused, commit messages in English, Cargo.lock checked in, and credentials/machine-local files out of Git.
-- Use the existing checkout unless another is needed. Never automatically force-push or rewrite history.
-- Source-repository Markdown uses UTF-8/LF; these settings never authorize normalizing documents in connected repositories.
-- Read `cases/README.md` before changing the self-test catalog; leave new IDs unassigned. Fixtures remain outside the managed directory.
-- Product behavior belongs in product.md, technical rationale in architecture.md, scope/open decisions in roadmap.md. Update the relevant source of truth rather than copying the same rule everywhere.
+Follow [AGENTS.md](../AGENTS.md). Check in Cargo.lock; keep credentials and machine-local files out of Git. Project Markdown uses UTF-8/LF, which does not authorize normalizing connected repositories' documents.

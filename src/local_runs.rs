@@ -37,21 +37,21 @@ impl IntoResponse for ApiError {
     }
 }
 
-fn failure(status: StatusCode, code: &'static str, message: &'static str) -> ApiError {
+pub(crate) fn failure(status: StatusCode, code: &'static str, message: &'static str) -> ApiError {
     ApiError {
         status,
         code,
         message,
     }
 }
-fn storage(_: sqlx::Error) -> ApiError {
+pub(crate) fn storage(_: sqlx::Error) -> ApiError {
     failure(
         StatusCode::SERVICE_UNAVAILABLE,
         "storage_failed",
         "Database operation failed; no partial run is committed",
     )
 }
-fn missing() -> ApiError {
+pub(crate) fn missing() -> ApiError {
     failure(
         StatusCode::NOT_FOUND,
         "not_found",
@@ -121,8 +121,11 @@ pub struct StoredRun {
     pub managed_directory: String,
     pub index_version: i32,
     pub created_at: String,
+    pub state: crate::RunState,
+    pub closed_at: Option<String>,
     pub documents: Vec<RunDocument>,
     pub cases: Vec<RunCase>,
+    pub results: Vec<crate::persistent_results::StoredResult>,
 }
 
 async fn blocking<T: Send + 'static>(
@@ -370,12 +373,18 @@ async fn insert_catalog(
 }
 
 pub async fn read_run(pool: &PgPool, project: Uuid, run: Uuid) -> Result<StoredRun, ApiError> {
-    let row: Option<(Uuid,String,String,i32,String)> = sqlx::query_as("SELECT c.id,c.commit_id,c.managed_directory,c.index_version,to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') FROM runs r JOIN catalogs c ON c.id=r.starting_catalog_id WHERE r.id=$1 AND r.project_id=$2")
-        .bind(run).bind(project).fetch_optional(pool).await.map_err(storage)?;
-    let (catalog, commit_id, managed_directory, index_version, created_at) =
+    let mut tx = pool.begin().await.map_err(storage)?;
+    // One coherent read of state and results, including during concurrent writes.
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await
+        .map_err(storage)?;
+    let row: Option<(Uuid,String,String,i32,String,Option<String>)> = sqlx::query_as("SELECT c.id,c.commit_id,c.managed_directory,c.index_version,to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),to_char(r.closed_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') FROM runs r JOIN catalogs c ON c.id=r.starting_catalog_id WHERE r.id=$1 AND r.project_id=$2")
+        .bind(run).bind(project).fetch_optional(&mut *tx).await.map_err(storage)?;
+    let (catalog, commit_id, managed_directory, index_version, created_at, closed_at) =
         row.ok_or_else(missing)?;
     let rows: Vec<(String,i64,Vec<u8>)> = sqlx::query_as("SELECT d.path,v.id,v.source_bytes FROM catalog_documents d JOIN document_versions v ON v.id=d.document_version_id WHERE d.catalog_id=$1 ORDER BY d.path COLLATE \"C\"")
-        .bind(catalog).fetch_all(pool).await.map_err(storage)?;
+        .bind(catalog).fetch_all(&mut *tx).await.map_err(storage)?;
     let mut documents = Vec::new();
     for (path, document_version_id, bytes) in rows {
         let source = String::from_utf8(bytes).map_err(|_| {
@@ -392,7 +401,7 @@ pub async fn read_run(pool: &PgPool, project: Uuid, run: Uuid) -> Result<StoredR
         });
     }
     let rows: Vec<(String,String,i64,i64)> = sqlx::query_as("SELECT case_id,document_path,source_start,source_end FROM catalog_cases WHERE catalog_id=$1 ORDER BY document_path COLLATE \"C\",source_start")
-        .bind(catalog).fetch_all(pool).await.map_err(storage)?;
+        .bind(catalog).fetch_all(&mut *tx).await.map_err(storage)?;
     let cases = rows
         .into_iter()
         .map(|(id, document_path, source_start, source_end)| RunCase {
@@ -402,6 +411,13 @@ pub async fn read_run(pool: &PgPool, project: Uuid, run: Uuid) -> Result<StoredR
             source_end,
         })
         .collect();
+    let results = crate::persistent_results::read_results(&mut tx, run).await?;
+    tx.commit().await.map_err(storage)?;
+    let state = if closed_at.is_some() {
+        crate::RunState::Closed
+    } else {
+        crate::RunState::Open
+    };
     Ok(StoredRun {
         id: run,
         project_id: project,
@@ -410,7 +426,10 @@ pub async fn read_run(pool: &PgPool, project: Uuid, run: Uuid) -> Result<StoredR
         managed_directory,
         index_version,
         created_at,
+        state,
+        closed_at,
         documents,
         cases,
+        results,
     })
 }

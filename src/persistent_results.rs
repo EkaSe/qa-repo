@@ -1,0 +1,252 @@
+//! Current ID-only results and run closure. The run-row lock coordinates every
+//! mutation across clients; immutable catalog rows are never changed.
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sqlx::{PgPool, Postgres, Transaction};
+use uuid::Uuid;
+
+use crate::{
+    ResultStatus,
+    local_runs::{self, ApiError, StoredRun, failure, missing, storage},
+};
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordResult {
+    pub status: ResultStatus,
+    pub details: Option<Value>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OverwriteResult {
+    pub status: ResultStatus,
+    pub details: Option<Value>,
+    pub expected_revision: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+pub struct StoredResult {
+    pub case_id: String,
+    pub status: ResultStatus,
+    pub details: Option<Value>,
+    pub revision: i64,
+    pub execution_version: String,
+}
+
+fn invalid(message: &'static str) -> ApiError {
+    failure(StatusCode::BAD_REQUEST, "invalid_result", message)
+}
+fn conflict(code: &'static str, message: &'static str) -> ApiError {
+    failure(StatusCode::CONFLICT, code, message)
+}
+
+async fn lock_open_run(
+    tx: &mut Transaction<'_, Postgres>,
+    project: Uuid,
+    run: Uuid,
+) -> Result<Uuid, ApiError> {
+    let row: Option<(Uuid,bool)> = sqlx::query_as("SELECT starting_catalog_id, closed_at IS NOT NULL FROM runs WHERE id=$1 AND project_id=$2 FOR UPDATE")
+        .bind(run).bind(project).fetch_optional(&mut **tx).await.map_err(storage)?;
+    let (catalog, closed) = row.ok_or_else(missing)?;
+    if closed {
+        return Err(conflict("run_closed", "Closed runs cannot be changed"));
+    }
+    Ok(catalog)
+}
+
+pub async fn record(
+    pool: &PgPool,
+    project: Uuid,
+    run: Uuid,
+    case: &str,
+    request: RecordResult,
+) -> Result<StoredResult, ApiError> {
+    write(
+        pool,
+        project,
+        run,
+        case,
+        request.status,
+        request.details,
+        None,
+    )
+    .await
+}
+
+pub async fn overwrite(
+    pool: &PgPool,
+    project: Uuid,
+    run: Uuid,
+    case: &str,
+    request: OverwriteResult,
+) -> Result<StoredResult, ApiError> {
+    if request.expected_revision <= 0 {
+        return Err(invalid("Expected revision must be positive"));
+    }
+    write(
+        pool,
+        project,
+        run,
+        case,
+        request.status,
+        request.details,
+        Some(request.expected_revision),
+    )
+    .await
+}
+
+async fn write(
+    pool: &PgPool,
+    project: Uuid,
+    run: Uuid,
+    case: &str,
+    status: ResultStatus,
+    details: Option<Value>,
+    expected: Option<i64>,
+) -> Result<StoredResult, ApiError> {
+    if !crate::identity::valid_id(case) {
+        return Err(invalid(
+            "Expected a positive decimal case ID without leading zeros",
+        ));
+    }
+    let mut tx = pool.begin().await.map_err(storage)?;
+    let catalog = lock_open_run(&mut tx, project, run).await?;
+    let member: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM catalog_cases WHERE catalog_id=$1 AND case_id=$2)",
+    )
+    .bind(catalog)
+    .bind(case)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(storage)?;
+    if !member {
+        return Err(failure(
+            StatusCode::NOT_FOUND,
+            "unknown_case",
+            "Case is not in this run",
+        ));
+    }
+    let previous: Option<i64> =
+        sqlx::query_scalar("SELECT revision FROM run_results WHERE run_id=$1 AND case_id=$2")
+            .bind(run)
+            .bind(case)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(storage)?;
+    let revision = match (expected, previous) {
+        (None, None) => 1,
+        (None, Some(_)) => {
+            return Err(conflict(
+                "result_exists",
+                "Result already exists; use explicit overwrite with its current revision",
+            ));
+        }
+        (Some(_), None) => return Err(conflict("result_missing", "No result exists to overwrite")),
+        (Some(expected), Some(previous)) => {
+            if expected != previous {
+                return Err(conflict(
+                    "revision_conflict",
+                    "Result revision is outdated; read the current result before overwriting",
+                ));
+            }
+            previous.checked_add(1).ok_or_else(|| {
+                conflict(
+                    "revision_exhausted",
+                    "Result revision cannot be incremented",
+                )
+            })?
+        }
+    };
+    // Opaque JSON, not JSONB: preserve all Serde JSON string values, including
+    // escaped NUL. No SQL JSON operators or build-time database are needed.
+    let serialized = details.as_ref().map(Value::to_string);
+    if let Some(expected) = expected {
+        let changed = sqlx::query("UPDATE run_results SET status=$1, details=$2::json, revision=$3 WHERE run_id=$4 AND case_id=$5 AND revision=$6")
+            .bind(status.as_str()).bind(serialized).bind(revision).bind(run).bind(case).bind(expected).execute(&mut *tx).await.map_err(storage)?;
+        if changed.rows_affected() != 1 {
+            return Err(conflict(
+                "revision_conflict",
+                "Result revision changed; read the current result before overwriting",
+            ));
+        }
+    } else {
+        sqlx::query("INSERT INTO run_results (run_id,catalog_id,case_id,status,details,revision) VALUES ($1,$2,$3,$4,$5::json,$6)")
+            .bind(run).bind(catalog).bind(case).bind(status.as_str()).bind(serialized).bind(revision).execute(&mut *tx).await.map_err(storage)?;
+    }
+    tx.commit().await.map_err(storage)?;
+    Ok(StoredResult {
+        case_id: case.into(),
+        status,
+        details,
+        revision,
+        execution_version: "unknown".into(),
+    })
+}
+
+pub async fn close(pool: &PgPool, project: Uuid, run: Uuid) -> Result<StoredRun, ApiError> {
+    let mut tx = pool.begin().await.map_err(storage)?;
+    lock_open_run(&mut tx, project, run).await?;
+    sqlx::query("UPDATE runs SET closed_at=clock_timestamp() WHERE id=$1")
+        .bind(run)
+        .execute(&mut *tx)
+        .await
+        .map_err(storage)?;
+    tx.commit().await.map_err(storage)?;
+    local_runs::read_run(pool, project, run).await
+}
+
+pub(crate) async fn read_results(
+    tx: &mut Transaction<'_, Postgres>,
+    run: Uuid,
+) -> Result<Vec<StoredResult>, ApiError> {
+    let rows: Vec<(String,String,Option<String>,i64)> = sqlx::query_as("SELECT case_id,status,details::text,revision FROM run_results WHERE run_id=$1 ORDER BY case_id COLLATE \"C\"")
+        .bind(run).fetch_all(&mut **tx).await.map_err(storage)?;
+    let mut results = Vec::new();
+    for (case_id, status, details, revision) in rows {
+        let status = serde_json::from_value(Value::String(status)).map_err(|_| {
+            failure(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "corrupt_result",
+                "Stored result has an unsupported status",
+            )
+        })?;
+        let details = details
+            .map(|value| serde_json::from_str(&value))
+            .transpose()
+            .map_err(|_| {
+                failure(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "corrupt_result",
+                    "Stored result details are invalid JSON",
+                )
+            })?;
+        results.push(StoredResult {
+            case_id,
+            status,
+            details,
+            revision,
+            execution_version: "unknown".into(),
+        });
+    }
+    Ok(results)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn result_requests_reject_unknown_status_and_execution_version_claims() {
+        assert!(serde_json::from_str::<RecordResult>(r#"{"status":"not_run"}"#).is_err());
+        assert!(
+            serde_json::from_str::<RecordResult>(r#"{"status":"passed","tested_commit":"abc"}"#)
+                .is_err()
+        );
+        assert!(serde_json::from_str::<OverwriteResult>(r#"{"status":"passed"}"#).is_err());
+        let record: RecordResult =
+            serde_json::from_str(r#"{"status":"blocked","details":{"comment":"setup missing"}}"#)
+                .unwrap();
+        assert_eq!(record.status, ResultStatus::Blocked);
+    }
+}

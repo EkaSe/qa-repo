@@ -14,6 +14,7 @@ use tokio::{
     time::{Duration, timeout},
 };
 use uuid::Uuid;
+mod result_lifecycle;
 
 fn git(root: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -146,7 +147,7 @@ pub async fn check(url: &str) {
         .unwrap();
     assert_eq!(count, 0);
 
-    let source = "# Café\r\n\r\nSetup\0instructions\r\n\r\n- [ ] Login <!-- test id=1 -->\r\n  - [ ] Nested step\r\n";
+    let source = "# Café\r\n\r\nSetup\0instructions\r\n\r\n- [ ] Login <!-- test id=1 -->\r\n  - [ ] Nested step\r\n- [ ] Logout <!-- test id=2 -->\r\n";
     fs::write(root.path().join("cases/a.md"), source).unwrap();
     fs::write(
         root.path().join("cases/context.md"),
@@ -197,7 +198,7 @@ pub async fn check(url: &str) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(count, 1);
+    assert_eq!(count, 2);
 
     // A failed materialization rolls back every inserted catalog/document row.
     // The generated fixture constraint deliberately rejects the final run insert.
@@ -394,6 +395,15 @@ pub async fn check(url: &str) {
     .await
     .unwrap();
     assert_eq!(linked.id, project);
+    result_lifecycle::check(
+        &pool,
+        &base,
+        project,
+        one.id,
+        other_project.id,
+        other_run.id,
+    )
+    .await;
     drop(other);
     stop.send(()).unwrap();
     timeout(Duration::from_secs(5), task)
@@ -419,6 +429,11 @@ pub async fn check(url: &str) {
         .unwrap();
     assert_eq!(saved["documents"][0]["source"], source);
     assert_eq!(saved["commit_id"], accepted);
+    assert_eq!(saved["state"], "closed");
+    assert!(saved["closed_at"].as_str().unwrap().ends_with('Z'));
+    assert_eq!(saved["results"].as_array().unwrap().len(), 2);
+    assert_eq!(saved["results"][0]["revision"], 5);
+    assert_eq!(saved["results"][0]["execution_version"], "unknown");
     let cached = local_runs::create_run(&pool, project).await.unwrap();
     assert_eq!(cached.starting_catalog_id, three.starting_catalog_id);
     stop.send(()).unwrap();

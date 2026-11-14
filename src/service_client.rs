@@ -10,6 +10,11 @@ pub const HELP: &str = "Local pilot commands:
   qar project accept PROJECT_ID [--service URL] [--format human|json]
   qar run create PROJECT_ID [--service URL] [--format human|json]
   qar run show PROJECT_ID RUN_ID [--service URL] [--format human|json]
+  qar result record PROJECT_ID RUN_ID CASE_ID --status passed|failed|skipped|blocked [--details-file PATH]
+  qar result overwrite PROJECT_ID RUN_ID CASE_ID --expected-revision N --status STATUS [--details-file PATH]
+  qar run close PROJECT_ID RUN_ID
+Result/close commands also accept --service and --format. Details files contain one JSON value.
+Results are ID-only: execution version is unknown. Overwrite replaces all details; omission clears them.
 Service defaults to QAR_SERVICE_URL, then http://127.0.0.1:8080.
 Only numeric loopback HTTP addresses are supported in this pilot.
 Accept reads the configured local published branch; it does not fetch or push.
@@ -34,6 +39,9 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
     let mut branch = None;
     let mut service = None;
     let mut format = "human";
+    let mut status = None;
+    let mut details_file = None;
+    let mut expected_revision = None;
     let mut index = 0;
     let mut options = std::collections::HashSet::new();
     while index < strings.len() {
@@ -49,6 +57,9 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
                 "--branch" => branch = Some(value),
                 "--service" => service = Some(value),
                 "--format" => format = value,
+                "--status" => status = Some(value),
+                "--details-file" => details_file = Some(value),
+                "--expected-revision" => expected_revision = Some(value),
                 _ => return Err("Unknown local service command option".into()),
             }
         } else {
@@ -122,10 +133,70 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
             json!({}),
             None,
         ),
+        ["run", "close", project, run] => (
+            Method::POST,
+            format!("api/projects/{}/runs/{}/close", id(project)?, id(run)?),
+            json!({}),
+            None,
+        ),
+        ["result", operation, project, run, case]
+            if matches!(*operation, "record" | "overwrite") =>
+        {
+            if case.is_empty()
+                || case.starts_with('0')
+                || !case.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                return Err("Expected a positive decimal case ID without leading zeros".into());
+            }
+            let status: qar::ResultStatus = serde_json::from_value(Value::String(
+                status.ok_or("Result requires --status")?.into(),
+            ))
+            .map_err(|_| "Status must be passed, failed, skipped, or blocked")?;
+            let details = details_file
+                .map(|path| {
+                    let source = std::fs::read_to_string(path)
+                        .map_err(|_| "Cannot read details file as UTF-8")?;
+                    serde_json::from_str::<Value>(&source)
+                        .map_err(|_| "Details file must contain one JSON value")
+                })
+                .transpose()?;
+            let mut body = json!({"status":status,"details":details});
+            let method = if *operation == "overwrite" {
+                let revision: i64 = expected_revision
+                    .ok_or("Overwrite requires --expected-revision")?
+                    .parse()
+                    .map_err(|_| "Expected revision must be a positive signed 64-bit integer")?;
+                if revision <= 0 {
+                    return Err("Expected revision must be positive".into());
+                }
+                body["expected_revision"] = json!(revision);
+                Method::PUT
+            } else {
+                if expected_revision.is_some() {
+                    return Err("--expected-revision applies only to result overwrite".into());
+                }
+                Method::POST
+            };
+            (
+                method,
+                format!(
+                    "api/projects/{}/runs/{}/results/{case}",
+                    id(project)?,
+                    id(run)?
+                ),
+                body,
+                None,
+            )
+        }
         _ => return Err(HELP.into()),
     };
     if positional.as_slice() != ["project", "register"] && (root.is_some() || branch.is_some()) {
         return Err("--repo-root and --branch apply only to project register".into());
+    }
+    if positional.first() != Some(&"result")
+        && (status.is_some() || details_file.is_some() || expected_revision.is_some())
+    {
+        return Err("Result options apply only to result record/overwrite".into());
     }
     Ok(Request {
         base,
@@ -146,7 +217,7 @@ async fn send(
 ) -> Result<Value, String> {
     let url = base.join(path).map_err(|_| "Cannot form service URL")?;
     let mut request = client.request(method.clone(), url);
-    if method == Method::POST {
+    if method == Method::POST || method == Method::PUT {
         request = request.json(body);
     }
     let response = request.send().await.map_err(|_| "Service request failed or timed out; a mutation may have committed. Do not automatically retry run creation")?;
@@ -190,6 +261,15 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
         if request.json { return serde_json::to_string_pretty(&value).map(|value| format!("{value}\n")).map_err(|_| "Cannot format response".into()); }
         if value.get("starting_catalog_id").is_some() {
             let mut output = format!("Run {}\nProject {}\nCommit {}\nCatalog {}\n{} cases\n",value["id"].as_str().unwrap_or(""),value["project_id"].as_str().unwrap_or(""),value["commit_id"].as_str().unwrap_or(""),value["starting_catalog_id"].as_str().unwrap_or(""),value["cases"].as_array().map_or(0,Vec::len));
+            output.push_str(&format!("State: {}\n",value["state"].as_str().unwrap_or("unknown")));
+            if let Some(closed_at) = value["closed_at"].as_str() { output.push_str(&format!("Closed at: {closed_at}\n")); }
+            if let Some(results) = value["results"].as_array() {
+                output.push_str(&format!("{} results; execution version unknown for all submissions\n",results.len()));
+                for result in results {
+                    output.push_str(&format!("Case {}: {} (revision {})\n",result["case_id"].as_str().unwrap_or(""),result["status"].as_str().unwrap_or(""),result["revision"]));
+                    if !result["details"].is_null() { output.push_str(&format!("  Details: {}\n",result["details"])); }
+                }
+            }
             if request.path.matches('/').count() == 4 {
                 for document in value["documents"].as_array().ok_or("Invalid run response")? {
                     output.push_str(&format!("\n--- {} ---\n{}",document["path"].as_str().unwrap_or(""),document["source"].as_str().unwrap_or("")));
@@ -205,6 +285,65 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn result_commands_require_explicit_overwrite_and_canonical_inputs() {
+        let project = "00000000-0000-4000-8000-000000000001";
+        let run = "00000000-0000-4000-8000-000000000002";
+        for tail in [
+            vec!["overwrite", project, run, "1", "--status", "failed"],
+            vec![
+                "record",
+                project,
+                run,
+                "1",
+                "--status",
+                "failed",
+                "--expected-revision",
+                "1",
+            ],
+            vec![
+                "overwrite",
+                project,
+                run,
+                "1",
+                "--status",
+                "failed",
+                "--expected-revision",
+                "0",
+            ],
+            vec!["record", project, run, "01", "--status", "passed"],
+            vec!["record", project, run, "1", "--status", "not_run"],
+        ] {
+            let args: Vec<_> = std::iter::once("result")
+                .chain(tail)
+                .chain(["--service", "http://127.0.0.1:8080"])
+                .map(OsString::from)
+                .collect();
+            assert!(parse(&args).is_err());
+        }
+        let args: Vec<_> = [
+            "result",
+            "overwrite",
+            project,
+            run,
+            "123456789012345678901234567890",
+            "--status",
+            "blocked",
+            "--expected-revision",
+            "7",
+            "--service",
+            "http://127.0.0.1:8080",
+        ]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+        let request = parse(&args).unwrap();
+        assert_eq!(request.method, Method::PUT);
+        assert_eq!(
+            request.body,
+            json!({"status":"blocked","details":null,"expected_revision":7})
+        );
+    }
     #[test]
     fn rejects_remote_or_credentialed_service_and_invalid_commands_before_sending() {
         for url in [
