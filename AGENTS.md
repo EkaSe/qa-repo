@@ -18,6 +18,9 @@
 - Selected-file validation and draft/publish modes are implemented. Server-backed identity policies remain separate.
 - Local immutable Git CLI reads and `validate --revision` are approved. Git writes, synchronization, and acceptance storage remain outside this increment. See docs/architecture.md.
 - The in-memory run/result model is approved: accepted snapshots, four statuses, optional JSON details, explicit per-result revision checks with only the latest value retained, and closure. Server/persistence and acceptance-bootstrap choices remain separate.
+- PostgreSQL, Axum, Tokio, SQLx, and Serde are selected; initially use parameterized runtime-checked SQL. REST-style HTTP/JSON with OpenAPI is agreed, WebSocket notifications follow, and Utoipa can be added when endpoints stabilize. Schema, API contracts, and bounded implementation scope still require discussion. Future remote Git access must use bare partial clones without silently falling back to full clones; the current local reader rejects partial clones by design.
+- Agreed onboarding: offline `qar init` writes versioned root `qar.toml` with managed path, while repeatable `qar connect` discovers service-owned projects through the chosen Git remote or explicit project URL. No mandatory tracked UUID, credentials, or service address; defaults/associations are local. Matching/uniqueness and implementation scope remain to be agreed. See docs/product.md.
+- Offline init/config-aware validation is approved and implemented: create missing directories/config without overwriting existing files, preserve checklists, and run draft checks. Explicit managed options override valid config then defaults; committed checks use committed config. Service connection remains planned; case-file writes/allocation are separate.
 
 ## Implementation discipline
 
@@ -37,7 +40,7 @@
 
 - Support native Windows and PowerShell without WSL or a Docker requirement.
 - Check tool availability before relying on it. Avoid heavyweight infrastructure and unnecessary background processes.
-- No PostgreSQL, web frontend, Git-hosting integration, authentication system, or distributed infrastructure in the proposed first milestone.
+- The original parser milestone required no database. PostgreSQL is now selected for persistence; retain native setup without mandatory Docker. Web frontend, Git-hosting integration, authentication, and distributed infrastructure require their own scope decisions.
 - The initial trust model is localhost development. Never expose an unauthenticated write API publicly.
 
 ## Documentation
