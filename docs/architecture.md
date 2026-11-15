@@ -15,6 +15,7 @@ Rust modular monolith, explicit types/data flow, and shared domain operations ac
 | `service.rs` | Axum routes, Tokio runtime, SQLx pool/migrations, health/shutdown |
 | `local_runs.rs` | Registration, acceptance, catalog persistence, run reads |
 | `persistent_results.rs` | Current results, revisions, transactional closure |
+| `result_policy.rs`, `portable.rs`, `directory.rs`, `run_import.rs` | Shared transitions, portable data, native file-backed runs, verified database imports |
 | `main.rs`, `service_client.rs` | Local commands and HTTP client |
 
 pulldown-cmark events/ranges preserve source without AST re-rendering; qar owns case/step semantics. TOML/Serde provide configuration; Serde JSON provides reports/details. PostgreSQL supplies shared transactions, relationship constraints, and room for per-case history queries. Its separate installation/backup/update cost is accepted over embedded SQLite/redb for the shared service.
@@ -53,7 +54,7 @@ Local registration keys the canonical Git common directory, so linked worktrees 
 
 ## Persistent schema
 
-Migrations 2–3 define seven application tables. Catalog/document/index rows are append-only through the API; administrative SQL is outside that guarantee.
+Migrations 2–5 define seven application tables. Catalog/document/index rows are append-only through the API; administrative SQL is outside that guarantee.
 
 | Table | Columns and constraints |
 | --- | --- |
@@ -62,7 +63,7 @@ Migrations 2–3 define seven application tables. Catalog/document/index rows ar
 | `catalogs` | UUID `id`, `project_id`, `commit_id`, committed `managed_directory`, `index_version`; unique project/commit/index version |
 | `catalog_documents` | `project_id`, `catalog_id`, unique catalog-relative `path`, `document_version_id` |
 | `catalog_cases` | `catalog_id`, unique catalog `case_id` string, `document_path`, inclusive `source_start`/exclusive `source_end` byte offsets |
-| `runs` | UUID `id`, `project_id`, `starting_catalog_id`, UTC-aware `created_at`, nullable UTC-aware `closed_at` |
+| `runs` | UUID `id`, `project_id`, `starting_catalog_id`, UTC-aware `created_at`, nullable UTC-aware `closed_at`, optional `origin_commit_id` provenance when import verifies against another commit |
 | `run_results` | Primary key `(run_id, case_id)`, derived `catalog_id`, four-value `status`, nullable JSON `details`, positive bigint `revision` |
 
 Composite foreign keys prevent cross-project catalogs/documents and bind results to their run's starting cases. This membership constraint must evolve before editable runs add cases.
@@ -79,9 +80,23 @@ The first run for an accepted commit reads/validates Git objects before opening 
 
 Result writes and closure lock the same project-scoped run row with `FOR UPDATE`. Check openness, membership, and per-result revision under that lock. Record uses INSERT; overwrite uses conditional UPDATE. Closure sets its time once. An overlapping write commits before closure or fails as closed. Different cases have independent revisions but briefly serialize on the run lock. See [result invariants](product.md#runs-and-results) and [wire errors](cli.md#results-and-closure).
 
-Result DTOs always report execution version unknown; no tested-version column exists. Immutable run source cannot establish executed wording. Tested-version claims are rejected. Lost mutation responses remain ambiguous: clients disable automatic retries; reconciliation/listing/idempotency need later design.
+Result DTOs always report execution version unknown; no tested-version column exists. Immutable run source cannot establish executed wording. Tested-version claims are rejected. Lost mutation responses remain ambiguous: clients disable automatic retries; listing helps inspect state, while automated reconciliation/idempotency remain undesigned.
 
 Only commits used by runs get snapshots. No deletion/GC is implemented. Future cleanup must retain catalogs referenced by runs/patch bases and document versions referenced by catalogs, overrides, tested versions, or deleted rows.
+
+## Standalone directories and portable data
+
+Portable v1 is a validated manifest plus exact UTF-8 sources, without database row IDs or machine paths. Disk layout is `run.json`, immutable `documents/<sha256>.md`, an ignored `.qar.lock`, and `.gitignore`. Paths live in the manifest; blobs deduplicate within a bundle and Git can reuse identical blobs across run directories. Full replacement switches the manifest to the incoming run; unused old blobs may remain and are not part of its logical contents. No merging or automatic GC occurs.
+
+One manifest contains both state and results so closure/result writes need one publication point. Native `File::try_lock` serializes cooperating processes; a busy lock fails explicitly and is released when its handle/process exits. Write/sync a unique temporary file beside the target, then rename; immutable blobs are published first. Failed staging leaves the prior manifest authoritative. Leftover temporary/unreferenced files can survive a crash; this is not a PostgreSQL-level power-loss durability guarantee. Reject symlinks/reparse points, parent traversal, unexpected entry types, and unrelated destination content; trusted-local metadata race limits still apply.
+
+Local acceptance saves a versioned full hash/branch in the Git common directory (`qar-local.json`), guarded by a separate native lock. Creation reads that accepted commit and committed configuration, never a moving revision expression or worktree draft. Invalid newer content preserves acceptance. Saved run reads/execution need neither Git nor a service. Chrono with only `std` formats/parses portable UTC timestamps; native standard-library file locks coordinate local writers.
+
+`result_policy.rs` supplies pure writable/revision checks to memory, PostgreSQL, and directory models; backends own locking/atomicity. Portable validation verifies hashes, reparses source in publish mode, and checks the complete case index, membership, positive signed-bigint-compatible revisions, timestamps, and unknown execution-version labels. It validates contents, not membership in a project's published history. Local and service exports use the same bundle conversion and artifact confirmation helper. A reviewed fingerprint is rechecked under the file lock; no broad force flag bypasses stale confirmation. Identical exports are no-ops. Existing unrelated/corrupt destinations are refused rather than deleted.
+
+Run listing uses a project-scoped `(created_at, id)` descending keyset cursor and a migration-4 ordering index. It limits candidate runs before aggregating case/status counts, with no source/details reads. A single statement gives coherent counts within each page; pages are live, not a long-lived snapshot. Axum's query extractor validates pagination; no new storage tables are introduced.
+
+Database import reads any selected commit in the registered project repository, validates in publish mode, and compares the complete managed documents, exact bytes, and index before storage. CLI preview resolves a moving revision once and submits its full hash. Under project-then-run locks, import rechecks the reviewed destination fingerprint and atomically stores/reuses the verified catalog, replaces results, and sets state. Failures roll back everything. No acceptance change occurs. Identical imports are no-ops, including closed destinations; differing closed destinations are rejected. `commit_id` describes imported documents; optional `origin_commit_id` retains the original source hash as archive-supplied provenance, not a verified ancestry claim. Timestamps normalize to database microseconds. Whole-run replacement retains incoming result revisions; old clients must refresh afterward, as result revisions alone cannot distinguish separate archive copies or replacement generations. Future editable imports can add working overrides without admitting unverified content to shared catalogs.
 
 ## Service operation and trust
 
@@ -96,6 +111,7 @@ Clients use numeric-loopback HTTP, no proxy/redirect/TLS, and a 60-second deadli
 - **Synchronization proposal:** fetch/poll, later webhooks; validate exact commits and conditionally advance acceptance. Duplicate/delayed work must not replace newer state. Git merge and DB acceptance are separate transactions; Git indexes must be rebuildable and metadata needs recovery beyond Git content.
 - **Live delivery proposal:** REST writes plus bounded WebSocket notifications, event revisions, and gap/reconnect resync. Event ordering differs from result revisions; coordinate publication with commits/closure.
 - **Agreed allocation direction:** persistent atomic project counter, no initial reservation ledger. Seeding/retries/gaps/offline conflicts remain in the roadmap; retired-ID reuse does not imply recycling.
+- **Remaining standalone integration:** a future frontend can reuse portable types/HTTP contracts through a local adapter; the standalone CLI needs no server. Import currently requires Git objects even for a previously stored catalog; offline verification against retained catalogs is deferred.
 - **Agreed editing direction:** immutable starting catalog, patch base initially pointing to it, and run-specific document-version overrides. Save/apply merges against the expected open-document revision. Fingerprint opening-row instruction text excluding ID, path, and offsets. Generate patches from the base; advance it only after reviewed three-way integration of base/working/new accepted source. Resolve conflicts explicitly and preserve closure. Working membership, deleted rows, and manual tested-version references remain undesigned.
 
-Standalone storage, brokers, microservices, Kubernetes, and custom Git hosting are outside the implemented stack. Native Windows does not require Docker/WSL.
+Brokers, microservices, Kubernetes, and custom Git hosting are outside the implemented stack. Native Windows does not require Docker/WSL.

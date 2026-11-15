@@ -6,7 +6,7 @@ These rules are agreed direction. See the [roadmap](roadmap.md) for implementati
 
 ## Repository and cases
 
-Git is authoritative for published cases; the service owns runs/results. Only the configured managed directory is case-validated. A connected repository can contain unrelated application content. `cases/` is this project's catalog, not a hard-coded product requirement.
+Git is authoritative for published cases; a run's database or standalone directory owns its execution state. Only the configured managed directory is case-validated. A connected repository can contain unrelated application content. `cases/` is this project's catalog, not a hard-coded product requirement.
 
 One Git repository is one qar project. One service handles multiple projects; multiple checkouts share a project. Managed directory and published branch are settings, not identities. Each project owns its case-ID namespace, allocation counter, accepted state, and runs. Cross-repository runs are excluded. Registration limitations are recorded in the roadmap.
 
@@ -40,7 +40,7 @@ Dedicated-QA-repository automation may simplify formatting/merge later; formatte
 
 ## Runs and results
 
-A future local-only mode should allow creating, executing, and retaining runs on one machine without a shared service. The current local pilot still uses a localhost service and PostgreSQL. Standalone storage, commands, and any exchange with shared projects require a separate design; this direction does not change accepted-source or snapshot invariants.
+Local-only execution creates and retains runs without HTTP/PostgreSQL. Git-friendly directories and local/service transfer share portable data and domain rules; the future frontend should reuse them too. Transfer never commits/pushes; closure and unknown execution-version invariants still apply.
 
 A new run uses the stored accepted commit of the configured published branch, never an arbitrary revision or working files. If branch HEAD differs, use accepted state without waiting and show the discrepancy. No accepted catalog means no eligible source. Initially include all cases; later support selection by managed-relative files, directories, and/or test IDs.
 
@@ -61,11 +61,13 @@ The annotated checklist displays each Markdown file in source order, including p
 
 ## Imports
 
-An import targets an existing run when `runId` is provided, otherwise creates a run from accepted state. Imports must be atomic under their eventual conflict policy. Unknown/out-of-run IDs and retries remain undecided.
+Future result-batch imports target an existing run when `runId` is provided, otherwise create one from accepted state. They must be atomic; unknown/out-of-run IDs and retries remain undecided.
 
 Accepted limitation: MVP imports need not identify the executed commit/case version, so qar cannot prove execution matched the run snapshot.
 
-JSON run export/import is agreed future scope for portable run exchange/archive, separate from importing execution results into a run. Format versioning, snapshot/provenance contents, identity mapping, duplicate/retry handling, and importing open versus closed runs remain to be designed. An imported archive must not silently become the current accepted published catalog or overwrite a closed run. Export/import does not replace database backups.
+Portable v1 archives retain open or closed runs, snapshots, and results, separate from importing execution results into a run. Database import requires an explicit target project and exact agreement with a valid commit in its repository, including context documents and committed configuration. The commit need not be accepted or on the published branch. Run-specific source changes are rejected. An optional import revision verifies against a later commit while preserving the original source hash as provenance; it does not modify the local archive or establish which wording was executed. Identical re-imports are no-ops. Export/import does not replace database backups.
+
+Archive transfer uses whole-run replacement, never automatic merging of documents or results. If a destination contains a different copy, show a warning and require explicit confirmation before replacing it. Cancellation leaves it unchanged. Closed database runs cannot be replaced, even with confirmation. Imported source never advances project acceptance. Replacing an export artifact does not modify its source run.
 
 ## Source editing from runs — future
 

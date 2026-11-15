@@ -14,6 +14,7 @@ qar project show PROJECT_ID
 qar project accept PROJECT_ID
 qar run create PROJECT_ID
 qar run show PROJECT_ID RUN_ID
+qar run list PROJECT_ID --limit 20
 qar result record PROJECT_ID RUN_ID CASE_ID --status passed
 qar result overwrite PROJECT_ID RUN_ID CASE_ID --expected-revision 1 --status failed
 qar run close PROJECT_ID RUN_ID
@@ -23,7 +24,7 @@ These commands accept `--service http://127.0.0.1:8080` and `--format human|json
 
 Registration requires an explicit local checkout path and branch; the path must be visible to the service on the same machine. A canonical Git common directory identifies this pilot project, making repeat registration/linked worktrees converge; separate clones and relocation need later identity support. Conflicting branch settings return `settings_conflict`. The service reads committed configuration, not working edits. Acceptance validates the configured `refs/heads/<branch>` in publish mode and stores its hash; it does not fetch, prove a remote push, or create snapshot rows. Invalid content keeps the previous accepted commit.
 
-Run creation takes no revision/selection and includes the whole accepted catalog. The first run persists immutable documents/cases atomically; later runs share that catalog, even if local Git becomes unavailable. `project show` includes `published_commit` and `published_state`: `not_accepted`, `matches`, `differs`, or `unavailable`. CLI creation observes this state first and reports a discrepancy, then creates from accepted state; the observation is not a lock on the Git branch. Every successful create request makes a distinct run. A timeout, lost response, or post-commit read failure may leave a committed run: inspect stored state before deciding to retry; listing/reconciliation/idempotency are deferred. Viewer, source editing, and deletion remain future increments.
+Run creation takes no revision/selection and includes the whole accepted catalog. The first run persists immutable documents/cases atomically; later runs share that catalog, even if local Git becomes unavailable. `project show` includes `published_commit` and `published_state`: `not_accepted`, `matches`, `differs`, or `unavailable`. CLI creation observes this state first and reports a discrepancy, then creates from accepted state; the observation is not a lock on the Git branch. Every successful create request makes a distinct run. After a timeout/lost response, use `run list` and `run show` to inspect state before retrying; automated reconciliation/idempotency are deferred. Viewer, source editing, and deletion remain future increments.
 
 | HTTP method/path | Request | Success |
 | --- | --- | --- |
@@ -32,11 +33,12 @@ Run creation takes no revision/selection and includes the whole accepted catalog
 | `POST /api/projects/{project}/accept` | `{}` | 200 updated project |
 | `POST /api/projects/{project}/runs` | `{}` | 201 run snapshot |
 | `GET /api/projects/{project}/runs/{run}` | None | 200 saved run snapshot |
+| `GET /api/projects/{project}/runs?limit=20&before=RUN_ID` | Optional pagination query | 200 summary page |
 | `POST /api/projects/{project}/runs/{run}/results/{case}` | `{"status":"passed","details":...}` | 201 first result, revision 1 |
 | `PUT /api/projects/{project}/runs/{run}/results/{case}` | `{"status":"failed","expected_revision":1,"details":...}` | 200 replacement result |
 | `POST /api/projects/{project}/runs/{run}/close` | `{}` | 200 closed run snapshot |
 
-Mutation requests require `application/json`; unknown fields are rejected. Run responses include `id`, `project_id`, `starting_catalog_id`, `commit_id`, `managed_directory`, `index_version`, `created_at` (UTC), `documents` (`path`, `document_version_id`, complete `source`), and `cases` (`id`, `document_path`, `source_start`, `source_end`). Offsets are UTF-8 bytes with exclusive ends into the matching saved document. JSON escapes control characters without changing stored source. These responses are not the future archive/import format.
+Mutation requests require `application/json`; unknown fields are rejected. Run responses include `id`, `project_id`, `starting_catalog_id`, `commit_id`, optional `origin_commit_id`, `managed_directory`, `index_version`, `created_at` (UTC), `documents` (`path`, `document_version_id`, complete `source`), and `cases` (`id`, `document_path`, `source_start`, `source_end`). Offsets are UTF-8 bytes with exclusive ends into the matching saved document. JSON escapes control characters without changing source. Database DTOs differ from the portable format below.
 
 Application errors use `{code,message}`: 400 invalid JSON/UUID, 404 unknown or cross-project run, 409 settings/acceptance conflicts or missing accepted state, 422 Git/catalog rejection, 503 storage failure. Framework routing/body-size failures may use their own response format; OpenAPI generation remains deferred. Browser Origin headers are rejected for the pilot API; there is no authenticated/public service or browser client.
 
@@ -47,6 +49,35 @@ All statuses are lowercase `passed`, `failed`, `skipped`, or `blocked`; absence 
 Result responses contain `case_id`, `status`, `details`, `revision`, and `execution_version: "unknown"`. These are ID-only submissions. A run's saved commit does not prove the submitted result executed that version. Top-level tested-version/provenance fields are not accepted; arbitrary details remain uninterpreted. `run show` adds `state` (`open`/`closed`), nullable UTC `closed_at`, and a `results` array to its existing snapshot fields. Human output includes current results and the unknown execution-version limitation. Reads retain source and annotations across service restarts.
 
 Errors include 400 `invalid_result`, 404 `unknown_case`/`not_found`, and 409 `result_exists`, `result_missing`, `revision_conflict`, `revision_exhausted`, or `run_closed`. Closure permits unexecuted cases; closed runs reject writes and repeated closure. Failed requests preserve state. After ambiguous delivery inspect `run show`; clients never retry automatically. See [product](product.md#runs-and-results) for invariants and [architecture](architecture.md#acceptance-and-transactions) for locking.
+
+### Run listing
+
+`qar run list PROJECT_ID [--limit N] [--before RUN_ID]` supports the usual `--service`/`--format` options. It lists all open/closed runs, newest creation time first, with descending UUID ties. Default limit is 20, maximum 100. Supply the returned `next_before` as `--before` to continue; null means the last page. Each request is a live page, not a frozen cross-page snapshot: results/state can change between requests.
+
+JSON is `{project_id, runs, next_before}`. Each summary has `id`, `commit_id`, UTC `created_at`/nullable `closed_at`, `state`, `case_count`, and `results` counts (`passed`, `failed`, `skipped`, `blocked`, `not_run`). Source and result details are not loaded. An empty project returns an empty page; a missing project returns 404. Invalid limits/query fields give 400 `invalid_pagination`; an unknown or cross-project cursor gives 400 `invalid_cursor`. Use run UUIDs from listing with `run show` or to reconcile an ambiguous create response.
+
+## Standalone runs and export
+
+```text
+qar local accept --repo-root PATH --branch main
+qar local run create --repo-root PATH --out DIR
+qar local run show DIR
+qar local result record DIR CASE_ID --status passed
+qar local result overwrite DIR CASE_ID --expected-revision 1 --status failed
+qar local run close DIR
+qar local run export DIR --out DESTINATION
+qar run export PROJECT_ID RUN_ID --out DESTINATION
+```
+
+Local commands use no HTTP/database runtime. Acceptance saves a validated full commit hash in Git's common directory; creation reads that hash and committed configuration. A branch discrepancy is reported without silently accepting it. Normal result/closure rules match the service, including unknown execution version. Results accept `--details-file`; commands accept `--format human|json`. `local run show` JSON is the self-contained portable bundle, not the database DTO/report schema 2. Keep run directories outside the configured managed catalog. Existing run UUIDs, revisions, closure, context, and original Markdown bytes survive export.
+
+Portable v1 disk layout is `run.json` plus `documents/<sha256>.md`. The manifest has `format_version`, `id`, `commit_id`, optional `origin_commit_id`, `managed_directory`, `index_version`, UTC `created_at`/nullable `closed_at`, documents (`path`, `hash`), complete case ranges, and current results (`case_id`, `status`, `details`, `revision`, `execution_version: "unknown"`). There are no database/machine identifiers. `GET /api/projects/{project}/runs/{run}/archive` returns `{manifest, sources}`, with exact source strings keyed by hash; service export writes that same disk format.
+
+A differing export destination requires an interactive warning and typing `replace`. Noninteractive calls fail with `confirmation_required`; after reviewing the printed destination fingerprint, `--confirm-replace HASH` explicitly confirms that version. Both paths recheck under the file lock, returning `destination_changed` on stale intent. Identical exports are no-ops. Destination directories containing unrelated entries or corrupt archives are refused. Replacement changes the logical run in full, without merging or changing its source run; old unreferenced blobs may remain. A held lock gives `local_busy`. Invalid archives/acceptance metadata are rejected before execution. These are trusted-local files, not a general multi-writer synchronization protocol.
+
+`qar run import PROJECT_ID DIR [--revision REV] [--confirm-replace HASH]` uploads an open or closed archive. By default its recorded commit is verified; `--revision` selects another commit available in the registered repository. Publish validation and exact complete-catalog agreement are required, including line endings, context-only files, paths, and index. Source mismatch gives `source_mismatch`; no run-specific edits are allowed. The CLI pins the resolved hash after preview. Import preserves UUID/results/state and the original commit as optional provenance, leaves local files/project acceptance untouched, and normalizes timestamps to microseconds. Identical imports are no-ops. Differing open database runs use the same warning/confirmation flow; differing closed runs return `run_closed`. A UUID owned by another project gives `run_project_conflict`.
+
+`POST /api/projects/{project}/runs/import/preview` takes `{archive, revision?, expected_destination?}` and returns `id`, verified `commit_id`, `incoming_fingerprint`, nullable `destination_fingerprint`/`destination_state`, and `identical`. `POST /api/projects/{project}/runs/import` takes the same body; null/omitted `expected_destination` requires absence, otherwise it must match the explicitly reviewed fingerprint under the run lock. Success is 200 `{id, commit_id, fingerprint, changed}`; stale confirmation gives `destination_changed` (409). Both endpoints require JSON and verify source without advancing acceptance. Whole-run replacement restores incoming result revisions; refresh clients afterward—per-result revisions cannot identify different archive generations.
 
 ## Initialization and configuration
 

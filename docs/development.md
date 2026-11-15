@@ -25,6 +25,23 @@ Focused runs: `cargo test --locked --test runs` or `cargo test --locked --test g
 
 CI runs native Windows/Linux tests, catalog validation, and the demo; formatting/Clippy run on Linux. Permission-sensitive Unix assertions may skip for privileged users. Windows filesystem symlink assertions may skip without Developer Mode/privileges; junction checks use built-in PowerShell and remain required. Git object-mode link/submodule tests do not need filesystem symlink privileges. Do not infer hosted success from local checks.
 
+## Standalone runs
+
+Use stable Rust 1.94 or newer (declared in `Cargo.toml`; SQLx sets the dependency minimum). Native standard-library file locks need no extra service. PostgreSQL and HTTP are unnecessary for standalone execution:
+
+```powershell
+cargo run --locked -- local accept --repo-root . --branch main
+cargo run --locked -- local run create --repo-root . --out runs/my-run
+cargo run --locked -- local result record runs/my-run 1 --status passed
+cargo run --locked -- local run show runs/my-run
+cargo run --locked -- local run close runs/my-run
+cargo run --locked -- local run export runs/my-run --out exports/my-run
+```
+
+Commit case IDs/source changes before acceptance; current worktree drafts are ignored. Saved directories can be executed/read without the original repository. Manually add an export to Git if desired; qar never commits/pushes it. Keep archives outside `cases/`. Generated `.gitignore` excludes locks/temp files. Test with `cargo test --locked --test portable_directory`; see [transfer contracts](cli.md#standalone-runs-and-export).
+
+With the service running and a registered project, upload an open or closed run using `qar run import PROJECT_ID runs/my-run`. Its source must match the recorded commit in the service's registered repository. Add `--revision COMMIT` to verify against another valid commit instead; the entire managed catalog must match, and project acceptance is unchanged. Differing open destinations require explicit replacement confirmation. Closed database destinations allow only identical no-ops.
+
 ## Local PostgreSQL service
 
 Install a supported native PostgreSQL version; Docker/WSL are optional, not prerequisites. The service uses SQLx's Rust driver, so `psql` is a setup/administration tool rather than a runtime dependency. Create dedicated application/test roles and databases using an administrative `psql` session; for example:

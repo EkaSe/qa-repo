@@ -11,9 +11,11 @@ This file owns scope and approval status. [Product](product.md) owns behavior; [
 - Localhost PostgreSQL service, embedded migrations, health endpoints, and bounded shutdown.
 - Local registration/acceptance, lazy shared catalogs, deduplicated document bytes, and persistent run creation/read.
 - Persistent ID-only results and closure with coordinated transactions and restart preservation. Execution version remains unknown.
+- Project-scoped run listing with bounded cursor pagination and status counts; no Markdown/details loading.
+- Standalone Git-friendly run directories, explicit local acceptance, shared result rules, lifecycle CLI, and portable v1 exports/imports. Database imports require exact source agreement with any valid project commit, explicit project selection, and confirmed atomic open-run replacement; closed destinations remain immutable. Acceptance is unchanged.
 - The one-time 46-case ID bootstrap, extensible fixtures/catalog, and Windows/Linux CI configuration. Hosted success applies to individual commits, not later changes.
 
-The pilot uses physical Git common-directory identity and local branches as publication authority. Remote synchronization and standalone operation without a service remain future work. See [development](development.md) to try it.
+The pilot uses physical Git common-directory identity and local branches as publication authority. Standalone directories work without a service; remote identity/synchronization remains future work. See [development](development.md) to try it.
 
 ## Remaining milestones
 
@@ -21,7 +23,7 @@ The pilot uses physical Git common-directory identity and local branches as publ
 | --- | --- |
 | WebSocket live delivery | Ordering, subscriptions, reconnect/resync, bounded delivery, commit/closure coordination; two-client conflicts |
 | Annotated checklist viewer | Source-order Markdown and status/comment gutter; UI stack and browser origin/authentication policy. Viewer is postponed |
-| Batch results and JSON run exchange | Atomic conflicts, unknown IDs, retries, archive/import identity; no inferred execution-version proof |
+| Batch result imports | Atomic conflicts, unknown IDs, retries; no inferred execution-version proof |
 | Remote onboarding and synchronization | Repository matching, bare partial clones, fetch/poll triggers, branch rewrites, invalid-head fallback, recovery |
 | Online counter and formatter-like fix | Seeding/advancement, retries, gaps, explicit offline conflicts, safe minimal writes |
 | Publication automation | Exact commit checks, identity policy, providers and existing protections; no intake branch |
@@ -32,6 +34,8 @@ The shared-run MVP still needs live delivery and the viewer. Allocation/provider
 
 ## Next decisions
 
+Portable transfer is implemented with whole-run replacement and no merging. Run-specific source changes are excluded from database import for now. Shared frontend reuse remains direction, not an implemented UI.
+
 1. **Live protocol:** event revisions differ from result revisions; define delivery/recovery before implementation.
 2. **Editing/manual tested versions:** define row-text normalization, document revisions, working membership, and references to wording tested. Preserve result/closure locking.
 3. **Registration beyond the pilot:** define remote matching/aliases, relocation, service discovery/local associations, and configuration compatibility. Separate clones must converge without equating forks.
@@ -39,10 +43,9 @@ The shared-run MVP still needs live delivery and the viewer. Allocation/provider
 ## Deferred details
 
 - Run filters by file/directory/ID: union/intersection, unknown selectors; separately versioned suites remain deferred.
-- Standalone local-only runs: storage, lifecycle, identity, and exchange with shared projects.
 - Richer Markdown/long-case boundaries and navigation semantics.
 - Allocation around manual/existing IDs, historical reuse, offline numbering, and any later reservation ledger; no smart restoration.
 - Draft persistence, deletion freshness, ID reuse in runs, and source deletion versus membership removal.
-- Archive contents, open/closed import policy, duplicates, and history across runs; overwritten-result history is not required.
-- Clearing/reopening, attempts/audit logs, timeout reconciliation/listing/idempotency, retention/deletion/GC.
+- Import verification without Git objects, replacement-generation tokens, and history across runs; overwritten-result history is not required.
+- Clearing/reopening, attempts/audit logs, automated timeout reconciliation/idempotency, retention/deletion/GC.
 - Portability, hostile/concurrent filesystem access, resource limits, Git batching/cancellation, and revision-bound identity caches.

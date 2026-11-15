@@ -10,7 +10,7 @@ Test cases are ordinary Markdown files in a user-owned Git repository. qar inter
 
 ## Project status
 
-Today qar validates checklists from working files or Git commits and provides a localhost PostgreSQL service for persistent runs, revision-checked results, and closure. Results are ID-only; executed wording is unknown. The viewer, remote synchronization, general ID allocation, and source editing remain planned. See the [roadmap](docs/roadmap.md) for scope.
+Today qar validates checklists from working files or Git commits and supports persistent runs/results through either its localhost PostgreSQL service or standalone Git-friendly directories. Results are ID-only; executed wording is unknown. Local/service export and Git-verified database import are available; viewer, remote synchronization, general ID allocation, and source editing remain planned. See the [roadmap](docs/roadmap.md) for scope.
 
 This repository's [test catalog](cases/README.md) is `cases/`, configured by root `qar.toml`.
 
@@ -24,7 +24,7 @@ cargo run --locked -- validate
 cargo run --locked --example run_model
 ```
 
-The example demonstrates the in-memory lifecycle with synthetic data and discards results on exit. For real persistent runs, follow the [service setup and CLI walkthrough](docs/development.md#local-postgresql-service).
+The example demonstrates the in-memory lifecycle with synthetic data and discards results on exit. For persistent runs, follow the [standalone walkthrough](docs/development.md#standalone-runs) or [PostgreSQL service setup](docs/development.md#local-postgresql-service).
 
 Use `--format json` for scripts, `--revision HEAD` for committed validation, and `--mode publish` to require assigned IDs. To validate another catalog, add `--repo-root C:\path\to\repo --managed-dir cases`. No command executes checklist steps automatically. See the [CLI reference](docs/cli.md) for configuration and subset rules.
 
