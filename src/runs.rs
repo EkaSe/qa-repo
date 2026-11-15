@@ -275,17 +275,17 @@ impl Run {
         details: Option<Value>,
     ) -> Result<&CaseResult, RunError> {
         self.check_write(id)?;
-        if let Some(result) = self.results.get(id) {
-            return Err(RunError::ResultExists {
-                revision: result.revision,
-            });
-        }
+        let revision = crate::result_policy::next_revision(
+            self.results.get(id).map(|value| value.revision),
+            None,
+            u64::MAX,
+        )?;
         self.results.insert(
             id.to_owned(),
             CaseResult {
                 status,
                 details,
-                revision: 1,
+                revision,
             },
         );
         Ok(&self.results[id])
@@ -301,17 +301,11 @@ impl Run {
         details: Option<Value>,
     ) -> Result<&CaseResult, RunError> {
         self.check_write(id)?;
-        let previous = self.results.get(id).ok_or(RunError::ResultMissing)?;
-        if previous.revision != expected_revision {
-            return Err(RunError::RevisionConflict {
-                expected: expected_revision,
-                actual: previous.revision,
-            });
-        }
-        let revision = previous
-            .revision
-            .checked_add(1)
-            .ok_or(RunError::RevisionExhausted)?;
+        let revision = crate::result_policy::next_revision(
+            self.results.get(id).map(|value| value.revision),
+            Some(expected_revision),
+            u64::MAX,
+        )?;
         self.results.insert(
             id.to_owned(),
             CaseResult {
@@ -333,13 +327,11 @@ impl Run {
     }
 
     fn check_write(&self, id: &str) -> Result<(), RunError> {
-        if self.state == RunState::Closed {
-            return Err(RunError::Closed);
-        }
-        if !self.catalog.cases().iter().any(|case| case.id == id) {
-            return Err(RunError::UnknownCase(id.to_owned()));
-        }
-        Ok(())
+        crate::result_policy::writable(
+            self.state,
+            self.catalog.cases().iter().any(|case| case.id == id),
+            id,
+        )
     }
 }
 

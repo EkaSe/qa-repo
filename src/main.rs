@@ -12,6 +12,8 @@ use qar::{
     read_configured_git_catalog, read_repository_config, read_selected_catalog,
 };
 use serde_json::{Value, json};
+mod cli_transfer;
+mod local_client;
 mod service_client;
 
 const HELP: &str = "qar repository setup and catalog validation
@@ -20,9 +22,10 @@ Usage: qar validate [--repo-root PATH] [--managed-dir PATH] [--revision REV] [--
        qar init [--repo-root PATH] [--managed-dir PATH] [--format human|json]
        qar serve
        qar project register|show|accept ...
-       qar run create|show ...
+       qar run create|show|list|export|import ...
        qar result record|overwrite ...
        qar run close ...
+       qar local accept|run|result ...
 
 Managed directory: explicit --managed-dir, then root qar.toml, then cases/.
 Without --repo-root, discover the nearest checkout root; otherwise use the current directory.
@@ -49,6 +52,12 @@ struct Options {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "local") {
+        return match local_client::run(&args) {
+            Ok(output) => emit(output.as_bytes(), false, 0),
+            Err(error) => emit(format!("error: {error}\n").as_bytes(), true, 2),
+        };
+    }
     if args
         .first()
         .is_some_and(|arg| arg == "project" || arg == "run" || arg == "result")

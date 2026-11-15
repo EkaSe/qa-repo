@@ -42,6 +42,32 @@ fn conflict(code: &'static str, message: &'static str) -> ApiError {
     failure(StatusCode::CONFLICT, code, message)
 }
 
+fn policy_error(error: crate::RunError) -> ApiError {
+    match error {
+        crate::RunError::Closed => conflict("run_closed", "Closed runs cannot be changed"),
+        crate::RunError::UnknownCase(_) => failure(
+            StatusCode::NOT_FOUND,
+            "unknown_case",
+            "Case is not in this run",
+        ),
+        crate::RunError::ResultExists { .. } => conflict(
+            "result_exists",
+            "Result already exists; use explicit overwrite with its current revision",
+        ),
+        crate::RunError::ResultMissing => {
+            conflict("result_missing", "No result exists to overwrite")
+        }
+        crate::RunError::RevisionConflict { .. } => conflict(
+            "revision_conflict",
+            "Result revision is outdated; read the current result before overwriting",
+        ),
+        crate::RunError::RevisionExhausted => conflict(
+            "revision_exhausted",
+            "Result revision cannot be incremented",
+        ),
+    }
+}
+
 async fn lock_open_run(
     tx: &mut Transaction<'_, Postgres>,
     project: Uuid,
@@ -50,9 +76,16 @@ async fn lock_open_run(
     let row: Option<(Uuid,bool)> = sqlx::query_as("SELECT starting_catalog_id, closed_at IS NOT NULL FROM runs WHERE id=$1 AND project_id=$2 FOR UPDATE")
         .bind(run).bind(project).fetch_optional(&mut **tx).await.map_err(storage)?;
     let (catalog, closed) = row.ok_or_else(missing)?;
-    if closed {
-        return Err(conflict("run_closed", "Closed runs cannot be changed"));
-    }
+    crate::result_policy::writable(
+        if closed {
+            crate::RunState::Closed
+        } else {
+            crate::RunState::Open
+        },
+        true,
+        "",
+    )
+    .map_err(policy_error)?;
     Ok(catalog)
 }
 
@@ -121,13 +154,7 @@ async fn write(
     .fetch_one(&mut *tx)
     .await
     .map_err(storage)?;
-    if !member {
-        return Err(failure(
-            StatusCode::NOT_FOUND,
-            "unknown_case",
-            "Case is not in this run",
-        ));
-    }
+    crate::result_policy::writable(crate::RunState::Open, member, case).map_err(policy_error)?;
     let previous: Option<i64> =
         sqlx::query_scalar("SELECT revision FROM run_results WHERE run_id=$1 AND case_id=$2")
             .bind(run)
@@ -135,30 +162,12 @@ async fn write(
             .fetch_optional(&mut *tx)
             .await
             .map_err(storage)?;
-    let revision = match (expected, previous) {
-        (None, None) => 1,
-        (None, Some(_)) => {
-            return Err(conflict(
-                "result_exists",
-                "Result already exists; use explicit overwrite with its current revision",
-            ));
-        }
-        (Some(_), None) => return Err(conflict("result_missing", "No result exists to overwrite")),
-        (Some(expected), Some(previous)) => {
-            if expected != previous {
-                return Err(conflict(
-                    "revision_conflict",
-                    "Result revision is outdated; read the current result before overwriting",
-                ));
-            }
-            previous.checked_add(1).ok_or_else(|| {
-                conflict(
-                    "revision_exhausted",
-                    "Result revision cannot be incremented",
-                )
-            })?
-        }
-    };
+    let revision = crate::result_policy::next_revision(
+        previous.map(|value| value as u64),
+        expected.map(|value| value as u64),
+        i64::MAX as u64,
+    )
+    .map_err(policy_error)? as i64;
     // Opaque JSON, not JSONB: preserve all Serde JSON string values, including
     // escaped NUL. No SQL JSON operators or build-time database are needed.
     let serialized = details.as_ref().map(Value::to_string);

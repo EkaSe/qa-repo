@@ -10,6 +10,9 @@ pub const HELP: &str = "Local pilot commands:
   qar project accept PROJECT_ID [--service URL] [--format human|json]
   qar run create PROJECT_ID [--service URL] [--format human|json]
   qar run show PROJECT_ID RUN_ID [--service URL] [--format human|json]
+  qar run list PROJECT_ID [--limit 20] [--before RUN_ID] [--service URL] [--format human|json]
+  qar run export PROJECT_ID RUN_ID --out DIR [--confirm-replace DESTINATION_FINGERPRINT]
+  qar run import PROJECT_ID DIR [--revision COMMIT] [--confirm-replace DESTINATION_FINGERPRINT]
   qar result record PROJECT_ID RUN_ID CASE_ID --status passed|failed|skipped|blocked [--details-file PATH]
   qar result overwrite PROJECT_ID RUN_ID CASE_ID --expected-revision N --status STATUS [--details-file PATH]
   qar run close PROJECT_ID RUN_ID
@@ -27,6 +30,9 @@ struct Request {
     body: Value,
     json: bool,
     creating: Option<Uuid>,
+    export: Option<(std::path::PathBuf, Option<String>)>,
+    importing: bool,
+    confirmed: Option<String>,
 }
 
 fn parse(args: &[OsString]) -> Result<Request, String> {
@@ -42,6 +48,11 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
     let mut status = None;
     let mut details_file = None;
     let mut expected_revision = None;
+    let mut limit = None;
+    let mut before = None;
+    let mut out = None;
+    let mut confirmed = None;
+    let mut revision = None;
     let mut index = 0;
     let mut options = std::collections::HashSet::new();
     while index < strings.len() {
@@ -60,6 +71,11 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
                 "--status" => status = Some(value),
                 "--details-file" => details_file = Some(value),
                 "--expected-revision" => expected_revision = Some(value),
+                "--limit" => limit = Some(value),
+                "--before" => before = Some(value),
+                "--out" => out = Some(value),
+                "--confirm-replace" => confirmed = Some(value),
+                "--revision" => revision = Some(value),
                 _ => return Err("Unknown local service command option".into()),
             }
         } else {
@@ -133,12 +149,51 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
             json!({}),
             None,
         ),
+        ["run", "list", project] => {
+            let options = qar::local_runs::RunListOptions {
+                limit: limit
+                    .map(|value| value.parse::<u32>())
+                    .transpose()
+                    .map_err(|_| "Limit must be between 1 and 100")?
+                    .unwrap_or(20),
+                before: before.map(id).transpose()?,
+            };
+            options
+                .validate()
+                .map_err(|error| error.message.to_owned())?;
+            let mut path = format!("api/projects/{}/runs?limit={}", id(project)?, options.limit);
+            if let Some(before) = options.before {
+                path.push_str(&format!("&before={before}"));
+            }
+            (Method::GET, path, json!({}), None)
+        }
         ["run", "close", project, run] => (
             Method::POST,
             format!("api/projects/{}/runs/{}/close", id(project)?, id(run)?),
             json!({}),
             None,
         ),
+        ["run", "export", project, run] => {
+            if out.is_none() {
+                return Err("Export requires --out".into());
+            }
+            (
+                Method::GET,
+                format!("api/projects/{}/runs/{}/archive", id(project)?, id(run)?),
+                json!({}),
+                None,
+            )
+        }
+        ["run", "import", project, directory] => {
+            let archive = qar::directory::read(std::path::Path::new(directory))
+                .map_err(|cause| cause.to_string())?;
+            (
+                Method::POST,
+                format!("api/projects/{}/runs/import", id(project)?),
+                json!({"archive":archive,"revision":revision,"expected_destination":null}),
+                None,
+            )
+        }
         ["result", operation, project, run, case]
             if matches!(*operation, "record" | "overwrite") =>
         {
@@ -198,6 +253,28 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
     {
         return Err("Result options apply only to result record/overwrite".into());
     }
+    if !matches!(positional.as_slice(), ["run", "list", _]) && (limit.is_some() || before.is_some())
+    {
+        return Err("--limit and --before apply only to run list".into());
+    }
+    let importing = matches!(positional.as_slice(), ["run", "import", _, _]);
+    if revision.is_some() && !importing {
+        return Err("--revision applies only to run import".into());
+    }
+    let export = if matches!(positional.as_slice(), ["run", "export", _, _]) {
+        Some((
+            std::path::PathBuf::from(out.unwrap()),
+            confirmed.map(str::to_owned),
+        ))
+    } else {
+        if out.is_some() || (confirmed.is_some() && !importing) {
+            return Err(
+                "--out applies only to export; --confirm-replace applies only to export/import"
+                    .into(),
+            );
+        }
+        None
+    };
     Ok(Request {
         base,
         path,
@@ -205,6 +282,9 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
         body,
         json: format == "json",
         creating,
+        export,
+        importing,
+        confirmed: confirmed.map(str::to_owned),
     })
 }
 
@@ -257,8 +337,45 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
                 _ => (),
             }
         }
-        let value = send(&client,&request.base,request.method,&request.path,&request.body).await?;
+        let mut body = request.body;
+        if request.importing {
+            let preview = send(&client,&request.base,Method::POST,&format!("{}/preview",request.path),&body).await?;
+            let preview:qar::run_import::ImportPreview=serde_json::from_value(preview).map_err(|_| "Invalid import preview")?;
+            // Pin the verification to the commit resolved during preview, even
+            // if the user supplied a branch that moves while confirmation waits.
+            body["revision"] = json!(preview.commit_id);
+            if !preview.identical {
+                match preview.destination_fingerprint.as_deref() {
+                    Some(fingerprint) => {
+                        if preview.destination_state == Some(qar::RunState::Closed) {
+                            return Err("run_closed: Closed database runs cannot be replaced".into());
+                        }
+                        crate::cli_transfer::confirm(preview.id,&request.path,fingerprint,request.confirmed.as_deref())?;
+                    }
+                    None if request.confirmed.is_some() => return Err("destination_changed: Previously reviewed destination is absent".into()),
+                    None => (),
+                }
+            }
+            body["expected_destination"] = json!(preview.destination_fingerprint);
+        }
+        let value = send(&client,&request.base,request.method,&request.path,&body).await?;
+        if let Some((out,confirmed)) = request.export {
+            let bundle:qar::portable::Bundle=serde_json::from_value(value).map_err(|_| "Invalid portable archive response")?;
+            crate::cli_transfer::save(&bundle,&out,confirmed.as_deref())?;
+            return serde_json::to_string_pretty(&json!({"id":bundle.manifest.id,"directory":out,"fingerprint":bundle.fingerprint().map_err(|cause|cause.to_string())?})).map(|text|format!("{text}\n")).map_err(|cause|cause.to_string());
+        }
         if request.json { return serde_json::to_string_pretty(&value).map(|value| format!("{value}\n")).map_err(|_| "Cannot format response".into()); }
+        if let Some(runs) = value["runs"].as_array() {
+            let mut output = format!("Runs for project {}\n",value["project_id"].as_str().unwrap_or(""));
+            if runs.is_empty() {output.push_str("No runs.\n");}
+            for run in runs {
+                output.push_str(&format!("{}  {}  {}  commit {}\n  {} cases: passed {}, failed {}, skipped {}, blocked {}, not run {}\n",
+                    run["id"].as_str().unwrap_or(""),run["state"].as_str().unwrap_or(""),run["created_at"].as_str().unwrap_or(""),run["commit_id"].as_str().unwrap_or(""),
+                    run["case_count"],run["results"]["passed"],run["results"]["failed"],run["results"]["skipped"],run["results"]["blocked"],run["results"]["not_run"]));
+            }
+            if let Some(before) = value["next_before"].as_str() {output.push_str(&format!("Next page: use --before {before}\n"));}
+            return Ok(output);
+        }
         if value.get("starting_catalog_id").is_some() {
             let mut output = format!("Run {}\nProject {}\nCommit {}\nCatalog {}\n{} cases\n",value["id"].as_str().unwrap_or(""),value["project_id"].as_str().unwrap_or(""),value["commit_id"].as_str().unwrap_or(""),value["starting_catalog_id"].as_str().unwrap_or(""),value["cases"].as_array().map_or(0,Vec::len));
             output.push_str(&format!("State: {}\n",value["state"].as_str().unwrap_or("unknown")));
@@ -285,6 +402,24 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn listing_rejects_unbounded_or_misplaced_pagination_options() {
+        let project = "00000000-0000-4000-8000-000000000001";
+        for tail in [
+            vec!["list", project, "--limit", "0"],
+            vec!["list", project, "--limit", "101"],
+            vec!["list", project, "--limit", "-1"],
+            vec!["list", project, "--before", "not-a-uuid"],
+            vec!["show", project, project, "--limit", "1"],
+        ] {
+            let args: Vec<_> = std::iter::once("run")
+                .chain(tail)
+                .chain(["--service", "http://127.0.0.1:8080"])
+                .map(OsString::from)
+                .collect();
+            assert!(parse(&args).is_err());
+        }
+    }
     #[test]
     fn result_commands_require_explicit_overwrite_and_canonical_inputs() {
         let project = "00000000-0000-4000-8000-000000000001";

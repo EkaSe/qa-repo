@@ -23,9 +23,13 @@ pub use git::{
     GitCatalog, GitReadError, GitReadErrorKind, git_worktree_root, read_configured_git_catalog,
     read_git_catalog,
 };
+pub mod directory;
 mod identity;
 pub mod local_runs;
 pub mod persistent_results;
+pub mod portable;
+mod result_policy;
+pub mod run_import;
 mod runs;
 pub mod service;
 pub use editing::{AssignId, EditError, assign_ids};

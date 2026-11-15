@@ -1,5 +1,6 @@
 //! Local pilot persistence. Catalogs/document versions are append-only through
-//! this API; each run shares an immutable starting catalog. No editing/results.
+//! this API; each run shares an immutable starting catalog. Results live in
+//! `persistent_results`; source editing is not implemented.
 
 use std::path::{Path, PathBuf};
 
@@ -118,6 +119,7 @@ pub struct StoredRun {
     pub project_id: Uuid,
     pub starting_catalog_id: Uuid,
     pub commit_id: String,
+    pub origin_commit_id: Option<String>,
     pub managed_directory: String,
     pub index_version: i32,
     pub created_at: String,
@@ -126,6 +128,166 @@ pub struct StoredRun {
     pub documents: Vec<RunDocument>,
     pub cases: Vec<RunCase>,
     pub results: Vec<crate::persistent_results::StoredResult>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RunListOptions {
+    pub limit: u32,
+    pub before: Option<Uuid>,
+}
+
+impl Default for RunListOptions {
+    fn default() -> Self {
+        Self {
+            limit: 20,
+            before: None,
+        }
+    }
+}
+
+impl RunListOptions {
+    pub fn validate(&self) -> Result<(), ApiError> {
+        if !(1..=100).contains(&self.limit) {
+            return Err(failure(
+                StatusCode::BAD_REQUEST,
+                "invalid_pagination",
+                "Limit must be between 1 and 100",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ResultCounts {
+    pub passed: i64,
+    pub failed: i64,
+    pub skipped: i64,
+    pub blocked: i64,
+    pub not_run: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RunSummary {
+    pub id: Uuid,
+    pub commit_id: String,
+    pub created_at: String,
+    pub closed_at: Option<String>,
+    pub state: crate::RunState,
+    pub case_count: i64,
+    pub results: ResultCounts,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RunPage {
+    pub project_id: Uuid,
+    pub runs: Vec<RunSummary>,
+    pub next_before: Option<Uuid>,
+}
+
+/// A live page of summaries, newest creation time first with a UUID tie-break.
+/// Cursor identity is scoped to this project; source/details are never loaded.
+pub async fn list_runs(
+    pool: &PgPool,
+    id: Uuid,
+    options: RunListOptions,
+) -> Result<RunPage, ApiError> {
+    options.validate()?;
+    project(pool, id).await?;
+    if let Some(before) = options.before {
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM runs WHERE project_id=$1 AND id=$2)")
+                .bind(id)
+                .bind(before)
+                .fetch_one(pool)
+                .await
+                .map_err(storage)?;
+        if !exists {
+            return Err(failure(
+                StatusCode::BAD_REQUEST,
+                "invalid_cursor",
+                "Cursor run does not belong to this project",
+            ));
+        }
+    }
+    type SummaryRow = (
+        Uuid,
+        String,
+        String,
+        Option<String>,
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+    );
+    let rows: Vec<SummaryRow> = sqlx::query_as(
+        "WITH page AS (
+             SELECT * FROM runs r WHERE r.project_id=$1 AND ($3::uuid IS NULL OR (r.created_at,r.id) <
+                 (SELECT older.created_at,older.id FROM runs older WHERE older.project_id=$1 AND older.id=$3))
+             ORDER BY r.created_at DESC,r.id DESC LIMIT $2
+         )
+         SELECT r.id,c.commit_id,to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
+         to_char(r.closed_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
+         (SELECT count(*) FROM catalog_cases cc WHERE cc.catalog_id=r.starting_catalog_id),
+         counts.passed,counts.failed,counts.skipped,counts.blocked
+         FROM page r JOIN catalogs c ON c.id=r.starting_catalog_id
+         CROSS JOIN LATERAL (
+             SELECT count(*) FILTER (WHERE status='passed') AS passed,
+                    count(*) FILTER (WHERE status='failed') AS failed,
+                    count(*) FILTER (WHERE status='skipped') AS skipped,
+                    count(*) FILTER (WHERE status='blocked') AS blocked
+             FROM run_results rr WHERE rr.run_id=r.id
+         ) counts
+         ORDER BY r.created_at DESC,r.id DESC")
+        .bind(id).bind(i64::from(options.limit)+1).bind(options.before).fetch_all(pool).await.map_err(storage)?;
+    let more = rows.len() > options.limit as usize;
+    let runs: Vec<_> = rows
+        .into_iter()
+        .take(options.limit as usize)
+        .map(
+            |(
+                id,
+                commit_id,
+                created_at,
+                closed_at,
+                case_count,
+                passed,
+                failed,
+                skipped,
+                blocked,
+            )| RunSummary {
+                id,
+                commit_id,
+                created_at,
+                state: if closed_at.is_some() {
+                    crate::RunState::Closed
+                } else {
+                    crate::RunState::Open
+                },
+                closed_at,
+                case_count,
+                results: ResultCounts {
+                    passed,
+                    failed,
+                    skipped,
+                    blocked,
+                    not_run: case_count - passed - failed - skipped - blocked,
+                },
+            },
+        )
+        .collect();
+    let next_before = if more {
+        runs.last().map(|run| run.id)
+    } else {
+        None
+    };
+    Ok(RunPage {
+        project_id: id,
+        runs,
+        next_before,
+    })
 }
 
 async fn blocking<T: Send + 'static>(
@@ -199,7 +361,7 @@ pub async fn project(pool: &PgPool, id: Uuid) -> Result<Project, ApiError> {
     })
 }
 
-fn load(path: &Path, revision: &str) -> Result<(AcceptedCatalog, String), ApiError> {
+pub(crate) fn load(path: &Path, revision: &str) -> Result<(AcceptedCatalog, String), ApiError> {
     let (source, managed) =
         read_configured_git_snapshot(path, None, revision).map_err(git_failure)?;
     let catalog = AcceptedCatalog::from_published(source).map_err(invalid_catalog)?;
@@ -304,7 +466,7 @@ pub async fn create_run(pool: &PgPool, id: Uuid) -> Result<StoredRun, ApiError> 
     read_run(pool, id, run).await
 }
 
-async fn insert_catalog(
+pub(crate) async fn insert_catalog(
     tx: &mut Transaction<'_, Postgres>,
     project: Uuid,
     source: &AcceptedCatalog,
@@ -379,12 +541,22 @@ pub async fn read_run(pool: &PgPool, project: Uuid, run: Uuid) -> Result<StoredR
         .execute(&mut *tx)
         .await
         .map_err(storage)?;
+    let saved = read_run_tx(&mut tx, project, run).await?;
+    tx.commit().await.map_err(storage)?;
+    Ok(saved)
+}
+
+pub(crate) async fn read_run_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    project: Uuid,
+    run: Uuid,
+) -> Result<StoredRun, ApiError> {
     let row: Option<(Uuid,String,String,i32,String,Option<String>)> = sqlx::query_as("SELECT c.id,c.commit_id,c.managed_directory,c.index_version,to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),to_char(r.closed_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') FROM runs r JOIN catalogs c ON c.id=r.starting_catalog_id WHERE r.id=$1 AND r.project_id=$2")
-        .bind(run).bind(project).fetch_optional(&mut *tx).await.map_err(storage)?;
+        .bind(run).bind(project).fetch_optional(&mut **tx).await.map_err(storage)?;
     let (catalog, commit_id, managed_directory, index_version, created_at, closed_at) =
         row.ok_or_else(missing)?;
     let rows: Vec<(String,i64,Vec<u8>)> = sqlx::query_as("SELECT d.path,v.id,v.source_bytes FROM catalog_documents d JOIN document_versions v ON v.id=d.document_version_id WHERE d.catalog_id=$1 ORDER BY d.path COLLATE \"C\"")
-        .bind(catalog).fetch_all(&mut *tx).await.map_err(storage)?;
+        .bind(catalog).fetch_all(&mut **tx).await.map_err(storage)?;
     let mut documents = Vec::new();
     for (path, document_version_id, bytes) in rows {
         let source = String::from_utf8(bytes).map_err(|_| {
@@ -401,7 +573,7 @@ pub async fn read_run(pool: &PgPool, project: Uuid, run: Uuid) -> Result<StoredR
         });
     }
     let rows: Vec<(String,String,i64,i64)> = sqlx::query_as("SELECT case_id,document_path,source_start,source_end FROM catalog_cases WHERE catalog_id=$1 ORDER BY document_path COLLATE \"C\",source_start")
-        .bind(catalog).fetch_all(&mut *tx).await.map_err(storage)?;
+        .bind(catalog).fetch_all(&mut **tx).await.map_err(storage)?;
     let cases = rows
         .into_iter()
         .map(|(id, document_path, source_start, source_end)| RunCase {
@@ -411,8 +583,14 @@ pub async fn read_run(pool: &PgPool, project: Uuid, run: Uuid) -> Result<StoredR
             source_end,
         })
         .collect();
-    let results = crate::persistent_results::read_results(&mut tx, run).await?;
-    tx.commit().await.map_err(storage)?;
+    let results = crate::persistent_results::read_results(tx, run).await?;
+    let origin_commit_id: Option<String> =
+        sqlx::query_scalar("SELECT origin_commit_id FROM runs WHERE id=$1 AND project_id=$2")
+            .bind(run)
+            .bind(project)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(storage)?;
     let state = if closed_at.is_some() {
         crate::RunState::Closed
     } else {
@@ -423,6 +601,7 @@ pub async fn read_run(pool: &PgPool, project: Uuid, run: Uuid) -> Result<StoredR
         project_id: project,
         starting_catalog_id: catalog,
         commit_id,
+        origin_commit_id,
         managed_directory,
         index_version,
         created_at,
@@ -432,4 +611,73 @@ pub async fn read_run(pool: &PgPool, project: Uuid, run: Uuid) -> Result<StoredR
         cases,
         results,
     })
+}
+
+impl TryFrom<&StoredRun> for crate::portable::Bundle {
+    type Error = crate::portable::Error;
+    fn try_from(run: &StoredRun) -> Result<Self, Self::Error> {
+        use crate::portable::{
+            Case, Document, ExecutionVersion, Manifest, ResultRecord, add_source, invalid,
+        };
+        use std::collections::BTreeMap;
+        let mut sources = BTreeMap::new();
+        let mut documents = Vec::new();
+        for document in &run.documents {
+            let digest = add_source(&mut sources, &document.source)?;
+            documents.push(Document {
+                path: document.path.clone(),
+                hash: digest,
+            });
+        }
+        let mut cases = Vec::new();
+        for case in &run.cases {
+            cases.push(Case {
+                id: case.id.clone(),
+                document_path: case.document_path.clone(),
+                source_start: usize::try_from(case.source_start)
+                    .map_err(|_| invalid("Invalid case range"))?,
+                source_end: usize::try_from(case.source_end)
+                    .map_err(|_| invalid("Invalid case range"))?,
+            });
+        }
+        let mut results = Vec::new();
+        for result in &run.results {
+            if result.execution_version != "unknown" {
+                return Err(invalid("Unsupported execution-version claim"));
+            }
+            results.push(ResultRecord {
+                case_id: result.case_id.clone(),
+                status: result.status,
+                details: result.details.clone(),
+                revision: u64::try_from(result.revision)
+                    .map_err(|_| invalid("Invalid result revision"))?,
+                execution_version: ExecutionVersion::Unknown,
+            });
+        }
+        documents.sort_by(|a, b| a.path.cmp(&b.path));
+        cases.sort_by(|a, b| a.id.cmp(&b.id));
+        results.sort_by(|a, b| a.case_id.cmp(&b.case_id));
+        let bundle = Self {
+            manifest: Manifest {
+                format_version: 1,
+                id: run.id,
+                commit_id: run.commit_id.clone(),
+                origin_commit_id: run.origin_commit_id.clone(),
+                managed_directory: run.managed_directory.clone(),
+                index_version: u32::try_from(run.index_version)
+                    .map_err(|_| invalid("Invalid index version"))?,
+                created_at: run.created_at.clone(),
+                closed_at: run.closed_at.clone(),
+                documents,
+                cases,
+                results,
+            },
+            sources,
+        };
+        if bundle.state() != run.state {
+            return Err(invalid("Run state and closure disagree"));
+        }
+        bundle.validate()?;
+        Ok(bundle)
+    }
 }

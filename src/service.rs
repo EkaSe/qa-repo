@@ -12,7 +12,10 @@ use crate::local_runs::{self, ApiError, Project, RegisterProject, StoredRun};
 use crate::persistent_results::{self, OverwriteResult, RecordResult, StoredResult};
 use axum::{
     Json, Router,
-    extract::{Path, Request, State, rejection::JsonRejection},
+    extract::{
+        Path, Query, Request, State,
+        rejection::{JsonRejection, QueryRejection},
+    },
     http::StatusCode,
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -163,6 +166,20 @@ pub fn migrator() -> Migrator {
             include_str!("../migrations/0003_run_results.sql").into_sql_str(),
             false,
         ),
+        Migration::new(
+            4,
+            "run listing".into(),
+            MigrationType::Simple,
+            include_str!("../migrations/0004_run_listing.sql").into_sql_str(),
+            false,
+        ),
+        Migration::new(
+            5,
+            "run import".into(),
+            MigrationType::Simple,
+            include_str!("../migrations/0005_run_import.sql").into_sql_str(),
+            false,
+        ),
     ])
 }
 
@@ -197,8 +214,20 @@ fn router(pool: PgPool) -> Router {
                 .route("/api/projects", post(register_project))
                 .route("/api/projects/{project}", get(get_project))
                 .route("/api/projects/{project}/accept", post(accept_project))
-                .route("/api/projects/{project}/runs", post(create_run))
+                .route(
+                    "/api/projects/{project}/runs",
+                    post(create_run).get(list_runs),
+                )
                 .route("/api/projects/{project}/runs/{run}", get(get_run))
+                .route(
+                    "/api/projects/{project}/runs/import/preview",
+                    post(preview_import),
+                )
+                .route("/api/projects/{project}/runs/import", post(import_run))
+                .route(
+                    "/api/projects/{project}/runs/{run}/archive",
+                    get(export_run),
+                )
                 .route(
                     "/api/projects/{project}/runs/{run}/results/{case}",
                     post(record_result).put(overwrite_result),
@@ -293,6 +322,61 @@ async fn get_run(
 ) -> Result<Json<StoredRun>, ApiError> {
     Ok(Json(
         local_runs::read_run(&pool, identifier(&project)?, identifier(&run)?).await?,
+    ))
+}
+
+async fn export_run(
+    State(pool): State<PgPool>,
+    Path((project, run)): Path<(String, String)>,
+) -> Result<Json<crate::portable::Bundle>, ApiError> {
+    let saved = local_runs::read_run(&pool, identifier(&project)?, identifier(&run)?).await?;
+    let bundle = tokio::task::spawn_blocking(move || crate::portable::Bundle::try_from(&saved))
+        .await
+        .map_err(|_| ApiError {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            code: "worker_failed",
+            message: "Archive conversion worker failed",
+        })?
+        .map_err(|_| ApiError {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            code: "invalid_snapshot",
+            message: "Stored run cannot be converted to a validated portable archive",
+        })?;
+    Ok(Json(bundle))
+}
+
+async fn preview_import(
+    State(pool): State<PgPool>,
+    Path(project): Path<String>,
+    request: Result<Json<crate::run_import::ImportRequest>, JsonRejection>,
+) -> Result<Json<crate::run_import::ImportPreview>, ApiError> {
+    Ok(Json(
+        crate::run_import::preview(&pool, identifier(&project)?, body(request)?).await?,
+    ))
+}
+
+async fn import_run(
+    State(pool): State<PgPool>,
+    Path(project): Path<String>,
+    request: Result<Json<crate::run_import::ImportRequest>, JsonRejection>,
+) -> Result<Json<crate::run_import::ImportOutcome>, ApiError> {
+    Ok(Json(
+        crate::run_import::import(&pool, identifier(&project)?, body(request)?).await?,
+    ))
+}
+
+async fn list_runs(
+    State(pool): State<PgPool>,
+    Path(project): Path<String>,
+    query: Result<Query<local_runs::RunListOptions>, QueryRejection>,
+) -> Result<Json<local_runs::RunPage>, ApiError> {
+    let Query(options) = query.map_err(|_| ApiError {
+        status: StatusCode::BAD_REQUEST,
+        code: "invalid_pagination",
+        message: "Expected limit=1..100 and an optional before run UUID",
+    })?;
+    Ok(Json(
+        local_runs::list_runs(&pool, identifier(&project)?, options).await?,
     ))
 }
 

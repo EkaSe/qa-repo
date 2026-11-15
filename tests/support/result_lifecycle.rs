@@ -383,6 +383,49 @@ pub async fn check(
     );
     assert_eq!(replaced["revision"], 2);
     assert!(replaced["details"].is_null());
+    let archive_root = tempfile::tempdir().unwrap();
+    let archive_path = archive_root.path().join("export");
+    let exported = response(
+        cli(
+            base,
+            args(&[
+                "run",
+                "export",
+                &project_id,
+                &run_id,
+                "--out",
+                archive_path.to_str().unwrap(),
+            ]),
+        )
+        .await,
+    );
+    assert_eq!(exported["id"], run_id);
+    let local = qar::directory::read(&archive_path).unwrap();
+    assert_eq!(local.manifest.id, cli_run.id);
+    assert_eq!(local.manifest.results[0].revision, 2);
+    assert_eq!(local.state(), RunState::Open);
+    // The exported run is independently executable without updating its source.
+    qar::directory::write_result(&archive_path, "2", Status::Skipped, None, None).unwrap();
+    assert_eq!(
+        local_runs::read_run(pool, project, cli_run.id)
+            .await
+            .unwrap()
+            .results
+            .len(),
+        1
+    );
+    let invalid = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .get(format!(
+            "{base}/api/projects/{other_project}/runs/{}/archive",
+            cli_run.id
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(invalid.status(), 404);
     let stale = cli(
         base,
         args(&[

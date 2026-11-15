@@ -15,6 +15,8 @@ use tokio::{
 };
 use uuid::Uuid;
 mod result_lifecycle;
+mod run_import;
+mod run_listing;
 
 fn git(root: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -404,6 +406,8 @@ pub async fn check(url: &str) {
         other_run.id,
     )
     .await;
+    run_listing::check(&pool, &base, project, other_project.id, other_run.id).await;
+    run_import::check(&pool, &base).await;
     drop(other);
     stop.send(()).unwrap();
     timeout(Duration::from_secs(5), task)
