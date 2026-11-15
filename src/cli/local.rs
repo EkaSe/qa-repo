@@ -181,7 +181,7 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
             let out = required(&mut options, "--out")?;
             no_options(&options)?;
             let bundle = directory::read(Path::new(dir)).map_err(|cause| cause.to_string())?;
-            crate::cli_view::save(&bundle, Path::new(&out), Some(Path::new(dir)))?;
+            super::view::save(&bundle, Path::new(&out), Some(Path::new(dir)))?;
             if json {
                 Ok(format!(
                     "{}\n",
@@ -198,7 +198,7 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
             let confirmed = options.remove("--confirm-replace");
             no_options(&options)?;
             let bundle = directory::read(Path::new(dir)).map_err(|cause| cause.to_string())?;
-            crate::cli_transfer::save(&bundle, Path::new(&out), confirmed)?;
+            super::transfer::save(&bundle, Path::new(&out), confirmed)?;
             output(&bundle, json, false)
         }
         ["local", "result", operation, dir, id] if matches!(*operation, "record" | "overwrite") => {

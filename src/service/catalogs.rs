@@ -1,6 +1,6 @@
 //! Local pilot persistence. Catalogs/document versions are append-only through
 //! this API; each run shares an immutable starting catalog. Results live in
-//! `persistent_results`; source editing is not implemented.
+//! `results`; source editing is not implemented.
 
 use std::path::{Path, PathBuf};
 
@@ -127,7 +127,7 @@ pub struct StoredRun {
     pub closed_at: Option<String>,
     pub documents: Vec<RunDocument>,
     pub cases: Vec<RunCase>,
-    pub results: Vec<crate::persistent_results::StoredResult>,
+    pub results: Vec<super::results::StoredResult>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -583,7 +583,7 @@ pub(crate) async fn read_run_tx(
             source_end,
         })
         .collect();
-    let results = crate::persistent_results::read_results(tx, run).await?;
+    let results = super::results::read_results(tx, run).await?;
     let origin_commit_id: Option<String> =
         sqlx::query_scalar("SELECT origin_commit_id FROM runs WHERE id=$1 AND project_id=$2")
             .bind(run)

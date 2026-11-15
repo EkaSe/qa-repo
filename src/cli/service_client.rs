@@ -359,7 +359,7 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
                         if preview.destination_state == Some(qar::RunState::Closed) {
                             return Err("run_closed: Closed database runs cannot be replaced".into());
                         }
-                        crate::cli_transfer::confirm(preview.id,&request.path,fingerprint,request.confirmed.as_deref())?;
+                        super::transfer::confirm(preview.id,&request.path,fingerprint,request.confirmed.as_deref())?;
                     }
                     None if request.confirmed.is_some() => return Err("destination_changed: Previously reviewed destination is absent".into()),
                     None => (),
@@ -371,11 +371,11 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
         if let Some((out,confirmed)) = request.export {
             let bundle:qar::portable::Bundle=serde_json::from_value(value).map_err(|_| "Invalid portable archive response")?;
             if request.viewing {
-                crate::cli_view::save(&bundle,&out,None)?;
+                super::view::save(&bundle,&out,None)?;
                 return if request.json {Ok(format!("{}\n",json!({"id":bundle.manifest.id,"file":out})))}
                 else {Ok(format!("Read-only snapshot saved to {}. Open it in your browser.\n",out.display()))};
             }
-            crate::cli_transfer::save(&bundle,&out,confirmed.as_deref())?;
+            super::transfer::save(&bundle,&out,confirmed.as_deref())?;
             return serde_json::to_string_pretty(&json!({"id":bundle.manifest.id,"directory":out,"fingerprint":bundle.fingerprint().map_err(|cause|cause.to_string())?})).map(|text|format!("{text}\n")).map_err(|cause|cause.to_string());
         }
         if request.json { return serde_json::to_string_pretty(&value).map(|value| format!("{value}\n")).map_err(|_| "Cannot format response".into()); }

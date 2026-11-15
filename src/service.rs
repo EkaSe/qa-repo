@@ -1,5 +1,9 @@
 //! Localhost HTTP/PostgreSQL service and local pilot project/run endpoints.
 
+pub mod catalogs;
+pub mod imports;
+pub mod results;
+
 use std::{
     env, fmt,
     future::{Future, IntoFuture},
@@ -8,8 +12,8 @@ use std::{
     time::Duration,
 };
 
-use crate::local_runs::{self, ApiError, Project, RegisterProject, StoredRun};
-use crate::persistent_results::{self, OverwriteResult, RecordResult, StoredResult};
+use self::catalogs::{self as local_runs, ApiError, Project, RegisterProject, StoredRun};
+use self::results::{self as persistent_results, OverwriteResult, RecordResult, StoredResult};
 use axum::{
     Json, Router,
     extract::{
@@ -348,20 +352,20 @@ async fn export_run(
 async fn preview_import(
     State(pool): State<PgPool>,
     Path(project): Path<String>,
-    request: Result<Json<crate::run_import::ImportRequest>, JsonRejection>,
-) -> Result<Json<crate::run_import::ImportPreview>, ApiError> {
+    request: Result<Json<imports::ImportRequest>, JsonRejection>,
+) -> Result<Json<imports::ImportPreview>, ApiError> {
     Ok(Json(
-        crate::run_import::preview(&pool, identifier(&project)?, body(request)?).await?,
+        imports::preview(&pool, identifier(&project)?, body(request)?).await?,
     ))
 }
 
 async fn import_run(
     State(pool): State<PgPool>,
     Path(project): Path<String>,
-    request: Result<Json<crate::run_import::ImportRequest>, JsonRejection>,
-) -> Result<Json<crate::run_import::ImportOutcome>, ApiError> {
+    request: Result<Json<imports::ImportRequest>, JsonRejection>,
+) -> Result<Json<imports::ImportOutcome>, ApiError> {
     Ok(Json(
-        crate::run_import::import(&pool, identifier(&project)?, body(request)?).await?,
+        imports::import(&pool, identifier(&project)?, body(request)?).await?,
     ))
 }
 

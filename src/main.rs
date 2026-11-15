@@ -12,10 +12,7 @@ use qar::{
     read_configured_git_catalog, read_repository_config, read_selected_catalog,
 };
 use serde_json::{Value, json};
-mod cli_transfer;
-mod cli_view;
-mod local_client;
-mod service_client;
+mod cli;
 
 const HELP: &str = "qar repository setup and catalog validation
 
@@ -54,7 +51,7 @@ struct Options {
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     if args.first().is_some_and(|arg| arg == "local") {
-        return match local_client::run(&args) {
+        return match cli::local::run(&args) {
             Ok(output) => emit(output.as_bytes(), false, 0),
             Err(error) => emit(format!("error: {error}\n").as_bytes(), true, 2),
         };
@@ -63,7 +60,7 @@ fn main() -> ExitCode {
         .first()
         .is_some_and(|arg| arg == "project" || arg == "run" || arg == "result")
     {
-        return match service_client::run(&args) {
+        return match cli::service_client::run(&args) {
             Ok(output) => emit(output.as_bytes(), false, 0),
             Err(error) => emit(format!("error: {error}\n").as_bytes(), true, 2),
         };

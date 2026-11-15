@@ -6,10 +6,8 @@ use serde_json::Value;
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use crate::{
-    ResultStatus,
-    local_runs::{self, ApiError, StoredRun, failure, missing, storage},
-};
+use super::catalogs::{self as local_runs, ApiError, StoredRun, failure, missing, storage};
+use crate::ResultStatus;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

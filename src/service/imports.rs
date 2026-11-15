@@ -4,11 +4,8 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::{
-    AcceptedCatalog, RunState,
-    local_runs::{self, ApiError, failure, storage},
-    portable::Bundle,
-};
+use super::catalogs::{self as local_runs, ApiError, failure, storage};
+use crate::{AcceptedCatalog, RunState, portable::Bundle};
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

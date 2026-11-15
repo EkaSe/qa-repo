@@ -143,7 +143,7 @@ fn page(title: &str, body: &str, script: &str, frames: bool) -> String {
     format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; {frame_policy} base-uri 'none'; form-action 'none'\"><meta name=\"referrer\" content=\"no-referrer\"><title>{}</title><style>{}</style></head><body>{body}<script nonce=\"{nonce}\">{script}</script></body></html>",
         escaped(title),
-        include_str!("viewer.css")
+        include_str!("viewer/style.css")
     )
 }
 
@@ -208,7 +208,7 @@ fn entry(bundle: &Bundle, assets: &str) -> String {
     page(
         "qar · Run viewer",
         &body,
-        include_str!("viewer_shell.js"),
+        include_str!("viewer/shell.js"),
         true,
     )
 }
@@ -240,7 +240,7 @@ fn document_page(bundle: &Bundle, index: usize) -> String {
     page(
         &document.path,
         &body,
-        include_str!("viewer_document.js"),
+        include_str!("viewer/document.js"),
         false,
     )
 }

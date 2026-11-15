@@ -13,11 +13,13 @@ Rust modular monolith, explicit types/data flow, and shared domain operations ac
 | `git.rs` | Installed Git CLI; immutable local tree/blob reads |
 | `runs.rs` | In-memory accepted snapshots and run/result lifecycle |
 | `service.rs` | Axum routes, Tokio runtime, SQLx pool/migrations, health/shutdown |
-| `local_runs.rs` | Registration, acceptance, catalog persistence, run reads |
-| `persistent_results.rs` | Current results, revisions, transactional closure |
-| `result_policy.rs`, `portable.rs`, `directory.rs`, `run_import.rs` | Shared transitions, portable data, native file-backed runs, verified database imports |
-| `main.rs`, `service_client.rs` | Local commands and HTTP client |
-| `viewer.rs`, `viewer.css` | Shared read-only HTML snapshot rendering |
+| `service/catalogs.rs` | Registration, acceptance, catalog persistence, run reads |
+| `service/results.rs`, `service/imports.rs` | Transactional results/closure and verified database imports |
+| `result_policy.rs`, `portable.rs`, `directory.rs` | Shared transitions, portable data, native file-backed runs |
+| `main.rs`, `cli.rs`, `cli/` | Command dispatch, local/HTTP adapters, transfer and viewer output |
+| `viewer.rs`, `viewer/` | Shared read-only rendering and browser assets |
+
+Keep one crate. Parent modules use named entry files (`cli.rs`, `service.rs`, `viewer.rs`) with related files in matching directories; core parsing, repository, and run-model modules remain at the root. The CLI tree belongs only to the binary. Service persistence modules are children of `service`; root re-exports preserve the earlier public `local_runs`, `persistent_results`, and `run_import` paths. File moves introduce no new abstraction or runtime boundary.
 
 pulldown-cmark events/ranges preserve source without AST re-rendering; qar owns case/step semantics. TOML/Serde provide configuration; Serde JSON provides reports/details. PostgreSQL supplies shared transactions, relationship constraints, and room for per-case history queries. Its separate installation/backup/update cost is accepted over embedded SQLite/redb for the shared service.
 

@@ -41,7 +41,7 @@ function setup() {
   const messages = [];
   const parent = { postMessage(message) { messages.push(message); } };
   const window = element({ parent });
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/viewer_document.js'), 'utf8'), {
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/viewer/document.js'), 'utf8'), {
     document, window,
     ResizeObserver: class { observe() {} }, requestAnimationFrame(callback) { callback(); },
   });
@@ -103,7 +103,7 @@ test('shell carries layout across file switches and ignores unrelated windows', 
   const pane = element({ contentWindow: frame });
   const window = element();
   const links = [0, 1].map(index => element({ dataset: { index: String(index) }, textContent: `file-${index}.md`, href: `file:///document-${index}.html` }));
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/viewer_shell.js'), 'utf8'), {
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/viewer/shell.js'), 'utf8'), {
     window, document: { querySelectorAll() { return links; }, getElementById(id) { return id === 'document-pane' ? pane : null; } },
   });
   const data = { type: 'qar-layout-changed', widths: { id: 48, status: 120, comment: 320 }, showIds: false };

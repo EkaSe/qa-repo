@@ -25,13 +25,13 @@ pub use git::{
 };
 pub mod directory;
 mod identity;
-pub mod local_runs;
-pub mod persistent_results;
 pub mod portable;
 mod result_policy;
-pub mod run_import;
 mod runs;
 pub mod service;
+// Preserve the original public module paths for callers while grouping their
+// implementations under the service boundary.
+pub use service::{catalogs as local_runs, imports as run_import, results as persistent_results};
 pub mod viewer;
 pub use editing::{AssignId, EditError, assign_ids};
 pub use identity::{
