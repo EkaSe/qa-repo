@@ -42,6 +42,8 @@ Commit case IDs/source changes before acceptance; current worktree drafts are ig
 
 With the service running and a registered project, upload an open or closed run using `qar run import PROJECT_ID runs/my-run`. Its source must match the recorded commit in the service's registered repository. Add `--revision COMMIT` to verify against another valid commit instead; the entire managed catalog must match, and project acceptance is unchanged. Differing open destinations require explicit replacement confirmation. Closed database destinations allow only identical no-ops.
 
+To view a local run, use `qar local run view runs/my-run --out run.html`; for a service run, use `qar run view PROJECT_ID RUN_ID --out run.html`. Open the entry file and keep its generated sibling `qar-view-UUID/` folder alongside it. Choose files in the sidebar; only the selected document page loads. Regenerate under a new filename for updated results. The demo needs no database: `cargo run --locked --example viewer_demo` writes `target/viewer-demo.html` plus companion pages (supply a different output argument if it exists). Focused checks: `cargo test --locked --test viewer`; optional framework-free control checks: `node tests/viewer_ui.cjs`.
+
 ## Local PostgreSQL service
 
 Install a supported native PostgreSQL version; Docker/WSL are optional, not prerequisites. The service uses SQLx's Rust driver, so `psql` is a setup/administration tool rather than a runtime dependency. Create dedicated application/test roles and databases using an administrative `psql` session; for example:

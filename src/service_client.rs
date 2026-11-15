@@ -12,6 +12,7 @@ pub const HELP: &str = "Local pilot commands:
   qar run show PROJECT_ID RUN_ID [--service URL] [--format human|json]
   qar run list PROJECT_ID [--limit 20] [--before RUN_ID] [--service URL] [--format human|json]
   qar run export PROJECT_ID RUN_ID --out DIR [--confirm-replace DESTINATION_FINGERPRINT]
+  qar run view PROJECT_ID RUN_ID --out FILE.html
   qar run import PROJECT_ID DIR [--revision COMMIT] [--confirm-replace DESTINATION_FINGERPRINT]
   qar result record PROJECT_ID RUN_ID CASE_ID --status passed|failed|skipped|blocked [--details-file PATH]
   qar result overwrite PROJECT_ID RUN_ID CASE_ID --expected-revision N --status STATUS [--details-file PATH]
@@ -33,6 +34,7 @@ struct Request {
     export: Option<(std::path::PathBuf, Option<String>)>,
     importing: bool,
     confirmed: Option<String>,
+    viewing: bool,
 }
 
 fn parse(args: &[OsString]) -> Result<Request, String> {
@@ -173,9 +175,9 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
             json!({}),
             None,
         ),
-        ["run", "export", project, run] => {
+        ["run", operation, project, run] if matches!(*operation, "export" | "view") => {
             if out.is_none() {
-                return Err("Export requires --out".into());
+                return Err("Export/view requires --out".into());
             }
             (
                 Method::GET,
@@ -261,7 +263,13 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
     if revision.is_some() && !importing {
         return Err("--revision applies only to run import".into());
     }
-    let export = if matches!(positional.as_slice(), ["run", "export", _, _]) {
+    let viewing = matches!(positional.as_slice(), ["run", "view", _, _]);
+    if viewing && confirmed.is_some() {
+        return Err(
+            "--confirm-replace does not apply to view; choose a new output filename".into(),
+        );
+    }
+    let export = if matches!(positional.as_slice(), ["run", "export" | "view", _, _]) {
         Some((
             std::path::PathBuf::from(out.unwrap()),
             confirmed.map(str::to_owned),
@@ -269,7 +277,7 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
     } else {
         if out.is_some() || (confirmed.is_some() && !importing) {
             return Err(
-                "--out applies only to export; --confirm-replace applies only to export/import"
+                "--out applies only to export/view; --confirm-replace applies only to export/import"
                     .into(),
             );
         }
@@ -285,6 +293,7 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
         export,
         importing,
         confirmed: confirmed.map(str::to_owned),
+        viewing,
     })
 }
 
@@ -361,6 +370,11 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
         let value = send(&client,&request.base,request.method,&request.path,&body).await?;
         if let Some((out,confirmed)) = request.export {
             let bundle:qar::portable::Bundle=serde_json::from_value(value).map_err(|_| "Invalid portable archive response")?;
+            if request.viewing {
+                crate::cli_view::save(&bundle,&out,None)?;
+                return if request.json {Ok(format!("{}\n",json!({"id":bundle.manifest.id,"file":out})))}
+                else {Ok(format!("Read-only snapshot saved to {}. Open it in your browser.\n",out.display()))};
+            }
             crate::cli_transfer::save(&bundle,&out,confirmed.as_deref())?;
             return serde_json::to_string_pretty(&json!({"id":bundle.manifest.id,"directory":out,"fingerprint":bundle.fingerprint().map_err(|cause|cause.to_string())?})).map(|text|format!("{text}\n")).map_err(|cause|cause.to_string());
         }

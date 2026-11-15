@@ -12,6 +12,7 @@ This file owns scope and approval status. [Product](product.md) owns behavior; [
 - Local registration/acceptance, lazy shared catalogs, deduplicated document bytes, and persistent run creation/read.
 - Persistent ID-only results and closure with coordinated transactions and restart preservation. Execution version remains unknown.
 - Project-scoped run listing with bounded cursor pagination and status counts; no Markdown/details loading.
+- Read-only offline viewer for local/service runs: file chooser, one active document page, continuous Markdown with resizable ID/status/comment columns, optional IDs, metadata hover highlighting, and a compact result bar. Generation reads the full run once; the browser loads documents individually. No live updates or writes.
 - Standalone Git-friendly run directories, explicit local acceptance, shared result rules, lifecycle CLI, and portable v1 exports/imports. Database imports require exact source agreement with any valid project commit, explicit project selection, and confirmed atomic open-run replacement; closed destinations remain immutable. Acceptance is unchanged.
 - The one-time 46-case ID bootstrap, extensible fixtures/catalog, and Windows/Linux CI configuration. Hosted success applies to individual commits, not later changes.
 
@@ -22,7 +23,7 @@ The pilot uses physical Git common-directory identity and local branches as publ
 | Deliverable | Decisions and verification still needed |
 | --- | --- |
 | WebSocket live delivery | Ordering, subscriptions, reconnect/resync, bounded delivery, commit/closure coordination; two-client conflicts |
-| Annotated checklist viewer | Source-order Markdown and status/comment gutter; UI stack and browser origin/authentication policy. Viewer is postponed |
+| Interactive checklist viewer | Result recording, refresh/live delivery, browser API origin/authentication policy; frontend stack still open |
 | Batch result imports | Atomic conflicts, unknown IDs, retries; no inferred execution-version proof |
 | Remote onboarding and synchronization | Repository matching, bare partial clones, fetch/poll triggers, branch rewrites, invalid-head fallback, recovery |
 | Online counter and formatter-like fix | Seeding/advancement, retries, gaps, explicit offline conflicts, safe minimal writes |
@@ -30,7 +31,7 @@ The pilot uses physical Git common-directory identity and local branches as publ
 | Working-document edits and Markdown patches | Optimistic saves, tested versions, working membership/deleted cases, closure races; three-way upstream merge later |
 | Optional integrations/hardening | VS Code, providers, housekeeping, resource limits, security, cached subsets |
 
-The shared-run MVP still needs live delivery and the viewer. Allocation/provider automation need not precede it. Stack selection does not approve these remaining increments.
+The shared-run MVP still needs live delivery and interactive execution. Allocation/provider automation need not precede it. Stack selection does not approve these remaining increments.
 
 ## Next decisions
 

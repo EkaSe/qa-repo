@@ -12,7 +12,7 @@
 - Read README.md and relevant docs. `docs/product.md` owns behavior, `docs/architecture.md` technical choices, and `docs/roadmap.md` implementation/approval status and open decisions. Proposals are not approvals.
 - Direct user instructions and subsequent explicit approvals take precedence over earlier restrictions. Update the appropriate document when decisions change.
 - The local PostgreSQL pilot includes registration, acceptance, shared immutable catalogs, runs, and ID-only results/closure. Follow its byte-preservation, project-isolation, revision, and locking invariants. Results do not prove which wording was executed.
-- Standalone execution/export and whole-run database import are approved. Imports must exactly match any valid commit readable in the target project's Git repository; they never advance acceptance or replace closed database runs. Viewer, WebSockets, editing, remote onboarding, and general allocation still need bounded approval.
+- Standalone execution/export and whole-run database import are approved. Imports must exactly match any valid commit readable in the target project's Git repository; they never advance acceptance or replace closed database runs. A read-only HTML snapshot viewer is approved; interactive UI, WebSockets, editing, remote onboarding, and general allocation still need bounded approval.
 
 ## Implementation discipline
 

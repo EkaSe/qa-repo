@@ -13,6 +13,7 @@ const HELP: &str = "Standalone commands:
   qar local accept --repo-root PATH --branch main
   qar local run create --repo-root PATH --out DIR
   qar local run show DIR
+  qar local run view DIR --out FILE.html
   qar local result record DIR CASE_ID --status passed|failed|skipped|blocked [--details-file PATH]
   qar local result overwrite DIR CASE_ID --expected-revision N --status STATUS [--details-file PATH]
   qar local run close DIR
@@ -175,6 +176,22 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
                 json,
                 false,
             )
+        }
+        ["local", "run", "view", dir] => {
+            let out = required(&mut options, "--out")?;
+            no_options(&options)?;
+            let bundle = directory::read(Path::new(dir)).map_err(|cause| cause.to_string())?;
+            crate::cli_view::save(&bundle, Path::new(&out), Some(Path::new(dir)))?;
+            if json {
+                Ok(format!(
+                    "{}\n",
+                    serde_json::json!({"id":bundle.manifest.id,"file":out})
+                ))
+            } else {
+                Ok(format!(
+                    "Read-only snapshot saved to {out}. Open it in your browser.\n"
+                ))
+            }
         }
         ["local", "run", "export", dir] => {
             let out = required(&mut options, "--out")?;

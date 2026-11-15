@@ -79,6 +79,15 @@ A differing export destination requires an interactive warning and typing `repla
 
 `POST /api/projects/{project}/runs/import/preview` takes `{archive, revision?, expected_destination?}` and returns `id`, verified `commit_id`, `incoming_fingerprint`, nullable `destination_fingerprint`/`destination_state`, and `identical`. `POST /api/projects/{project}/runs/import` takes the same body; null/omitted `expected_destination` requires absence, otherwise it must match the explicitly reviewed fingerprint under the run lock. Success is 200 `{id, commit_id, fingerprint, changed}`; stale confirmation gives `destination_changed` (409). Both endpoints require JSON and verify source without advancing acceptance. Whole-run replacement restores incoming result revisions; refresh clients afterward—per-result revisions cannot identify different archive generations.
 
+### Read-only viewer
+
+```text
+qar local run view RUN_DIR --out run.html
+qar run view PROJECT_ID RUN_ID --out run.html
+```
+
+Open the generated entry file in a browser and keep its sibling `qar-view-UUID/` folder with it when moving/sharing. Both commands use the same renderer; the service command reads the archive endpoint. The file chooser navigates one sandboxed frame, loading only the selected document page. Markdown remains continuous in the center, with ID/status columns on the left and one-line comments on the right; hover a comment for full JSON details. A compact run-wide bar shows passed in green, failed in red, and skipped/blocked/not-run in grey; its tooltip gives the breakdown. Drag column borders (or focus a separator and use arrow keys/Home/End) to resize. IDs are hidden by default; Show IDs in the cog menu at the far right of the column header reveals/restores the ID column. Layout choices carry across files while the page remains open. Hover/focus on metadata highlights its matching cells without highlighting Markdown. Export still reads the complete run once; inactive sources are not embedded in the entry page. Regenerate under a new filename for updates. No running server or frontend installation is needed. Small embedded scripts handle selection/alignment without API calls or result writes. Raw HTML is shown as text, comments hidden, images reduced to alt text, and relative/unsafe links disabled. Output must be new, outside the local run directory, and have an existing parent. JSON output is `{id,file}`; `--confirm-replace` does not apply. Pages contain source/results, so share them with the same care as an archive.
+
 ## Initialization and configuration
 
 ```powershell

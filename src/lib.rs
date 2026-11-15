@@ -32,6 +32,7 @@ mod result_policy;
 pub mod run_import;
 mod runs;
 pub mod service;
+pub mod viewer;
 pub use editing::{AssignId, EditError, assign_ids};
 pub use identity::{
     CaseCandidate, Diagnostic, DiagnosticKind, Identity, ParsedDocument, parse_document,

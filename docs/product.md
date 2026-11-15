@@ -59,6 +59,8 @@ Future scope includes a case's history across recent runs, without requiring gen
 
 The annotated checklist displays each Markdown file in source order, including prose and nested steps. A gutter beside each identified case row shows its status and editable comment. Passing takes one click. An unexecuted row displays “Not run”. UI, CLI, automation, and agents share the run API, with live updates over WebSockets.
 
+The current read-only viewer is an offline workspace with a file chooser and one active document. Markdown renders continuously in the center, with case ID/status annotations on the left and one-line comments on the right. Separate document pages load on selection. A compact green/red/grey run-result bar provides the overview. Column borders resize, IDs can be hidden, and hovering/focusing metadata highlights its matching ID/status/comment cells without altering Markdown. Regenerate the snapshot to see updates; editing, result recording, and live updates remain future scope.
+
 ## Imports
 
 Future result-batch imports target an existing run when `runId` is provided, otherwise create one from accepted state. They must be atomic; unknown/out-of-run IDs and retries remain undecided.
