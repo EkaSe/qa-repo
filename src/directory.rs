@@ -66,7 +66,19 @@ fn regular_if_present(path: &Path) -> Result<bool, Error> {
     }
 }
 
-fn lock(path: &Path) -> Result<File, Error> {
+struct LockGuard(File);
+
+impl Drop for LockGuard {
+    fn drop(&mut self) {
+        // Unix locks belong to the open file description, including descriptors
+        // briefly inherited by a concurrent fork before exec closes them. Closing
+        // our handle alone can leave the lock held; explicitly unlock it first.
+        // Drop cannot return an error; closing the handle remains the fallback.
+        let _ = self.0.unlock();
+    }
+}
+
+fn lock(path: &Path) -> Result<LockGuard, Error> {
     regular_if_present(path)?;
     let file = OpenOptions::new()
         .read(true)
@@ -76,7 +88,7 @@ fn lock(path: &Path) -> Result<File, Error> {
         .open(path)
         .map_err(io_error)?;
     match file.try_lock() {
-        Ok(()) => Ok(file),
+        Ok(()) => Ok(LockGuard(file)),
         Err(TryLockError::WouldBlock) => Err(error(
             "local_busy",
             "Another qar process holds this directory; retry explicitly",
@@ -109,7 +121,7 @@ fn atomic_file(root: &Path, name: &str, bytes: &[u8]) -> Result<(), Error> {
 
 struct Store {
     root: PathBuf,
-    _lock: File,
+    _lock: LockGuard,
 }
 impl Store {
     fn open(path: &Path, create: bool) -> Result<Self, Error> {
@@ -439,4 +451,27 @@ pub fn create(root: &Path) -> Result<Bundle, Error> {
         managed.to_owned()
     };
     Bundle::from_accepted(&source, &managed)
+}
+
+#[cfg(all(test, unix))]
+mod lock_tests {
+    use super::*;
+
+    #[test]
+    fn dropping_guard_unlocks_even_when_a_duplicate_descriptor_remains_open() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(".qar.lock");
+        let held = lock(&path).unwrap();
+        // try_clone shares the same open file description, just as fork does.
+        // Keeping it open deterministically models the pre-exec inheritance window.
+        let inherited = held.0.try_clone().unwrap();
+        assert_eq!(lock(&path).err().unwrap().code, "local_busy");
+        drop(held);
+        let next = lock(&path).expect("completed operations must release their lock immediately");
+        drop(inherited);
+        // Closing an old descriptor must not release a newly acquired lock.
+        assert_eq!(lock(&path).err().unwrap().code, "local_busy");
+        drop(next);
+        assert!(lock(&path).is_ok());
+    }
 }

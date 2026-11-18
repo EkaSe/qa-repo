@@ -37,8 +37,6 @@ The shared-run MVP still needs live delivery and remote access/onboarding. Alloc
 
 Portable transfer uses whole-run replacement with no merging. Run-specific source changes remain excluded from database import. Local/service UI now share rendering, transport handlers, and client scripts; each backend owns persistence/concurrency.
 
-Known CI issue deliberately deferred: the latest inspected Ubuntu run failed in a sequential directory-lock test with `local_busy`; inherited Unix lock lifetime is a hypothesis, not a confirmed diagnosis. Interactive UI work does not fix it.
-
 1. **Live protocol:** event revisions differ from result revisions; define delivery/recovery before implementation.
 2. **Editing/manual tested versions:** define row-text normalization, document revisions, working membership, and references to wording tested. Preserve result/closure locking.
 3. **Registration beyond the pilot:** define remote matching/aliases, relocation, service discovery/local associations, and configuration compatibility. Separate clones must converge without equating forks.
