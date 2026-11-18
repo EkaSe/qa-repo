@@ -14,6 +14,7 @@ use tokio::{
     time::{Duration, timeout},
 };
 use uuid::Uuid;
+mod live_viewer;
 mod result_lifecycle;
 mod run_import;
 mod run_listing;
@@ -408,6 +409,7 @@ pub async fn check(url: &str) {
     .await;
     run_listing::check(&pool, &base, project, other_project.id, other_run.id).await;
     run_import::check(&pool, &base).await;
+    live_viewer::check(&pool, &base, project, other_project.id).await;
     drop(other);
     stop.send(()).unwrap();
     timeout(Duration::from_secs(5), task)

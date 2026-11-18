@@ -150,6 +150,60 @@ pub struct Bundle {
     pub sources: BTreeMap<String, String>,
 }
 
+impl Manifest {
+    /// Check the index without reading document bodies. Full publish/source
+    /// validation remains the responsibility of Bundle::validate.
+    pub(crate) fn validate_metadata(&self) -> Result<(), Error> {
+        if self.format_version != 1 || self.index_version != 1 || !path(&self.managed_directory) {
+            return Err(invalid("Unsupported manifest or managed directory"));
+        }
+        for id in std::iter::once(&self.commit_id).chain(self.origin_commit_id.iter()) {
+            if !matches!(id.len(), 40 | 64)
+                || !id
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            {
+                return Err(invalid("Invalid commit hash"));
+            }
+        }
+        timestamp(&self.created_at)?;
+        if let Some(closed) = &self.closed_at {
+            timestamp(closed)?;
+        }
+        let mut paths = BTreeSet::new();
+        for doc in &self.documents {
+            if !path(&doc.path)
+                || !doc.path.ends_with(".md")
+                || !valid_hash(&doc.hash)
+                || !paths.insert(doc.path.as_str())
+            {
+                return Err(invalid("Invalid document index"));
+            }
+        }
+        let mut ids = BTreeSet::new();
+        for case in &self.cases {
+            if !crate::identity::valid_id(&case.id)
+                || !paths.contains(case.document_path.as_str())
+                || case.source_start >= case.source_end
+                || !ids.insert(case.id.as_str())
+            {
+                return Err(invalid("Invalid case index"));
+            }
+        }
+        let mut results = BTreeSet::new();
+        for result in &self.results {
+            if !ids.contains(result.case_id.as_str())
+                || !results.insert(result.case_id.as_str())
+                || result.revision == 0
+                || result.revision > i64::MAX as u64
+            {
+                return Err(invalid("Invalid result membership/revision"));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Bundle {
     pub fn from_accepted(source: &AcceptedCatalog, managed: &str) -> Result<Self, Error> {
         let mut sources = BTreeMap::new();
@@ -213,6 +267,7 @@ impl Bundle {
     /// Content validation does not prove agreement with Git. Service import
     /// verifies exact source against a commit in the target repository separately.
     pub fn validate(&self) -> Result<(), Error> {
+        self.manifest.validate_metadata()?;
         let m = &self.manifest;
         if m.format_version != 1 || m.index_version != 1 {
             return Err(invalid("Unsupported archive/index version"));

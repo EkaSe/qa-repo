@@ -192,6 +192,8 @@ fn first_result_requires_absence_and_each_explicit_replacement_increments_revisi
         (2, ResultStatus::Failed),
         (3, ResultStatus::Skipped),
         (4, ResultStatus::Blocked),
+        (5, ResultStatus::NotRun),
+        (6, ResultStatus::Passed),
     ] {
         let result = run
             .overwrite_result("1", revision - 1, status, None)

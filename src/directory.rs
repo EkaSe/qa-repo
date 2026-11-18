@@ -274,13 +274,79 @@ pub fn write_result(
     details: Option<serde_json::Value>,
     expected: Option<u64>,
 ) -> Result<portable::ResultRecord, Error> {
+    write_result_for(path, None, id, status, details, expected)
+}
+
+pub(crate) fn write_result_for(
+    path: &Path,
+    run_id: Option<Uuid>,
+    id: &str,
+    status: ResultStatus,
+    details: Option<serde_json::Value>,
+    expected: Option<u64>,
+) -> Result<portable::ResultRecord, Error> {
     let store = Store::open(path, false)?;
     let mut run = store
         .load()?
         .ok_or_else(|| error("run_not_found", "No local run"))?;
+    if run_id.is_some_and(|id| id != run.manifest.id) {
+        return Err(error("run_not_found", "Run directory was replaced"));
+    }
     let result = run.write_result(id, status, details, expected)?;
     store.publish(&run)?;
     Ok(result)
+}
+
+/// Read the manifest under the existing cooperative lock; document bodies stay
+/// on disk until requested. Result writes still validate the complete bundle.
+pub(crate) fn view_manifest(path: &Path, run: Option<Uuid>) -> Result<Manifest, Error> {
+    let store = Store::open(path, false)?;
+    let manifest: Manifest =
+        serde_json::from_slice(&fs::read(store.root.join("run.json")).map_err(io_error)?)
+            .map_err(|cause| portable::invalid(cause.to_string()))?;
+    manifest.validate_metadata()?;
+    if run.is_some_and(|id| id != manifest.id) {
+        return Err(error("run_not_found", "Run directory was replaced"));
+    }
+    Ok(manifest)
+}
+
+pub(crate) fn view_document(path: &Path, run: Uuid, index: usize) -> Result<Bundle, Error> {
+    let store = Store::open(path, false)?;
+    let mut manifest: Manifest =
+        serde_json::from_slice(&fs::read(store.root.join("run.json")).map_err(io_error)?)
+            .map_err(|cause| portable::invalid(cause.to_string()))?;
+    manifest.validate_metadata()?;
+    if manifest.id != run {
+        return Err(error("run_not_found", "Run directory was replaced"));
+    }
+    let doc = manifest
+        .documents
+        .get(index)
+        .cloned()
+        .ok_or_else(|| error("run_not_found", "Document not found"))?;
+    let source_path = store
+        .root
+        .join("documents")
+        .join(format!("{}.md", doc.hash));
+    directory(&store.root.join("documents"), false)?;
+    if !regular_if_present(&source_path)? {
+        return Err(portable::invalid("Missing source blob"));
+    }
+    let source = fs::read_to_string(source_path).map_err(io_error)?;
+    manifest.cases.retain(|case| case.document_path == doc.path);
+    let ids: std::collections::BTreeSet<_> =
+        manifest.cases.iter().map(|case| case.id.as_str()).collect();
+    manifest
+        .results
+        .retain(|result| ids.contains(result.case_id.as_str()));
+    manifest.documents = vec![doc.clone()];
+    let bundle = Bundle {
+        manifest,
+        sources: BTreeMap::from([(doc.hash, source)]),
+    };
+    bundle.validate()?;
+    Ok(bundle)
 }
 pub fn close(path: &Path) -> Result<Bundle, Error> {
     let store = Store::open(path, false)?;

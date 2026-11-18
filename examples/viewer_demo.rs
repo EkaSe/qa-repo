@@ -40,6 +40,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let out = std::env::args()
         .nth(1)
         .unwrap_or_else(|| "target/viewer-demo.html".into());
+    if out == "--serve" {
+        let dir = std::path::PathBuf::from(format!("target/viewer-demo-{}", run.manifest.id));
+        qar::directory::save(&dir, &run, qar::directory::ExpectedTarget::Absent)?;
+        println!("Synthetic run directory: {}", dir.display());
+        qar::viewer::live::run_directory(dir)?;
+        return Ok(());
+    }
     qar::viewer::write_snapshot(&run, std::path::Path::new(&out))?;
     println!("Synthetic demo saved to {out}. Open it in a browser.");
     Ok(())

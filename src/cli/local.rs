@@ -14,13 +14,15 @@ const HELP: &str = "Standalone commands:
   qar local run create --repo-root PATH --out DIR
   qar local run show DIR
   qar local run view DIR --out FILE.html
-  qar local result record DIR CASE_ID --status passed|failed|skipped|blocked [--details-file PATH]
+  qar local run serve DIR
+  qar local result record DIR CASE_ID --status passed|failed|skipped|blocked|not_run [--details-file PATH]
   qar local result overwrite DIR CASE_ID --expected-revision N --status STATUS [--details-file PATH]
   qar local run close DIR
   qar local run export DIR --out DIR [--confirm-replace DESTINATION_FINGERPRINT]
 All commands accept --format human|json. Keep run directories outside the managed catalog.
 Local accept validates the configured local published branch; creation uses its saved accepted hash.
-No HTTP service, PostgreSQL, Git index/ref/source writes, ID allocation, or automatic merging.";
+Local run serve starts a loopback HTTP viewer; other commands need no HTTP service.
+No PostgreSQL, Git index/ref/source writes, ID allocation, or automatic merging.";
 
 fn output(bundle: &Bundle, json: bool, documents: bool) -> Result<String, String> {
     if json {
@@ -119,6 +121,14 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
         }
     };
     match positional.as_slice() {
+        ["local", "run", "serve", dir] => {
+            no_options(&options)?;
+            if json {
+                return Err("Local viewer prints its URL and serves until Ctrl+C; --format json is unavailable".into());
+            }
+            qar::viewer::live::run_directory(PathBuf::from(dir))?;
+            Ok(String::new())
+        }
         ["local", "accept"] => {
             let root = required(&mut options, "--repo-root")?;
             let branch = required(&mut options, "--branch")?;
@@ -204,7 +214,7 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
         ["local", "result", operation, dir, id] if matches!(*operation, "record" | "overwrite") => {
             let status = required(&mut options, "--status")?;
             let status: ResultStatus = serde_json::from_value(serde_json::Value::String(status))
-                .map_err(|_| "Status must be passed, failed, skipped, or blocked")?;
+                .map_err(|_| "Status must be passed, failed, skipped, blocked, or not_run")?;
             let expected = if *operation == "overwrite" {
                 let value = required(&mut options, "--expected-revision")?
                     .parse::<u64>()

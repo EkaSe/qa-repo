@@ -162,6 +162,7 @@ impl AcceptedCatalog {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ResultStatus {
+    NotRun,
     Passed,
     Failed,
     Skipped,
@@ -171,6 +172,7 @@ pub enum ResultStatus {
 impl ResultStatus {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::NotRun => "not_run",
             Self::Passed => "passed",
             Self::Failed => "failed",
             Self::Skipped => "skipped",

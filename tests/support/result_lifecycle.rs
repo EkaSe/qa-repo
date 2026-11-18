@@ -472,7 +472,7 @@ pub async fn check(
 
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
     for payload in [
-        json!({"status":"not_run"}),
+        json!({"status":"pending"}),
         json!({"status":"passed","execution_version":"known"}),
         json!({"status":"passed","expected_revision":1}),
     ] {

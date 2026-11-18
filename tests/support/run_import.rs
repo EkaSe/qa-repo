@@ -46,7 +46,7 @@ pub async fn check(pool: &PgPool, base: &str) {
     archive
         .write_result(
             "1",
-            ResultStatus::Passed,
+            ResultStatus::NotRun,
             Some(json!({"comment":"Executed\0locally"})),
             None,
         )
@@ -70,6 +70,8 @@ pub async fn check(pool: &PgPool, base: &str) {
         .await
         .unwrap();
     assert_eq!(saved.state, RunState::Open);
+    assert_eq!(saved.results[0].status, ResultStatus::NotRun);
+    assert_eq!(saved.results[0].revision, 1);
     assert_eq!(
         saved.results[0].details,
         archive.manifest.results[0].details

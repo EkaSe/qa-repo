@@ -3,6 +3,7 @@
 use crate::portable::{Bundle, Case, Document, Error, ResultRecord};
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, html};
 use std::collections::BTreeMap;
+pub mod live;
 
 fn escaped(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -14,6 +15,7 @@ fn escaped(text: &str) -> String {
 
 fn annotation(case: &Case, result: Option<&ResultRecord>) -> String {
     let (status, label) = result.map_or(("not-run", "Not run"), |r| match r.status {
+        crate::ResultStatus::NotRun => ("not-run", "Not run"),
         crate::ResultStatus::Passed => ("passed", "Passed"),
         crate::ResultStatus::Failed => ("failed", "Failed"),
         crate::ResultStatus::Skipped => ("skipped", "Skipped"),
@@ -38,6 +40,21 @@ fn annotation(case: &Case, result: Option<&ResultRecord>) -> String {
         case.id,
         escaped(&full),
         escaped(&comment)
+    )
+}
+
+fn editor(case: &Case, result: Option<&ResultRecord>) -> String {
+    let saved = serde_json::to_string(&result).expect("Results serialize");
+    format!(
+        "<div class=\"annotation-row result-editor\" data-for=\"case-{}\" data-id=\"{}\" data-result=\"{}\"><a class=\"case-id\" href=\"#case-{}\">{}</a><span class=\"status-cell\"><button type=\"button\" class=\"pass-result\" aria-label=\"Pass case {}\" title=\"Pass\">✓</button><button type=\"button\" class=\"fail-result\" aria-label=\"Fail case\" title=\"Fail\">✕</button><select class=\"edit-status\" aria-label=\"Other status for case {}\"><option value=\"\" disabled hidden></option><option value=\"passed\" hidden>Passed</option><option value=\"failed\" hidden>Failed</option><option value=\"skipped\">Skipped</option><option value=\"blocked\">Blocked</option><option value=\"not_run\">Not run</option></select></span><div class=\"comment-cell live-comment\"><input class=\"edit-comment\" aria-label=\"Comment for case {}\" placeholder=\"Comment\"><button type=\"button\" class=\"review-result\" hidden>Review</button><div class=\"editor-feedback\"><span class=\"editor-message\" role=\"status\"></span><div class=\"review-panel\" hidden><strong>Latest stored result</strong><pre></pre><button type=\"button\" class=\"use-latest\">Use latest</button><button type=\"button\" class=\"replace-draft\">Replace with my draft</button></div></div></div></div>",
+        case.id,
+        case.id,
+        escaped(&saved),
+        case.id,
+        case.id,
+        case.id,
+        case.id,
+        case.id
     )
 }
 
@@ -118,17 +135,17 @@ impl<'a> Tree<'a> {
             self.files.insert(path, index);
         }
     }
-    fn render(&self, assets: &str, output: &mut String) {
+    fn render(&self, assets: &str, output: &mut String, live: bool) {
         for (name, folder) in &self.folders {
             output.push_str(&format!(
                 "<details class=\"folder\" open><summary>{}</summary>",
                 escaped(name)
             ));
-            folder.render(assets, output);
+            folder.render(assets, output, live);
             output.push_str("</details>");
         }
         for (name, index) in &self.files {
-            output.push_str(&format!("<a class=\"file-link\" target=\"document-pane\" data-index=\"{index}\" href=\"{assets}/document-{index}.html\">{}</a>",escaped(name)));
+            output.push_str(&format!("<a class=\"file-link\" target=\"document-pane\" data-index=\"{index}\" href=\"{}\">{}</a>",if live {format!("{assets}/document/{index}")} else {format!("{assets}/document-{index}.html")},escaped(name)));
         }
     }
 }
@@ -147,37 +164,46 @@ fn page(title: &str, body: &str, script: &str, frames: bool) -> String {
     )
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Header {
+    pub id: uuid::Uuid,
+    pub commit_id: String,
+    pub closed: bool,
+    pub files: Vec<String>,
+    pub counts: [usize; 5],
+}
+impl Header {
+    pub(crate) fn from_manifest(m: &crate::portable::Manifest) -> Self {
+        let mut counts = [0; 5];
+        for result in &m.results {
+            let index = match result.status {
+                crate::ResultStatus::NotRun => 4,
+                crate::ResultStatus::Passed => 0,
+                crate::ResultStatus::Failed => 1,
+                crate::ResultStatus::Skipped => 2,
+                crate::ResultStatus::Blocked => 3,
+            };
+            counts[index] += 1;
+        }
+        counts[4] += m.cases.len().saturating_sub(m.results.len());
+        Self {
+            id: m.id,
+            commit_id: m.commit_id.clone(),
+            closed: m.closed_at.is_some(),
+            files: m.documents.iter().map(|d| d.path.clone()).collect(),
+            counts,
+        }
+    }
+}
 fn entry(bundle: &Bundle, assets: &str) -> String {
-    let m = &bundle.manifest;
-    let state = if m.closed_at.is_some() {
-        "Closed"
-    } else {
-        "Open"
-    };
-    let passed = m
-        .results
-        .iter()
-        .filter(|r| r.status == crate::ResultStatus::Passed)
-        .count();
-    let failed = m
-        .results
-        .iter()
-        .filter(|r| r.status == crate::ResultStatus::Failed)
-        .count();
-    let skipped = m
-        .results
-        .iter()
-        .filter(|r| r.status == crate::ResultStatus::Skipped)
-        .count();
-    let blocked = m
-        .results
-        .iter()
-        .filter(|r| r.status == crate::ResultStatus::Blocked)
-        .count();
-    let not_run = m.cases.len() - m.results.len();
+    workspace(&Header::from_manifest(&bundle.manifest), assets, None)
+}
+pub(crate) fn workspace(m: &Header, assets: &str, token: Option<&str>) -> String {
+    let state = if m.closed { "Closed" } else { "Open" };
+    let [passed, failed, skipped, blocked, not_run] = m.counts;
     let other = skipped + blocked + not_run;
-    let summary = if m.cases.is_empty() {
-        "No cases".to_owned()
+    let summary = if m.counts.iter().sum::<usize>() == 0 {
+        "No cases".into()
     } else {
         format!(
             "Passed {passed} · Failed {failed} · Skipped {skipped} · Blocked {blocked} · Not run {not_run}"
@@ -186,34 +212,66 @@ fn entry(bundle: &Bundle, assets: &str) -> String {
     let bar = format!(
         "<div class=\"result-bar\" role=\"img\" aria-label=\"{summary}\" title=\"{summary}\"><span class=\"bar-passed\" style=\"flex-grow:{passed}\"></span><span class=\"bar-failed\" style=\"flex-grow:{failed}\"></span><span class=\"bar-other\" style=\"flex-grow:{other}\"></span></div>"
     );
+    let settings = token.map_or(String::new(), |token| {
+        format!(
+            " data-ui-base=\"{}\" data-ui-token=\"{}\"",
+            escaped(assets),
+            escaped(token)
+        )
+    });
+    let label = if token.is_some() {
+        "Interactive · localhost"
+    } else {
+        "Read-only snapshot"
+    };
+    let refresh = if token.is_some() {
+        "<button id=\"refresh-run\" type=\"button\">Refresh</button>"
+    } else {
+        ""
+    };
     let mut body = format!(
-        "<div class=\"workspace\"><header class=\"app-bar\"><strong>qar</strong><span class=\"run-label\" title=\"{}\">Run {}</span><span class=\"state\">{state}</span>{bar}<span class=\"readonly\">Read-only snapshot</span><code title=\"Source commit\">{}</code></header><nav class=\"explorer\" aria-label=\"Files\"><h2>Files</h2>",
+        "<div class=\"workspace\"{settings}><header class=\"app-bar\"><strong>qar</strong><span class=\"run-label\" title=\"{}\">Run {}</span><span class=\"state\">{state}</span>{bar}<span class=\"readonly\">{label}</span>{refresh}<code title=\"Source commit\">{}</code></header><nav class=\"explorer\" aria-label=\"Files\"><h2>Files</h2>",
         m.id,
         &m.id.to_string()[..8],
-        &m.commit_id[..8]
+        escaped(&m.commit_id.chars().take(8).collect::<String>())
     );
     let mut tree = Tree::default();
-    for (index, document) in m.documents.iter().enumerate() {
-        tree.insert(&document.path, index);
+    for (index, path) in m.files.iter().enumerate() {
+        tree.insert(path, index);
     }
-    tree.render(assets, &mut body);
+    tree.render(assets, &mut body, token.is_some());
     body.push_str("</nav><main class=\"editor\">");
-    let active = m.documents.first().map_or("No file", |d| d.path.as_str());
-    if m.documents.is_empty() {
-        body.push_str("<p class=\"empty\">No documents in this run.</p>");
+    if let Some(active) = m.files.first() {
+        let url = if token.is_some() {
+            format!("{assets}/document/0")
+        } else {
+            format!("{assets}/document-0.html")
+        };
+        body.push_str(&format!("<iframe name=\"document-pane\" id=\"document-pane\" title=\"{}\" sandbox=\"allow-scripts\" src=\"{url}\"></iframe>",escaped(active)));
     } else {
-        body.push_str(&format!("<iframe name=\"document-pane\" id=\"document-pane\" title=\"{}\" sandbox=\"allow-scripts\" src=\"{assets}/document-0.html\"></iframe>",escaped(active)));
+        body.push_str("<p class=\"empty\">No documents in this run.</p>");
     }
-    body.push_str("</main><footer class=\"status-bar\"><span>Execution version unknown</span><span>Snapshot · regenerate for updates</span></footer></div>");
-    page(
-        "qar · Run viewer",
-        &body,
-        include_str!("viewer/shell.js"),
-        true,
-    )
+    body.push_str("</main><footer class=\"status-bar\"><span>Execution version unknown</span><span id=\"viewer-message\" role=\"status\">Manual refresh · no live updates</span></footer></div>");
+    let script = if token.is_some() {
+        format!(
+            "{}\n{}",
+            include_str!("viewer/shell.js"),
+            include_str!("viewer/live_shell.js")
+        )
+    } else {
+        include_str!("viewer/shell.js").into()
+    };
+    let html = page("qar · Run viewer", &body, &script, true);
+    if token.is_some() {
+        html.replace(
+            "default-src 'none';",
+            "default-src 'none'; connect-src 'self';",
+        )
+    } else {
+        html
+    }
 }
-
-fn document_page(bundle: &Bundle, index: usize) -> String {
+pub(crate) fn document_page(bundle: &Bundle, index: usize, interactive: bool) -> String {
     let document = &bundle.manifest.documents[index];
     let mut body = format!(
         "<div class=\"document-workspace hide-ids\"><div class=\"column-headings\"><span class=\"id-heading\">ID<button class=\"resize-handle\" data-column=\"id\" role=\"separator\" aria-label=\"Resize ID column\" aria-orientation=\"vertical\"></button></span><span>Status<button class=\"resize-handle\" data-column=\"status\" role=\"separator\" aria-label=\"Resize status column\" aria-orientation=\"vertical\"></button></span><span>Markdown · {}<button class=\"resize-handle\" data-column=\"comment\" role=\"separator\" aria-label=\"Resize comment column\" aria-orientation=\"vertical\"></button></span><div class=\"comment-heading\">Comment<details class=\"column-menu\"><summary aria-label=\"Column options\" title=\"Column options\">⚙</summary><div class=\"menu-popover\"><label><input type=\"checkbox\" id=\"show-ids\"> Show IDs</label></div></details></div></div><div class=\"document-grid\"><div class=\"column-rule id-rule\"></div><div class=\"column-rule status-rule\"></div><div class=\"column-rule comment-rule\"></div><article class=\"markdown\" aria-label=\"{}\">",
@@ -234,13 +292,25 @@ fn document_page(bundle: &Bundle, index: usize) -> String {
         .iter()
         .filter(|case| case.document_path == document.path)
     {
-        body.push_str(&annotation(case, results.get(case.id.as_str()).copied()));
+        body.push_str(&if interactive && bundle.manifest.closed_at.is_none() {
+            editor(case, results.get(case.id.as_str()).copied())
+        } else {
+            annotation(case, results.get(case.id.as_str()).copied())
+        });
     }
     body.push_str("</aside></div></div>");
     page(
         &document.path,
         &body,
-        include_str!("viewer/document.js"),
+        &if interactive {
+            format!(
+                "{}\n{}",
+                include_str!("viewer/document.js"),
+                include_str!("viewer/live_document.js")
+            )
+        } else {
+            include_str!("viewer/document.js").into()
+        },
         false,
     )
 }
@@ -276,7 +346,7 @@ pub fn write_snapshot(bundle: &Bundle, out: &std::path::Path) -> Result<std::pat
                 .open(&path)
                 .map_err(io_error)?;
             created.push(path);
-            file.write_all(document_page(bundle, index).as_bytes())
+            file.write_all(document_page(bundle, index, false).as_bytes())
                 .map_err(io_error)?;
         }
         index_file

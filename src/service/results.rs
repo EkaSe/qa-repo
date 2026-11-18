@@ -245,7 +245,7 @@ mod tests {
     use super::*;
     #[test]
     fn result_requests_reject_unknown_status_and_execution_version_claims() {
-        assert!(serde_json::from_str::<RecordResult>(r#"{"status":"not_run"}"#).is_err());
+        assert!(serde_json::from_str::<RecordResult>(r#"{"status":"pending"}"#).is_err());
         assert!(
             serde_json::from_str::<RecordResult>(r#"{"status":"passed","tested_commit":"abc"}"#)
                 .is_err()

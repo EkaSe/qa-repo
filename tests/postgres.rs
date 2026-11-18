@@ -117,7 +117,7 @@ async fn postgres_migrations_restart_readiness_and_shutdown_use_an_isolated_sche
         // Starting again verifies the ledger instead of reapplying the baseline.
         check_http_and_shutdown(&checks_url).await;
         let count: i64 = sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations").fetch_one(&probe).await.unwrap();
-        assert_eq!(count, 5);
+        assert_eq!(count, 6);
         local_pilot::check(&checks_url).await;
         sqlx::query("UPDATE _sqlx_migrations SET checksum = $1 WHERE version = 1")
             .bind(vec![0_u8]).execute(&probe).await.unwrap();

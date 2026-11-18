@@ -32,6 +32,46 @@ fn bundle() -> Bundle {
 }
 
 #[test]
+fn reset_keeps_details_and_monotonic_revisions_across_directory_and_json_round_trips() {
+    let root = tempfile::tempdir().unwrap();
+    let out = root.path().join("run");
+    directory::save(&out, &bundle(), ExpectedTarget::Absent).unwrap();
+    let details = Some(json!({"comment":"Keep this", "defect":"BUG-1"}));
+    directory::write_result(&out, "1", ResultStatus::Failed, details.clone(), None).unwrap();
+    let reset =
+        directory::write_result(&out, "1", ResultStatus::NotRun, details.clone(), Some(1)).unwrap();
+    assert_eq!(reset.revision, 2);
+    assert_eq!(reset.details, details);
+    assert_eq!(
+        directory::write_result(&out, "1", ResultStatus::Passed, None, Some(1))
+            .unwrap_err()
+            .code,
+        "revision_conflict"
+    );
+    assert_eq!(
+        directory::write_result(&out, "1", ResultStatus::Passed, None, None)
+            .unwrap_err()
+            .code,
+        "result_exists"
+    );
+    let restored: Bundle =
+        serde_json::from_str(&serde_json::to_string(&directory::read(&out).unwrap()).unwrap())
+            .unwrap();
+    restored.validate().unwrap();
+    assert_eq!(restored.manifest.results[0], reset);
+    let next =
+        directory::write_result(&out, "1", ResultStatus::Passed, details.clone(), Some(2)).unwrap();
+    assert_eq!(next.revision, 3);
+    directory::close(&out).unwrap();
+    assert_eq!(
+        directory::write_result(&out, "1", ResultStatus::NotRun, details, Some(3))
+            .unwrap_err()
+            .code,
+        "run_closed"
+    );
+}
+
+#[test]
 fn portable_index_hash_membership_versions_and_claims_are_validated() {
     let valid = bundle();
     valid.validate().unwrap();

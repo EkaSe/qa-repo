@@ -12,9 +12,9 @@ pub const HELP: &str = "Local pilot commands:
   qar run show PROJECT_ID RUN_ID [--service URL] [--format human|json]
   qar run list PROJECT_ID [--limit 20] [--before RUN_ID] [--service URL] [--format human|json]
   qar run export PROJECT_ID RUN_ID --out DIR [--confirm-replace DESTINATION_FINGERPRINT]
-  qar run view PROJECT_ID RUN_ID --out FILE.html
+  qar run view PROJECT_ID RUN_ID [--out FILE.html]
   qar run import PROJECT_ID DIR [--revision COMMIT] [--confirm-replace DESTINATION_FINGERPRINT]
-  qar result record PROJECT_ID RUN_ID CASE_ID --status passed|failed|skipped|blocked [--details-file PATH]
+  qar result record PROJECT_ID RUN_ID CASE_ID --status passed|failed|skipped|blocked|not_run [--details-file PATH]
   qar result overwrite PROJECT_ID RUN_ID CASE_ID --expected-revision N --status STATUS [--details-file PATH]
   qar run close PROJECT_ID RUN_ID
 Result/close commands also accept --service and --format. Details files contain one JSON value.
@@ -176,15 +176,24 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
             None,
         ),
         ["run", operation, project, run] if matches!(*operation, "export" | "view") => {
-            if out.is_none() {
-                return Err("Export/view requires --out".into());
+            if *operation == "view" && out.is_none() {
+                (
+                    Method::GET,
+                    format!("ui/{}/{}/state", id(project)?, id(run)?),
+                    json!({}),
+                    None,
+                )
+            } else {
+                if out.is_none() {
+                    return Err("Export/view requires --out".into());
+                }
+                (
+                    Method::GET,
+                    format!("api/projects/{}/runs/{}/archive", id(project)?, id(run)?),
+                    json!({}),
+                    None,
+                )
             }
-            (
-                Method::GET,
-                format!("api/projects/{}/runs/{}/archive", id(project)?, id(run)?),
-                json!({}),
-                None,
-            )
         }
         ["run", "import", project, directory] => {
             let archive = qar::directory::read(std::path::Path::new(directory))
@@ -208,7 +217,7 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
             let status: qar::ResultStatus = serde_json::from_value(Value::String(
                 status.ok_or("Result requires --status")?.into(),
             ))
-            .map_err(|_| "Status must be passed, failed, skipped, or blocked")?;
+            .map_err(|_| "Status must be passed, failed, skipped, blocked, or not_run")?;
             let details = details_file
                 .map(|path| {
                     let source = std::fs::read_to_string(path)
@@ -270,10 +279,7 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
         );
     }
     let export = if matches!(positional.as_slice(), ["run", "export" | "view", _, _]) {
-        Some((
-            std::path::PathBuf::from(out.unwrap()),
-            confirmed.map(str::to_owned),
-        ))
+        out.map(|path| (std::path::PathBuf::from(path), confirmed.map(str::to_owned)))
     } else {
         if out.is_some() || (confirmed.is_some() && !importing) {
             return Err(
@@ -368,6 +374,11 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
             body["expected_destination"] = json!(preview.destination_fingerprint);
         }
         let value = send(&client,&request.base,request.method,&request.path,&body).await?;
+        if request.viewing && request.export.is_none() {
+            let path=request.path.strip_suffix("/state").ok_or("Invalid viewer URL")?;
+            let url=request.base.join(path).map_err(|_|"Invalid viewer URL")?;
+            return if request.json {Ok(format!("{}\n",json!({"id":value["id"],"url":url.as_str()})))}else{Ok(format!("Open {url}\n"))};
+        }
         if let Some((out,confirmed)) = request.export {
             let bundle:qar::portable::Bundle=serde_json::from_value(value).map_err(|_| "Invalid portable archive response")?;
             if request.viewing {
@@ -461,7 +472,7 @@ mod tests {
                 "0",
             ],
             vec!["record", project, run, "01", "--status", "passed"],
-            vec!["record", project, run, "1", "--status", "not_run"],
+            vec!["record", project, run, "1", "--status", "pending"],
         ] {
             let args: Vec<_> = std::iter::once("result")
                 .chain(tail)

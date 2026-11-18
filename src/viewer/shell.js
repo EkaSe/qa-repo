@@ -23,6 +23,10 @@ for (const link of links) {
   link.addEventListener('click', event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
+    if (typeof uiDirty !== 'undefined' && uiDirty) {
+      document.getElementById('viewer-message').textContent = 'Save or discard drafts before switching files.';
+      return;
+    }
     if (link.getAttribute('aria-current') === 'page') return;
     select(link);
     // Navigate one frame instead of keeping hidden documents in memory.

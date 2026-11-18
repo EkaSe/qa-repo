@@ -184,6 +184,13 @@ pub fn migrator() -> Migrator {
             include_str!("../migrations/0005_run_import.sql").into_sql_str(),
             false,
         ),
+        Migration::new(
+            6,
+            "not run status".into(),
+            MigrationType::Simple,
+            include_str!("../migrations/0006_not_run_status.sql").into_sql_str(),
+            false,
+        ),
     ])
 }
 
@@ -469,7 +476,11 @@ impl LocalService {
         shutdown: impl Future<Output = Result<(), ServiceError>> + Send + 'static,
     ) -> Result<(), ServiceError> {
         let (sent, mut received) = oneshot::channel();
-        let server = axum::serve(self.listener, router(self.pool.clone()))
+        let app = router(self.pool.clone()).merge(crate::viewer::live::service_router(
+            self.pool.clone(),
+            self.local_address()?,
+        ));
+        let server = axum::serve(self.listener, app)
             .with_graceful_shutdown(async move {
                 let _ = sent.send(shutdown.await);
             })
@@ -494,7 +505,7 @@ impl LocalService {
     }
 }
 
-async fn shutdown_signal() -> Result<(), ServiceError> {
+pub(crate) async fn shutdown_signal() -> Result<(), ServiceError> {
     #[cfg(unix)]
     {
         let mut terminate =

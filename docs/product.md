@@ -48,10 +48,10 @@ Runs share an immutable starting catalog and retain independent results and work
 
 - Retain full source snapshots, paths, surrounding instructions, and case/step ranges. Edits/moves/deletions must not destroy historical readability.
 - Each run retains its starting catalog and owns its working Markdown and annotations independently.
-- Each case has at most one current result: passed, failed, skipped, or blocked. No result means no record, not a fifth status.
+- Each case has at most one current annotation: passed, failed, skipped, blocked, or not run. Untouched cases have no record; resetting to not run retains a record and its revision.
 - Optional details are arbitrary JSON and do not determine status. Explicit overwrite replaces status and all details; omitted details clear old details.
 - First write creates revision 1. Overwrite requires the current per-result revision and increments it on success. Conflicts leave state unchanged. Keep only the latest result/number; attempts, history, and audit logs are deferred.
-- Runs start open and can close with unexecuted cases. Closed snapshots/results are immutable. Reopening/clearing results are outside the current increment.
+- Runs start open and can close with unexecuted cases. Closed snapshots/results are immutable. Resetting to not run is allowed only while open; reopening remains deferred.
 
 The initial persistent CLI/API records results by case ID only. Every result reports its execution version as unknown: storing the run's commit does not prove which wording was tested. Callers cannot supply a tested-version claim in this increment. Explicit manual tested-version references and freshness calculations follow with editing. Closing an already closed run is rejected without changing its original closure time.
 
@@ -59,7 +59,9 @@ Future scope includes a case's history across recent runs, without requiring gen
 
 The annotated checklist displays each Markdown file in source order, including prose and nested steps. A gutter beside each identified case row shows its status and editable comment. Passing takes one click. An unexecuted row displays “Not run”. UI, CLI, automation, and agents share the run API, with live updates over WebSockets.
 
-The current read-only viewer is an offline workspace with a file chooser and one active document. Markdown renders continuously in the center, with case ID/status annotations on the left and one-line comments on the right. Separate document pages load on selection. A compact green/red/grey run-result bar provides the overview. Column borders resize, IDs can be hidden, and hovering/focusing metadata highlights its matching ID/status/comment cells without altering Markdown. Regenerate the snapshot to see updates; editing, result recording, and live updates remain future scope.
+The viewer is a workspace with a file chooser and one active document. Markdown remains continuous, with case ID/status on the left and one-line comments on the right. Document bodies load on selection; a compact result bar provides the overview. Column borders resize, IDs default to hidden, and metadata hover/focus highlights matching cells without altering Markdown. Offline exports remain read-only snapshots. The localhost UI records results/comments against PostgreSQL or a run directory, with manual refresh; WebSockets and source editing remain future scope.
+
+Unexecuted rows show pass/fail shortcuts and an icon-only dropdown for skipped and blocked. Selecting an executed status replaces those controls with a colored status label and dropdown containing all statuses, including Not run. Resetting restores the shortcuts, keeps the comment/details, and increments the revision. Status changes save immediately. Comments save on losing focus, using the selected status; a comment without a status remains a draft. Status changes and comment saves replace existing results using their observed revision. A small ✕ discards the unsaved draft. Conflicts or uncertain delivery preserve drafts and require reviewing the latest result before another replacement. Unsaved drafts block file switching/refresh until saved or discarded. Comment edits preserve other object fields; opaque non-string/non-object details remain unchanged and cannot be edited through the comment input. Closed runs are read-only. These submissions still report execution version unknown.
 
 ## Imports
 

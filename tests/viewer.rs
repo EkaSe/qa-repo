@@ -2,6 +2,7 @@ use qar::{
     AcceptedCatalog, Catalog, CatalogDocument, GitCatalog, ResultStatus, ValidationMode,
     ValidationScope, parse_document, portable::Bundle, viewer,
 };
+use serde_json::json;
 use std::{fs, process::Command};
 
 fn render(run: &Bundle) -> (String, Vec<String>) {
@@ -104,6 +105,17 @@ fn summary_bar_groups_all_statuses_without_dividing_by_zero() {
     assert!(entry.contains("class=\"bar-passed\" style=\"flex-grow:1\""));
     assert!(entry.contains("class=\"bar-failed\" style=\"flex-grow:1\""));
     assert!(entry.contains("class=\"bar-other\" style=\"flex-grow:3\""));
+    run.write_result(
+        "2",
+        ResultStatus::NotRun,
+        Some(json!({"comment":"Keep"})),
+        Some(1),
+    )
+    .unwrap();
+    let (entry, pages) = render(&run);
+    assert!(entry.contains("Passed 1 · Failed 0 · Skipped 1 · Blocked 1 · Not run 2"));
+    assert!(pages[0].contains("class=\"badge not-run\">Not run"));
+    assert!(pages[0].contains("Keep"));
     let (entry, _) = render(&bundle("Context only.\n"));
     assert!(entry.contains("aria-label=\"No cases\""));
     assert!(!entry.contains("NaN") && !entry.contains("Infinity"));
