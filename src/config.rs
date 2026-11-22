@@ -15,6 +15,23 @@ use crate::{CatalogReadError, CatalogReadErrorKind, filesystem::inspect, git_wor
 pub struct RepositoryConfig {
     version: u32,
     managed_directory: String,
+    #[serde(default, skip_serializing_if = "AllocationMode::is_online")]
+    allocation_mode: AllocationMode,
+}
+
+/// Portable repository default; explicit command options take precedence.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AllocationMode {
+    #[default]
+    Online,
+    Offline,
+}
+
+impl AllocationMode {
+    fn is_online(&self) -> bool {
+        *self == Self::Online
+    }
 }
 
 impl RepositoryConfig {
@@ -54,6 +71,7 @@ impl RepositoryConfig {
         Ok(Self {
             version: 1,
             managed_directory: path.to_string(),
+            allocation_mode: AllocationMode::Online,
         })
     }
 
@@ -62,6 +80,9 @@ impl RepositoryConfig {
     }
     pub fn version(&self) -> u32 {
         self.version
+    }
+    pub fn allocation_mode(&self) -> AllocationMode {
+        self.allocation_mode
     }
 }
 

@@ -123,6 +123,24 @@ Pass/fail buttons and the skipped/blocked dropdown save immediately. Comments sa
 
 Both backends share `/ui/{project}/{run}` (local uses literal project `local`), `GET .../state`, `GET .../document/{index}`, and `GET/POST .../case/{id}`. State returns file paths, closure and aggregate counts without source bodies; document reads acquire only the selected source and case/results slice. POST takes `{status,details?,expected_revision?}`; omitted/null revision means first write. The page supplies a per-process `X-Qar-Token`; mutations also require exact same-origin Origin and JSON. All routes verify the numeric Host and reject cross-site requests. No CORS/public access is enabled. Existing `/api` CLI endpoints retain their browser-Origin rejection. Errors include stale/duplicate results, closed runs, unavailable sources, and local lock contention; no mutation is automatically retried.
 
+## ID allocation
+
+```powershell
+qar fix --offline
+qar fix --online --project PROJECT_UUID --service http://127.0.0.1:8080
+qar fix --repo-root C:\path\to\checkout --format json
+```
+
+Requires installed Git, a working checkout, and valid root `qar.toml` from `qar init`. Options are `--repo-root`, `--offline`, `--online`, `--project`, `--service`, and `--format human|json`. No file selection yet: the complete configured managed catalog supplies identity context and receives missing IDs. Existing syntax/duplicate diagnostics prevent allocation; run `qar validate` for locations. Assigned IDs remain unchanged. A fully assigned catalog is a no-op without contacting the service.
+
+Mode precedence is explicit flag > root `allocation_mode` > online. Set `allocation_mode = "offline"` alongside `version` and `managed_directory` for a local-only repository. Existing version-1 configs remain valid; older executables may reject the new field. Offline mode rejects service/project flags. Online currently requires explicit `--project UUID` from `qar project register`; service selection uses `--service`, then `QAR_SERVICE_URL`, then `http://127.0.0.1:8080`, with the existing loopback-only restrictions. There is no automatic fallback or retry.
+
+IDs are positive decimal strings, assigned in sorted managed-relative path and case order, above the persisted counter and IDs in working/current accepted catalogs. Offline acceptance is the clone's saved local acceptance; online acceptance belongs to the selected service project. No accepted commit is required for initial allocation. Each invocation supports at most 100000 missing IDs. Offline state lives in the Git common directory, shared by linked worktrees, outside committed configuration. Other clones and online/offline modes have independent counters and can collide; validate merged catalogs before acceptance.
+
+Counter advancement precedes source writes; failures/lost replies may leave gaps. Files are rechecked and individually replaced while preserving unrelated bytes. A later file failure keeps earlier replacements and reports their paths; inspect before retrying. No Git index/ref, commit, push, or acceptance changes occur. Success exits 0; usage, validation, storage, and source-change failures exit 2 with an error on stderr. JSON success is `{command:"fix", report_version:1, result:{mode, assigned, changed_files, allocation?}}`; the optional allocation contains `first`, `last`, and `count`, with IDs encoded as strings and paths relative to the managed directory.
+
+`POST /api/projects/{project}/ids/allocate` accepts `{repository_path, minimum_exclusive, count}`: local checkout path, canonical nonnegative decimal string, and integer 1..100000. It returns `{first,last,count}` after committing. Unknown fields/invalid input are rejected, unknown projects return 404, and a checkout belonging to another project returns 409 `repository_mismatch`. The server combines the requested floor with its persisted counter/current accepted catalog; it cannot infer unsubmitted working-file IDs. No catalog snapshots are materialized. Requests use the existing local API browser-origin rejection.
+
 ## Initialization and configuration
 
 ```powershell
@@ -138,7 +156,7 @@ version = 1
 managed_directory = "cases"
 ```
 
-There are exactly two required fields; unknown fields, duplicate keys, unsupported versions, and malformed TOML are errors. Tracked paths are UTF-8, slash-separated, relative normal components without `.git`, parent traversal, trailing dots/spaces, Windows-reserved names/characters, or collision with root `qar.toml`. Windows CLI path separators are converted when creating configuration. This stricter config-path policy does not claim complete filesystem containment.
+There are two required fields and optional `allocation_mode = "online" | "offline"` (default `"online"`); unknown fields, duplicate keys, unsupported versions, and malformed TOML are errors. Tracked paths are UTF-8, slash-separated, relative normal components without `.git`, parent traversal, trailing dots/spaces, Windows-reserved names/characters, or collision with root `qar.toml`. Windows CLI path separators are converted when creating configuration. This stricter config-path policy does not claim complete filesystem containment.
 
 Existing configuration is validated and preserved byte-for-byte. Repeating init with a different `--managed-dir` fails with `configuration_conflict`; edit the file explicitly instead. No source text, IDs, Git index/refs, credentials, or service state is changed. Configuration creation uses create-new semantics to prevent overwriting another file; this is not a transactional multi-file operation. A failed draft check leaves configuration/directories in place. Concurrent readers during initial writing may need to retry; an interrupted initial write may need manual correction. No files are deleted for rollback.
 
@@ -160,7 +178,7 @@ cargo run --locked -- validate --repo-root C:\path\to\repo --managed-dir tests/c
 cargo run --locked -- --help
 ```
 
-Validation defaults to discovered checkout root (current directory outside Git), configured directory or `cases`, draft mode, and human output. Quote paths containing spaces. No ID allocator or publisher is implemented.
+Validation defaults to discovered checkout root (current directory outside Git), configured directory or `cases`, draft mode, and human output. Quote paths containing spaces. ID assignment is a separate explicit `fix` command; no publisher is implemented.
 
 ## Draft and publish modes
 

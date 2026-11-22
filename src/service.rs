@@ -1,5 +1,6 @@
 //! Localhost HTTP/PostgreSQL service and local pilot project/run endpoints.
 
+pub mod allocation;
 pub mod catalogs;
 pub mod imports;
 pub mod results;
@@ -205,6 +206,13 @@ pub fn migrator() -> Migrator {
             include_str!("../migrations/0008_run_names.sql").into_sql_str(),
             false,
         ),
+        Migration::new(
+            9,
+            "allocation counter".into(),
+            MigrationType::Simple,
+            include_str!("../migrations/0009_allocation_counter.sql").into_sql_str(),
+            false,
+        ),
     ])
 }
 
@@ -239,6 +247,7 @@ fn router(pool: PgPool) -> Router {
                 .route("/api/projects", post(register_project))
                 .route("/api/projects/{project}", get(get_project))
                 .route("/api/projects/{project}/accept", post(accept_project))
+                .route("/api/projects/{project}/ids/allocate", post(allocate_ids))
                 .route(
                     "/api/projects/{project}/runs",
                     post(create_run).get(list_runs),
@@ -328,6 +337,15 @@ async fn accept_project(
     body(request)?;
     Ok(Json(
         local_runs::accept(&pool, identifier(&project)?).await?,
+    ))
+}
+async fn allocate_ids(
+    State(pool): State<PgPool>,
+    Path(project): Path<String>,
+    request: Result<Json<allocation::AllocateIds>, JsonRejection>,
+) -> Result<Json<crate::allocation::Allocation>, ApiError> {
+    Ok(Json(
+        allocation::allocate(&pool, identifier(&project)?, body(request)?).await?,
     ))
 }
 async fn create_run(
@@ -696,6 +714,47 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn allocation_route_rejects_browser_and_invalid_input_before_storage() {
+        let pool = PgPoolOptions::new()
+            .connect_lazy("postgres://localhost/qar")
+            .unwrap();
+        pool.close().await;
+        let app = router(pool);
+        let path = "/api/projects/00000000-0000-4000-8000-000000000001/ids/allocate";
+        for (origin, payload, expected) in [
+            (
+                false,
+                r#"{"repository_path":".","minimum_exclusive":"0","count":0}"#,
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                false,
+                r#"{"repository_path":".","minimum_exclusive":"0","count":1,"extra":true}"#,
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                true,
+                r#"{"repository_path":".","minimum_exclusive":"0","count":1}"#,
+                StatusCode::FORBIDDEN,
+            ),
+        ] {
+            let mut request = Request::builder()
+                .method("POST")
+                .uri(path)
+                .header("content-type", "application/json");
+            if origin {
+                request = request.header("Origin", "http://example.invalid");
+            }
+            let response = app
+                .clone()
+                .oneshot(request.body(Body::from(payload)).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected);
+        }
     }
 
     #[tokio::test]

@@ -12,7 +12,7 @@
 - Read README.md and relevant docs. `docs/product.md` owns behavior, `docs/architecture.md` technical choices, and `docs/roadmap.md` implementation/approval status and open decisions. Proposals are not approvals.
 - Direct user instructions and subsequent explicit approvals take precedence over earlier restrictions. Update the appropriate document when decisions change.
 - The local PostgreSQL pilot includes registration, acceptance, shared immutable catalogs, runs, and ID-only results/closure. Follow its byte-preservation, project-isolation, revision, and locking invariants. Results do not prove which wording was executed.
-- Standalone execution/export and whole-run database import are approved. Imports must exactly match any valid commit readable in the target project's Git repository; they never advance acceptance or replace closed database runs. Offline snapshots and interactive localhost result/comment UI are approved for PostgreSQL first, then local directories, sharing rendering and run rules. WebSockets, source editing, remote onboarding, and general allocation still need bounded approval.
+- Standalone execution/export and whole-run database import are approved. Imports must exactly match any valid commit readable in the target project's Git repository; they never advance acceptance or replace closed database runs. Offline snapshots and interactive localhost result/comment UI are approved for PostgreSQL first, then local directories, sharing rendering and run rules. WebSockets, source editing, remote onboarding, and publication automation still need bounded approval. Follow the roadmap for the approved allocation boundary.
 
 ## Implementation discipline
 
@@ -23,7 +23,7 @@
 - Preserve Markdown bytes and unrelated content. Never normalize a whole connected document to edit one case.
 - Validate only the configured managed directory. Separate discovery from parsing/global checks; subsets still need unchanged identity context.
 - Preserve starting catalogs. Use the same run-row lock for result writes and closure; retain the latest result and require explicit revision-checked overwrite.
-- Prioritize a useful shared-run loop before allocation/providers. Preserve future source-editing requirements without implementing distant milestones.
+- Follow the roadmap's current priorities. Preserve future source-editing requirements without implementing distant milestones.
 - Never automatically force-push or rewrite Git history.
 
 ## Environment
@@ -37,5 +37,5 @@
 
 - Keep decisions in their owning documents and link elsewhere. History stays in Git; do not add a separate decision register, milestones/workflow file, or ADR directory.
 - Setup belongs in `docs/development.md`; command/wire contracts in `docs/cli.md`; Markdown syntax in `docs/markdown-format.md`.
-- The managed directory is `cases/`. Read its README before editing. Include only implemented behavior, mix instructions with checklists, and leave new identities unassigned until allocation exists. Initial IDs 1–46 were an approved one-time bootstrap.
+- The managed directory is `cases/`. Read its README before editing. Include only implemented behavior and mix instructions with checklists. Preserve assigned IDs; use the explicit allocation workflow for new identities. Initial IDs 1–46 were an approved one-time bootstrap.
 - Parser fixtures stay in `tests/fixtures/`, outside the managed directory. Do not copy feature inventories into agent instructions or the catalog README.

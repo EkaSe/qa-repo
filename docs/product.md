@@ -2,7 +2,7 @@
 
 qar is a lightweight execution layer for Git-based test documentation. Teams keep ordinary Markdown and their existing Git workflow; qar adds shared runs with combined results from humans, automation, and AI agents. The initial audience is a technically proficient QA engineer or SDET in a small or medium team; this is a product hypothesis, not validated demand.
 
-These rules are agreed direction. See the [roadmap](roadmap.md) for implementation status. Prioritize useful shared runs before allocation and Git-provider automation.
+These rules are agreed direction. See the [roadmap](roadmap.md) for implementation status and priorities.
 
 ## Repository and cases
 
@@ -29,12 +29,16 @@ Local configuration, service connection, and run readiness are distinct states. 
 The selected integration style fits existing commits, reviews, and protected branches:
 
 1. Edit checklists, preserving existing IDs and allowing placeholders for new cases.
-2. A future explicit formatter-like `fix` assigns missing IDs with minimal source edits.
+2. Explicit formatter-like `fix` assigns missing IDs with minimal source edits.
 3. Commit/push normally. Required read-only publish checks validate the exact proposed state, complete IDs, uniqueness, and configured identity policy.
 4. Existing repository controls govern merge to the configured published branch (`main`/`master`, for example). No intake branch or extra manual publication ceremony is required.
 5. qar validates that published commit and advances accepted catalog/hash together. Invalid content retains the previous accepted catalog and exposes the discrepancy.
 
-An existing ID on an edited case is expected, not a duplicate against its own predecessor. Current-catalog duplicates are always invalid. Numeric allocation is online by default, with explicit offline backup and no silent fallback. Offline allocation cannot guarantee conflict avoidance across branches. Allocation/reservations, safe file writes, historical/reuse checks, and publication automation are not implemented.
+An existing ID on an edited case is expected, not a duplicate against its own predecessor. Current-catalog duplicates are always invalid. Numeric allocation defaults to online; a repository can declare offline as its default in tracked `qar.toml`. Explicit `--offline` or `--online` overrides that setting. There is no silent fallback on service failure. Offline allocation cannot guarantee conflict avoidance across independent clones or with concurrent online allocation. Historical/reuse-policy enforcement and publication automation are not implemented.
+
+Allocated numbers remain consumed even if the response is lost or writing Markdown fails. Gaps are allowed; automatic allocation never recycles them. This does not prohibit explicitly reusing a retired ID under the configured reuse policy.
+
+Allocation advances above the persisted counter, working-catalog IDs, and current accepted-catalog IDs when available. It does not scan Git history: deleted historical IDs predating counter use are not retroactively protected. Offline and online counters are separate; switching modes does not synchronize them. Fix validates the full managed catalog and preserves existing IDs; it does not commit, push, or advance acceptance.
 
 Dedicated-QA-repository automation may simplify formatting/merge later; formatter-like integration is the first workflow.
 

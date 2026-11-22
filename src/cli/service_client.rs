@@ -88,27 +88,7 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
     if !matches!(format, "human" | "json") {
         return Err("Format must be human or json".into());
     }
-    let environment =
-        std::env::var("QAR_SERVICE_URL").unwrap_or_else(|_| "http://127.0.0.1:8080".into());
-    let mut base =
-        Url::parse(service.unwrap_or(&environment)).map_err(|_| "Invalid service URL")?;
-    let ip: IpAddr = base
-        .host_str()
-        .unwrap_or("")
-        .trim_matches(['[', ']'])
-        .parse()
-        .map_err(|_| "Service URL must use a numeric loopback IP")?;
-    if base.scheme() != "http"
-        || !ip.is_loopback()
-        || !base.username().is_empty()
-        || base.password().is_some()
-        || base.query().is_some()
-        || base.fragment().is_some()
-        || base.path() != "/"
-    {
-        return Err("Service URL must be a loopback HTTP origin without credentials, path, query, or fragment".into());
-    }
-    base.set_path("/");
+    let base = service_url(service)?;
     let id =
         |value: &str| Uuid::parse_str(value).map_err(|_| "Expected a project/run UUID".to_owned());
     let (method, path, body, creating) = match positional.as_slice() {
@@ -303,7 +283,32 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
     })
 }
 
-async fn send(
+pub(super) fn service_url(service: Option<&str>) -> Result<Url, String> {
+    let environment =
+        std::env::var("QAR_SERVICE_URL").unwrap_or_else(|_| "http://127.0.0.1:8080".into());
+    let mut base =
+        Url::parse(service.unwrap_or(&environment)).map_err(|_| "Invalid service URL")?;
+    let ip: IpAddr = base
+        .host_str()
+        .unwrap_or("")
+        .trim_matches(['[', ']'])
+        .parse()
+        .map_err(|_| "Service URL must use a numeric loopback IP")?;
+    if base.scheme() != "http"
+        || !ip.is_loopback()
+        || !base.username().is_empty()
+        || base.password().is_some()
+        || base.query().is_some()
+        || base.fragment().is_some()
+        || base.path() != "/"
+    {
+        return Err("Service URL must be a loopback HTTP origin without credentials, path, query, or fragment".into());
+    }
+    base.set_path("/");
+    Ok(base)
+}
+
+pub(super) async fn send(
     client: &Client,
     base: &Url,
     method: Method,

@@ -1,0 +1,428 @@
+//! Monotonic decimal allocation and guarded, source-preserving working-file edits.
+use std::{
+    cmp::Ordering,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+use crate::{
+    AllocationMode, Catalog, Identity, ValidationMode, directory,
+    portable::{Error, error},
+};
+use serde::{Deserialize, Serialize};
+
+pub const MAX_ALLOCATION: u32 = 100_000;
+
+pub(crate) fn valid_counter(value: &str) -> bool {
+    value == "0" || crate::identity::valid_id(value)
+}
+
+pub(crate) fn compare(left: &str, right: &str) -> Ordering {
+    left.len().cmp(&right.len()).then_with(|| left.cmp(right))
+}
+
+pub(crate) fn maximum(left: &str, right: &str) -> String {
+    if compare(left, right).is_lt() {
+        right
+    } else {
+        left
+    }
+    .to_owned()
+}
+
+fn increment(value: &str) -> String {
+    let mut bytes = value.as_bytes().to_vec();
+    for digit in bytes.iter_mut().rev() {
+        if *digit < b'9' {
+            *digit += 1;
+            return String::from_utf8(bytes).expect("decimal ASCII");
+        }
+        *digit = b'0';
+    }
+    bytes.insert(0, b'1');
+    String::from_utf8(bytes).expect("decimal ASCII")
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Allocation {
+    pub first: String,
+    pub last: String,
+    pub count: u32,
+}
+
+impl Allocation {
+    pub fn above(floor: &str, count: u32) -> Result<Self, Error> {
+        if !valid_counter(floor) || !(1..=MAX_ALLOCATION).contains(&count) {
+            return Err(error(
+                "invalid_allocation",
+                "Expected a canonical nonnegative decimal floor and count 1..=100000",
+            ));
+        }
+        let first = increment(floor);
+        let mut last = first.clone();
+        for _ in 1..count {
+            last = increment(&last);
+        }
+        Ok(Self { first, last, count })
+    }
+}
+
+pub(crate) fn catalog_floor(catalog: &Catalog) -> String {
+    catalog
+        .documents
+        .iter()
+        .flat_map(|d| &d.parsed.cases)
+        .fold("0".to_owned(), |floor, case| match &case.identity {
+            Identity::Assigned(id) => maximum(&floor, id),
+            _ => floor,
+        })
+}
+
+fn io_error(cause: std::io::Error) -> Error {
+    error("allocation_io", cause.to_string())
+}
+fn changed() -> Error {
+    error(
+        "source_changed",
+        "Catalog or configuration changed; inspect the files and run fix again",
+    )
+}
+
+fn regular(path: &Path) -> Result<fs::Metadata, Error> {
+    let metadata =
+        crate::filesystem::inspect(path).map_err(|e| error("unsafe_path", e.to_string()))?;
+    if !metadata.is_file() {
+        return Err(error("unsafe_path", "Expected a regular file"));
+    }
+    Ok(metadata)
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Counter {
+    version: u32,
+    last_id: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FixReport {
+    pub mode: AllocationMode,
+    pub assigned: u32,
+    pub changed_files: Vec<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allocation: Option<Allocation>,
+}
+
+/// Holds the shared clone's advisory lock across reading, allocation, and edits.
+/// Non-cooperating editors are detected by byte comparisons, not an OS-wide CAS.
+pub struct FixSession {
+    root: PathBuf,
+    common: PathBuf,
+    managed: PathBuf,
+    config_source: Vec<u8>,
+    mode: AllocationMode,
+    catalog: Catalog,
+    count: u32,
+    _lock: directory::LockGuard,
+}
+
+impl FixSession {
+    pub fn open(start: &Path) -> Result<Self, Error> {
+        let root = crate::local_workflow::checkout(start)?;
+        let root = directory::directory(&root, false)?;
+        let common = crate::git::local_repository(&root, "qar-allocation-discovery")
+            .map_err(|e| error("git_read_failed", e.to_string()))?;
+        let common = directory::directory(&common, false)?;
+        let held = directory::lock(&common.join("qar-allocation.lock"))?;
+        crate::read_repository_config(&root)
+            .map_err(|e| error("invalid_configuration", e.to_string()))?
+            .ok_or_else(|| error("not_initialized", "Run qar init before qar fix"))?;
+        let config_source = fs::read(root.join("qar.toml")).map_err(io_error)?;
+        // Parse the exact bytes retained for subsequent change detection.
+        let config = crate::RepositoryConfig::parse(
+            std::str::from_utf8(&config_source)
+                .map_err(|_| error("invalid_configuration", "qar.toml must be UTF-8"))?,
+        )
+        .map_err(|e| error("invalid_configuration", e.to_string()))?;
+        let managed = config.managed_directory().to_owned();
+        let catalog = crate::read_catalog(&root, &managed)
+            .map_err(|e| error("catalog_read_failed", e.to_string()))?;
+        if !catalog.diagnostics.is_empty() {
+            return Err(error(
+                "invalid_catalog",
+                "Catalog has blocking diagnostics; run qar validate before fix",
+            ));
+        }
+        let count = catalog
+            .documents
+            .iter()
+            .flat_map(|d| &d.parsed.cases)
+            .filter(|case| case.identity == Identity::Unassigned)
+            .count();
+        if count > MAX_ALLOCATION as usize {
+            return Err(error(
+                "allocation_too_large",
+                "A fix supports at most 100000 unassigned cases",
+            ));
+        }
+        let session = Self {
+            root,
+            common,
+            managed,
+            config_source,
+            mode: config.allocation_mode(),
+            catalog,
+            count: count as u32,
+            _lock: held,
+        };
+        session.check_sources()?;
+        if session.count > 0 {
+            let provisional = Allocation::above(&session.floor(), session.count)?;
+            session.edited_catalog(&provisional)?;
+        }
+        Ok(session)
+    }
+
+    pub fn mode(&self) -> AllocationMode {
+        self.mode
+    }
+    pub fn count(&self) -> u32 {
+        self.count
+    }
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+    pub fn floor(&self) -> String {
+        catalog_floor(&self.catalog)
+    }
+
+    fn check_sources(&self) -> Result<(), Error> {
+        regular(&self.root.join("qar.toml"))?;
+        if fs::read(self.root.join("qar.toml")).map_err(io_error)? != self.config_source {
+            return Err(changed());
+        }
+        let current = crate::read_catalog(&self.root, &self.managed)
+            .map_err(|e| error("catalog_read_failed", e.to_string()))?;
+        if current.documents.len() != self.catalog.documents.len()
+            || current
+                .documents
+                .iter()
+                .zip(&self.catalog.documents)
+                .any(|(now, before)| now.path != before.path || now.source != before.source)
+        {
+            return Err(changed());
+        }
+        Ok(())
+    }
+
+    pub fn allocate_offline(&self) -> Result<Option<Allocation>, Error> {
+        if self.count == 0 {
+            return Ok(None);
+        }
+        self.check_sources()?;
+        let path = self.common.join("qar-allocation.json");
+        let mut floor = self.floor();
+        match fs::symlink_metadata(&path) {
+            Ok(_) => {
+                regular(&path)?;
+                let counter: Counter = serde_json::from_slice(&fs::read(&path).map_err(io_error)?)
+                    .map_err(|_| {
+                        error(
+                            "invalid_counter",
+                            "Offline allocation counter is invalid; do not reset it blindly",
+                        )
+                    })?;
+                if counter.version != 1 || !valid_counter(&counter.last_id) {
+                    return Err(error(
+                        "invalid_counter",
+                        "Unsupported or invalid offline allocation counter",
+                    ));
+                }
+                floor = maximum(&floor, &counter.last_id);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(io_error(e)),
+        }
+        if let Some(accepted) = directory::acceptance(&self.root)? {
+            let mut source =
+                crate::read_configured_git_catalog(&self.root, None, &accepted.commit_id)
+                    .map_err(|e| error("git_read_failed", e.to_string()))?;
+            source.catalog.validate(ValidationMode::Publish);
+            if !source.catalog.diagnostics.is_empty() {
+                return Err(error(
+                    "invalid_accepted_catalog",
+                    "Saved accepted commit no longer passes publish validation",
+                ));
+            }
+            floor = maximum(&floor, &catalog_floor(&source.catalog));
+        }
+        let allocation = Allocation::above(&floor, self.count)?;
+        let counter = Counter {
+            version: 1,
+            last_id: allocation.last.clone(),
+        };
+        let bytes = serde_json::to_vec_pretty(&counter)
+            .map_err(|e| error("invalid_counter", e.to_string()))?;
+        directory::atomic_file(&self.common, "qar-allocation.json", &bytes)?;
+        Ok(Some(allocation))
+    }
+
+    fn edited_catalog(&self, allocation: &Allocation) -> Result<Catalog, Error> {
+        if allocation.count != self.count
+            || !crate::identity::valid_id(&allocation.first)
+            || !crate::identity::valid_id(&allocation.last)
+            || compare(&allocation.first, &self.floor()).is_le()
+        {
+            return Err(error(
+                "invalid_allocation",
+                "Allocation does not match the current catalog",
+            ));
+        }
+        let mut next = allocation.first.clone();
+        let mut sources = Vec::new();
+        for doc in &self.catalog.documents {
+            let mut values = Vec::new();
+            for (index, case) in doc.parsed.cases.iter().enumerate() {
+                if case.identity == Identity::Unassigned {
+                    values.push((index, next.clone()));
+                    next = increment(&next);
+                }
+            }
+            let assignments: Vec<_> = values
+                .iter()
+                .map(|(index, id)| crate::AssignId {
+                    case_index: *index,
+                    id,
+                })
+                .collect();
+            let source = crate::assign_ids(&doc.source, &assignments)
+                .map_err(|e| error("edit_failed", e.to_string()))?;
+            sources.push(crate::catalog::SourceDocument {
+                path: doc.path.clone(),
+                source,
+            });
+        }
+        if next != increment(&allocation.last) {
+            return Err(error(
+                "invalid_allocation",
+                "Allocation range is inconsistent",
+            ));
+        }
+        let mut edited = crate::catalog::parse_catalog(sources);
+        edited.validate(ValidationMode::Publish);
+        if !edited.diagnostics.is_empty() {
+            return Err(error(
+                "edit_failed",
+                "Edited catalog fails publish validation",
+            ));
+        }
+        Ok(edited)
+    }
+
+    pub fn apply(
+        self,
+        mode: AllocationMode,
+        allocation: Option<Allocation>,
+    ) -> Result<FixReport, Error> {
+        let mut report = FixReport {
+            mode,
+            assigned: 0,
+            changed_files: Vec::new(),
+            allocation,
+        };
+        if self.count == 0 {
+            if report.allocation.is_some() {
+                return Err(error("invalid_allocation", "No allocation expected"));
+            }
+            self.check_sources()?;
+            return Ok(report);
+        }
+        let allocation = report
+            .allocation
+            .as_ref()
+            .ok_or_else(|| error("invalid_allocation", "Missing allocation"))?;
+        let edited = self.edited_catalog(allocation)?;
+        self.check_sources()?;
+        for (before, after) in self.catalog.documents.iter().zip(&edited.documents) {
+            if before.source == after.source {
+                continue;
+            }
+            let path = self.root.join(&self.managed).join(&before.path);
+            if let Err(cause) =
+                replace_source(&path, before.source.as_bytes(), after.source.as_bytes())
+            {
+                return Err(error(
+                    cause.code,
+                    format!(
+                        "{}: {}; already changed {:?}. Allocated IDs remain consumed; inspect files before retrying",
+                        before.path.display(),
+                        cause.message,
+                        report.changed_files
+                    ),
+                ));
+            }
+            report.changed_files.push(before.path.clone());
+        }
+        report.assigned = self.count;
+        Ok(report)
+    }
+}
+
+fn replace_source(path: &Path, expected: &[u8], bytes: &[u8]) -> Result<(), Error> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| error("unsafe_path", "Missing parent"))?;
+    directory::directory(parent, false)?;
+    let metadata = regular(path)?;
+    if fs::read(path).map_err(io_error)? != expected {
+        return Err(changed());
+    }
+    if metadata.permissions().readonly() {
+        return Err(error(
+            "readonly_source",
+            "Cannot replace a read-only source file",
+        ));
+    }
+    let temporary = parent.join(format!(".qar-{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+            .map_err(io_error)?;
+        file.write_all(bytes).map_err(io_error)?;
+        file.set_permissions(metadata.permissions())
+            .map_err(io_error)?;
+        file.sync_all().map_err(io_error)?;
+        drop(file);
+        directory::directory(parent, false)?;
+        regular(path)?;
+        if fs::read(path).map_err(io_error)? != expected {
+            return Err(changed());
+        }
+        fs::rename(&temporary, path).map_err(io_error)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn decimal_ranges_cross_machine_integer_limits_without_truncation() {
+        let range = Allocation::above("999999999999999999999999999999999999999", 2).unwrap();
+        assert_eq!(range.first, "1000000000000000000000000000000000000000");
+        assert_eq!(range.last, "1000000000000000000000000000000000000001");
+        assert_eq!(maximum("99", "100"), "100");
+        for invalid in ["", "00", "-1", "01", "1.0", "１"] {
+            assert!(Allocation::above(invalid, 1).is_err());
+        }
+        assert!(Allocation::above("0", 0).is_err());
+        assert!(Allocation::above("0", MAX_ALLOCATION + 1).is_err());
+    }
+}

@@ -99,6 +99,8 @@ async fn postgres_migrations_restart_readiness_and_shutdown_use_an_isolated_sche
         sqlx::query("INSERT INTO runs (id,project_id,starting_catalog_id) VALUES ($1,$2,$3)").bind(run).bind(project).bind(catalog).execute(&probe).await.unwrap();
         check_http_and_shutdown(&checks_url).await;
         let upgraded = qar::local_runs::read_run(&probe,project,run).await.unwrap();
+        let counter: String = sqlx::query_scalar("SELECT allocation_counter FROM projects WHERE id=$1").bind(project).fetch_one(&probe).await.unwrap();
+        assert_eq!(counter, "0");
         assert_eq!(upgraded.state,qar::RunState::Open);
         assert!(upgraded.closed_at.is_none() && upgraded.results.is_empty());
         assert_eq!(upgraded.starting_catalog_id,catalog);
@@ -117,7 +119,7 @@ async fn postgres_migrations_restart_readiness_and_shutdown_use_an_isolated_sche
         // Starting again verifies the ledger instead of reapplying the baseline.
         check_http_and_shutdown(&checks_url).await;
         let count: i64 = sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations").fetch_one(&probe).await.unwrap();
-        assert_eq!(count, 8);
+        assert_eq!(count, 9);
         local_pilot::check(&checks_url).await;
         sqlx::query("UPDATE _sqlx_migrations SET checksum = $1 WHERE version = 1")
             .bind(vec![0_u8]).execute(&probe).await.unwrap();

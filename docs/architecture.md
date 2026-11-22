@@ -57,11 +57,11 @@ Local registration keys the canonical Git common directory, so linked worktrees 
 
 ## Persistent schema
 
-Migrations 2–8 define seven application tables. Catalog/document/index rows are append-only through the API; administrative SQL is outside that guarantee.
+Migrations 2–9 define seven application tables. Catalog/document/index rows are append-only through the API; administrative SQL is outside that guarantee.
 
 | Table | Columns and constraints |
 | --- | --- |
-| `projects` | UUID `id`, unique `repository_key`, `repository_path`, `published_branch`, nullable `accepted_commit`, monotonic bigint `acceptance_revision` |
+| `projects` | UUID `id`, unique `repository_key`, `repository_path`, `published_branch`, nullable `accepted_commit`, monotonic bigint `acceptance_revision`, decimal-text `allocation_counter` (migration 9) |
 | `document_versions` | Bigint `id`, `project_id`, unique project-scoped SHA-256 `content_hash`, complete `source_bytes` (`BYTEA`) |
 | `catalogs` | UUID `id`, `project_id`, `commit_id`, committed `managed_directory`, `index_version`; unique project/commit/index version |
 | `catalog_documents` | `project_id`, `catalog_id`, unique catalog-relative `path`, `document_version_id` |
@@ -119,11 +119,16 @@ CLI clients use numeric-loopback HTTP without proxies/redirects/TLS or automatic
 
 Interactive saves reuse the existing revision/closure operations. Status shortcuts and comment blur save against the observed revision; unchanged values cause no write. Blur into a status/discard control defers to that action, and the busy guard coalesces blur/focusout events. Conflicts preserve drafts and require reading the latest result before another replacement; no automatic retry occurs after ambiguous delivery. Comment editing preserves other object fields and leaves opaque details unchanged. Unsaved drafts block file changes/refresh. UI submissions remain ID-only, and whole-run archive replacement can reset revisions, so clients must reload after imports. Local viewer shutdown drains for at most ten seconds; both servers bind loopback only.
 
+## ID allocation
+
+`allocation.rs` plans minimal edits using the existing insertion library. Migration 9 adds `projects.allocation_counter`, canonical nonnegative decimal text (IDs have no machine-integer limit). Online allocation locks the project row, verifies the checkout's Git common-directory identity, reads its exact accepted commit if present, takes the largest seed, updates the counter, and commits before returning. Acceptance uses the same project row. No reservation ledger or automatic mutation retry is needed; ambiguous failures consume gaps. Offline uses version-1 `qar-allocation.json` (`last_id`) and an advisory `qar-allocation.lock` in the Git common directory; all `fix` calls hold this lock through source replacement. Counters across independent clones/modes do not synchronize.
+
+Source replacement preflights insertions before allocating, checks the full catalog/configuration before applying, then checks each target immediately before its same-directory rename. Temporary files preserve source permissions; unchanged Markdown bytes and line endings survive. Each file is atomic, not the complete catalog: failures report already changed paths and do not roll them back. Locks coordinate qar processes; byte checks cannot prevent every race with external editors. Each fix supports at most 100000 new cases.
+
 ## Future integration boundaries
 
 - **Synchronization proposal:** fetch/poll, later webhooks; validate exact commits and conditionally advance acceptance. Duplicate/delayed work must not replace newer state. Git merge and DB acceptance are separate transactions; Git indexes must be rebuildable and metadata needs recovery beyond Git content.
 - **Live delivery proposal:** REST writes plus bounded WebSocket notifications, event revisions, and gap/reconnect resync. Event ordering differs from result revisions; coordinate publication with commits/closure.
-- **Agreed allocation direction:** persistent atomic project counter, no initial reservation ledger. Seeding/retries/gaps/offline conflicts remain in the roadmap; retired-ID reuse does not imply recycling.
 - **Remaining standalone integration:** the shared UI now runs over local directories as well as PostgreSQL; offline CLI commands still need no server. Import currently requires Git objects even for a previously stored catalog; offline verification against retained catalogs is deferred.
 - **Agreed editing direction:** immutable starting catalog, patch base initially pointing to it, and run-specific document-version overrides. Save/apply merges against the expected open-document revision. Fingerprint opening-row instruction text excluding ID, path, and offsets. Generate patches from the base; advance it only after reviewed three-way integration of base/working/new accepted source. Resolve conflicts explicitly and preserve closure. Working membership, deleted rows, and manual tested-version references remain undesigned.
 

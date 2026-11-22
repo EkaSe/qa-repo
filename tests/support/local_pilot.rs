@@ -14,6 +14,7 @@ use tokio::{
     time::{Duration, timeout},
 };
 use uuid::Uuid;
+mod allocation;
 mod live_viewer;
 mod result_lifecycle;
 mod run_import;
@@ -88,6 +89,7 @@ pub async fn check(url: &str) {
         service.serve(async { stopped.await.map_err(|_| ServiceError::SignalFailed) }),
     );
     let pool = PgPool::connect(url).await.unwrap();
+    allocation::check(&pool, &base).await;
     // CLI uses a subprocess, so HTTP continues on the async runtime worker.
     let cli_base = base.clone();
     let path = root.path().to_str().unwrap().to_owned();

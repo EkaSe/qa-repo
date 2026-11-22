@@ -25,6 +25,10 @@ Focused runs: `cargo test --locked --test runs` or `cargo test --locked --test g
 
 CI runs native Windows/Linux tests, catalog validation, and the demo; formatting/Clippy run on Linux. Permission-sensitive Unix assertions may skip for privileged users. Windows filesystem symlink assertions may skip without Developer Mode/privileges; junction checks use built-in PowerShell and remain required. Git object-mode link/submodule tests do not need filesystem symlink privileges. Do not infer hosted success from local checks.
 
+## Assigning case IDs
+
+After `qar init`, run `qar fix --offline` to assign missing IDs without PostgreSQL, then review and commit the Markdown normally. Set `allocation_mode = "offline"` in root `qar.toml` to make this the repository default. Online use requires the existing service/project registration: `qar fix --project PROJECT_UUID`. See [allocation contracts](cli.md#id-allocation) for seeding, failure handling, and offline conflicts. Automated coverage lives in `tests/allocation.rs` and the opt-in PostgreSQL suite.
+
 ## Standalone runs
 
 After installing qar and configuring identity, use `qar local start --name "Smoke test"` from a checkout. First start asks which branch to validate and confirms the exact commit; subsequent starts use saved acceptance and always create a new run. Browser launch is automatic; stop its foreground helper with Ctrl+C. `qar local list` shows saved runs and `qar local open` offers a selection. `qar local open PATH` resumes an explicit directory without the original repository. Use `--no-browser --format json` for headless helpers; scripts initialize acceptance with `--branch main --accept`. Defaults live in ignored `.qar/runs/`; export elsewhere deliberately before committing archives to Git.

@@ -5,11 +5,12 @@ use std::ops::Range;
 
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
+pub mod allocation;
 mod catalog;
 mod config;
 pub use config::{
-    ConfigError, InitResult, RepositoryConfig, find_repository_root, init_repository,
-    read_repository_config,
+    AllocationMode, ConfigError, InitResult, RepositoryConfig, find_repository_root,
+    init_repository, read_repository_config,
 };
 mod editing;
 mod filesystem;
