@@ -6,6 +6,8 @@ use qar::{
     viewer::live::LocalViewer,
 };
 use serde_json::{Value, json};
+#[path = "support/live_socket.rs"]
+mod live_socket;
 
 fn fixture() -> Bundle {
     let documents = [
@@ -45,6 +47,132 @@ fn token(html: &str) -> String {
         .next()
         .unwrap()
         .into()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn local_cli_updates_two_viewers_without_loading_other_documents() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("run");
+    let bundle = fixture();
+    directory::save(&path, &bundle, ExpectedTarget::Absent).unwrap();
+    let identity = root.path().join("identity.toml");
+    std::fs::write(
+        &identity,
+        "version=1\n[user]\nname='Agent'\nemail='agent@example.invalid'\nkind='agent'\n",
+    )
+    .unwrap();
+    let server = LocalViewer::start(path.clone(), "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let url = server.url();
+    let origin = reqwest::Url::parse(&url)
+        .unwrap()
+        .origin()
+        .ascii_serialization();
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(server.serve(async {
+        let _ = stopped.await;
+    }));
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let html = client.get(&url).send().await.unwrap().text().await.unwrap();
+    let secret = token(&html);
+    let mut a = live_socket::connect(&url, &origin, &secret).await;
+    let mut b = live_socket::connect(&url, &origin, &secret).await;
+    assert_eq!(
+        live_socket::rejected(&url, &origin, "wrong-token").await,
+        403
+    );
+    assert_eq!(
+        live_socket::rejected(&url, "http://attacker.invalid", &secret).await,
+        403
+    );
+    let run_path = path.clone();
+    let output = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_qar"))
+            .args(["local", "result", "record"])
+            .arg(run_path)
+            .args(["2", "--status", "failed"])
+            .env("QAR_CONFIG_FILE", identity)
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    live_socket::hint(&mut a).await;
+    live_socket::hint(&mut b).await;
+    // No Markdown source is needed for live metadata, even for the active file.
+    for doc in &bundle.manifest.documents {
+        std::fs::remove_file(path.join("documents").join(format!("{}.md", doc.hash))).unwrap();
+    }
+    let active = bundle
+        .manifest
+        .documents
+        .iter()
+        .position(|d| d.path == "one.md")
+        .unwrap();
+    let metadata: Value = client
+        .get(format!("{url}/updates?document={active}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(metadata["counts"], json!([0, 1, 0, 0, 1]));
+    assert_eq!(metadata["results"], json!([]));
+    assert!(metadata.get("documents").is_none());
+    let other = bundle
+        .manifest
+        .documents
+        .iter()
+        .position(|d| d.path == "nested/two.md")
+        .unwrap();
+    let metadata: Value = client
+        .get(format!("{url}/updates?document={other}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(metadata["results"].as_array().unwrap().len(), 1);
+    assert_eq!(metadata["results"][0]["case_id"], "2");
+    a.close(None).await.unwrap();
+    let mut reconnected = live_socket::connect(&url, &origin, &secret).await;
+    // Closing validates full archives; restore sources before the normal CLI operation.
+    for doc in &bundle.manifest.documents {
+        std::fs::write(
+            path.join("documents").join(format!("{}.md", doc.hash)),
+            &bundle.sources[&doc.hash],
+        )
+        .unwrap();
+    }
+    let run_path = path.clone();
+    tokio::task::spawn_blocking(move || directory::close(&run_path).unwrap())
+        .await
+        .unwrap();
+    live_socket::hint(&mut reconnected).await;
+    let metadata: Value = client
+        .get(format!("{url}/updates"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(metadata["closed"], true);
+    assert_eq!(metadata["results"], json!([]));
+    stop.send(()).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

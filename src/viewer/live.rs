@@ -21,17 +21,21 @@ use sqlx::PgPool;
 use std::{future::IntoFuture, net::SocketAddr, path::PathBuf, time::Duration};
 use uuid::Uuid;
 
+mod delivery;
+use delivery::{events, updates};
+
 #[derive(Clone)]
 enum Backend {
     Postgres(PgPool),
     Directory(PathBuf),
 }
 #[derive(Clone)]
-struct Ui {
+pub(super) struct Ui {
     backend: Backend,
     origin: String,
     token: String,
     identity_file: Option<PathBuf>,
+    events: crate::live_events::Feed,
 }
 fn origin(address: SocketAddr) -> String {
     reqwest::Url::parse(&format!("http://{address}"))
@@ -241,6 +245,8 @@ fn routes(ui: Ui) -> Router {
         .route("/ui/{project}/{run}/state", get(state))
         .route("/ui/{project}/{run}/document/{index}", get(document))
         .route("/ui/{project}/{run}/case/{id}", get(case).post(save))
+        .route("/ui/{project}/{run}/updates", get(updates))
+        .route("/ui/{project}/{run}/events", get(events))
         .route_layer(middleware::from_fn_with_state(ui.clone(), guard))
         .with_state(ui)
 }
@@ -248,12 +254,14 @@ pub(crate) fn service_router(
     pool: PgPool,
     address: SocketAddr,
     identity_file: Option<PathBuf>,
+    events: crate::live_events::Feed,
 ) -> Router {
     routes(Ui {
         backend: Backend::Postgres(pool),
         origin: origin(address),
         token: Uuid::new_v4().to_string(),
         identity_file,
+        events,
     })
 }
 
@@ -306,7 +314,15 @@ async fn workspace(
 ) -> Result<Html<String>, ApiError> {
     let header = ui.header(&project, run).await?;
     let base = format!("/ui/{project}/{run}");
-    Ok(Html(super::workspace(&header, &base, Some(&ui.token))))
+    Ok(Html(
+        super::workspace(&header, &base, Some(&ui.token)).replace(
+            "connect-src 'self';",
+            &format!(
+                "connect-src 'self' {};",
+                ui.origin.replacen("http:", "ws:", 1)
+            ),
+        ),
+    ))
 }
 async fn state(
     State(ui): State<Ui>,
@@ -514,6 +530,7 @@ impl LocalViewer {
         Ok(Self {
             listener,
             ui: Ui {
+                events: crate::live_events::Feed::directory(path.clone()),
                 backend: Backend::Directory(path),
                 origin,
                 token: Uuid::new_v4().to_string(),
@@ -534,18 +551,23 @@ impl LocalViewer {
         shutdown: impl std::future::Future<Output = ()> + Send + 'static,
     ) -> Result<(), String> {
         let (sent, mut received) = tokio::sync::oneshot::channel();
+        let events = self.ui.events.clone();
+        let stopping = events.clone();
         let server = axum::serve(self.listener, routes(self.ui))
-            .with_graceful_shutdown(async {
+            .with_graceful_shutdown(async move {
                 shutdown.await;
+                stopping.shutdown();
                 let _ = sent.send(());
             })
             .into_future();
         tokio::pin!(server);
-        tokio::select! {
+        let result = tokio::select! {
             result=&mut server=>result.map_err(|e|e.to_string()),
             _=&mut received=>tokio::time::timeout(Duration::from_secs(10),&mut server).await
                 .map_err(|_|"Viewer shutdown exceeded 10 seconds".to_owned())?.map_err(|e|e.to_string()),
-        }
+        };
+        events.shutdown();
+        result
     }
 }
 pub fn run_directory(path: PathBuf) -> Result<(), String> {

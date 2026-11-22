@@ -23,7 +23,9 @@ cargo clippy --locked --all-targets --all-features -- -D warnings
 
 Focused runs: `cargo test --locked --test runs` or `cargo test --locked --test git`. Parser fixtures are extensible Markdown/expected pairs under `tests/fixtures/checklists/` and `identity/`, and source/ID/expected triples under `editing/`; each directory has a README.txt. Fixtures repeat with CRLF. `tests/runs.rs` covers domain invariants; `tests/git.rs` covers temporary local repositories and a local bare clone, without hosting accounts/network.
 
-CI runs native Windows/Linux tests, catalog validation, and the demo; formatting/Clippy run on Linux. Permission-sensitive Unix assertions may skip for privileged users. Windows filesystem symlink assertions may skip without Developer Mode/privileges; junction checks use built-in PowerShell and remain required. Git object-mode link/submodule tests do not need filesystem symlink privileges. Do not infer hosted success from local checks.
+CI runs native Windows/Linux tests, catalog validation, and the demo; formatting/Clippy and the three viewer-control scripts run on Linux with Node 24. Node is test-only, with no npm packages or frontend build. Permission-sensitive Unix assertions may skip for privileged users. Windows filesystem symlink assertions may skip without Developer Mode/privileges; junction checks use built-in PowerShell and remain required. Git object-mode link/submodule tests do not need filesystem symlink privileges. Do not infer hosted success from local checks.
+
+To try live updates, open the same run URL in two browser windows and record a result through the UI or the corresponding CLI result command. Both viewers update their current-file annotations and overall bar without reloading Markdown. Local directory updates are detected about once per second. Reload after restarting the service/helper because its request token changes. Focused checks: `cargo test --locked --test live_viewer`, the opt-in PostgreSQL suite, and `node tests/viewer_live_shell.cjs` / `node tests/viewer_live_ui.cjs`.
 
 ## Assigning case IDs
 

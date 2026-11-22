@@ -3,6 +3,7 @@ let requestNumber = 0;
 // getRandomValues also works in sandboxed opaque-origin frames.
 const requestPrefix = [...crypto.getRandomValues(new Uint8Array(16))].map(value => value.toString(16).padStart(2,'0')).join('');
 let runClosed = false;
+let sourceReplaced = false;
 const editors = [...document.querySelectorAll('.result-editor')].map(row => {
   const find = selector => row.querySelector(selector);
   return {row,id:row.dataset.id,saved:JSON.parse(row.dataset.result),status:find('.edit-status'),comment:find('.edit-comment'),pass:find('.pass-result'),fail:find('.fail-result'),review:find('.review-result'),panel:find('.review-panel'),message:find('.editor-message'),busy:false,uncertain:false};
@@ -21,7 +22,7 @@ function dirty(editor) { return editor.busy || editor.draftStatus !== (editor.sa
 function notifyDrafts() { window.parent.postMessage({type:'qar-dirty',dirty:editors.some(dirty)}, '*'); }
 function enable(editor) {
   const unsafe = editor.saved && !Number.isSafeInteger(editor.saved.revision);
-  const disabled = runClosed || editor.busy || unsafe;
+  const disabled = runClosed || sourceReplaced || editor.busy || unsafe;
   editor.status.disabled = !!disabled; editor.comment.disabled = !!disabled || !editableDetails(editor.saved);
   editor.pass.disabled = !!disabled; editor.fail.disabled = !!disabled;
   editor.review.disabled = editor.busy;
@@ -62,7 +63,7 @@ function details(editor, base) {
   return editor.comment.value ? {comment:editor.comment.value} : null;
 }
 async function save(editor, base = editor.saved, reviewed = false) {
-  if (runClosed || editor.busy || (editor.uncertain && !reviewed)) return;
+  if (runClosed || sourceReplaced || editor.busy || (editor.uncertain && !reviewed)) return;
   if (!editor.draftStatus) { editor.message.textContent = 'Choose a status first.'; return; }
   if (base && !Number.isSafeInteger(base.revision)) { editor.message.textContent = 'Use the CLI for this revision.'; return; }
   editor.busy = true; editor.message.textContent = 'Saving…'; enable(editor); notifyDrafts();
@@ -73,7 +74,7 @@ async function save(editor, base = editor.saved, reviewed = false) {
     editor.uncertain = true; editor.review.hidden = false;
     if (error.code === 'run_closed') runClosed = true;
     editor.message.textContent = `${error.message || 'Save failed.'} Draft kept. Review latest.`;
-  } finally { editor.busy = false; for (const item of editors) enable(item); notifyDrafts(); }
+  } finally { editor.busy = false; for (const item of editors) enable(item); notifyDrafts(); window.parent.postMessage({type:'qar-sync'}, '*'); }
 }
 for (const editor of editors) {
   apply(editor,editor.saved);
@@ -119,9 +120,33 @@ window.addEventListener('message',event => {
   if (event.source !== window.parent || !event.data) return;
   const data = event.data;
   if (data.type === 'qar-run-state') { runClosed = data.closed === true; for (const editor of editors) enable(editor); }
+  if (data.type === 'qar-live') {
+    const state = data.state;
+    if (!state || !Array.isArray(state.results)) return;
+    const hash = document.querySelector('.document-workspace')?.dataset.sourceHash;
+    if (hash && hash !== state.document_hash) {
+      sourceReplaced = true;
+      for (const editor of editors) { editor.message.textContent = 'Local source was replaced. Draft kept; reload the workspace.'; enable(editor); }
+      return;
+    }
+    runClosed = state.closed === true;
+    const current = new Map(state.results.map(result => [result.case_id, result]));
+    for (const editor of editors) {
+      const latest = current.get(editor.id) ?? null;
+      if (!editor.busy && JSON.stringify(latest) !== JSON.stringify(editor.saved)) {
+        if (dirty(editor) || editor.uncertain) {
+          editor.uncertain = true; editor.review.hidden = false; editor.panel.hidden = true;
+          editor.message.textContent = 'Updated elsewhere. Draft kept. Review latest.';
+        } else { apply(editor, latest); editor.message.textContent = 'Updated elsewhere'; }
+      }
+      enable(editor);
+    }
+    notifyDrafts();
+  }
   if (data.type === 'qar-reply') {
     const promise = pending.get(data.request); if (!promise) return;
     pending.delete(data.request); clearTimeout(promise.timeout);
     if (data.error) promise.reject(data.error); else promise.resolve(data.value);
   }
 });
+window.parent.postMessage({type:'qar-live-ready'}, '*');

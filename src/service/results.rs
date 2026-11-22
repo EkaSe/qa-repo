@@ -216,6 +216,9 @@ async fn write(
         sqlx::query("INSERT INTO run_results (run_id,catalog_id,case_id,status,details,revision,attribution) VALUES ($1,$2,$3,$4,$5::json,$6,$7::json)")
             .bind(run).bind(catalog).bind(case).bind(status.as_str()).bind(serialized).bind(revision).bind(&author).execute(&mut *tx).await.map_err(storage)?;
     }
+    crate::live_events::notify(&mut tx, project, run)
+        .await
+        .map_err(storage)?;
     tx.commit().await.map_err(storage)?;
     Ok(StoredResult {
         case_id: case.into(),
@@ -233,6 +236,9 @@ pub async fn close(pool: &PgPool, project: Uuid, run: Uuid) -> Result<StoredRun,
     sqlx::query("UPDATE runs SET closed_at=clock_timestamp() WHERE id=$1")
         .bind(run)
         .execute(&mut *tx)
+        .await
+        .map_err(storage)?;
+    crate::live_events::notify(&mut tx, project, run)
         .await
         .map_err(storage)?;
     tx.commit().await.map_err(storage)?;

@@ -26,6 +26,7 @@ pub use git::{
 };
 pub mod directory;
 mod identity;
+mod live_events;
 pub mod local_identity;
 pub mod local_workflow;
 pub mod portable;

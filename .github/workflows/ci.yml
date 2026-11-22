@@ -47,6 +47,15 @@ jobs:
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - run: cargo +stable fmt --check
       - run: cargo +stable clippy --locked --all-targets --all-features -- -D warnings
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check viewer controls and live synchronization
+        run: |
+          node tests/viewer_ui.cjs
+          node tests/viewer_live_ui.cjs
+          node tests/viewer_live_shell.cjs
 
   postgres:
     name: PostgreSQL integration

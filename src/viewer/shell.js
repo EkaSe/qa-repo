@@ -29,6 +29,7 @@ for (const link of links) {
     }
     if (link.getAttribute('aria-current') === 'page') return;
     select(link);
+    if (typeof onFileSelected === 'function') onFileSelected();
     // Navigate one frame instead of keeping hidden documents in memory.
     pane.src = link.href;
   });

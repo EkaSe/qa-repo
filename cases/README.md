@@ -30,6 +30,7 @@ Run `cargo run --locked -- validate` or `cargo run --locked -- validate --format
 - [Catalog discovery and validation](catalog/loading.md)
 - [Local Git reads](catalog/git-reading.md)
 - [In-memory runs/results](runs/model.md)
+- [Live run updates](runs/live-updates.md)
 - [Validation CLI](cli/validation.md)
 - [Initialization and configuration](cli/initialization.md)
 - [Local service foundation](service/foundation.md)

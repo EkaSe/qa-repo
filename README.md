@@ -10,7 +10,7 @@ Test cases are ordinary Markdown files in a user-owned Git repository. qar inter
 
 ## Project status
 
-Today qar validates checklists from working files or Git commits and supports persistent runs/results through its localhost PostgreSQL service or standalone Git-friendly directories. Local start/list/open commands create and resume named runs with browser launch. The browser UI records statuses/comments for either backend, with manual refresh; read-only HTML exports remain available. Local writes automatically attach configured, self-declared authorship. Results are ID-only, with executed wording unknown. ID allocation supports online project counters and explicit offline use. WebSockets, remote synchronization, publication automation, and source editing remain planned. See the [roadmap](docs/roadmap.md) for scope.
+Today qar validates checklists from working files or Git commits and supports persistent runs/results through its localhost PostgreSQL service or standalone Git-friendly directories. Local start/list/open commands create and resume named runs with browser launch. The browser UI records statuses/comments for either backend, with live WebSocket updates for browser and CLI writes; read-only HTML exports remain available. Local writes automatically attach configured, self-declared authorship. Results are ID-only, with executed wording unknown. ID allocation supports online project counters and explicit offline use. Remote synchronization, publication automation, and source editing remain planned. See the [roadmap](docs/roadmap.md) for scope.
 
 This repository's [test catalog](cases/README.md) is `cases/`, configured by root `qar.toml`.
 

@@ -19,7 +19,7 @@ function setup(saved) {
   const parent={postMessage(message){messages.push(message);}};
   const window=element({parent});
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/viewer/live_document.js'),'utf8'),{
-    document:{querySelectorAll(){return [row]},createElement(){return element()}},window,
+    document:{querySelector(){return {dataset:{sourceHash:'fixture'}}},querySelectorAll(){return [row]},createElement(){return element()}},window,
     crypto:{getRandomValues(values){values.fill(1);return values;}},setTimeout(){return 1},clearTimeout(){},
   });
   function latest(type){return messages.filter(message=>message.type===type).slice(-1)[0];}
@@ -130,5 +130,33 @@ async function main(){
     assert.equal(unsafe.controls['fail-result'].disabled,true);unsafe.controls['fail-result'].listeners.click();assert.equal(unsafe.latest('qar-save'),undefined);
   }
   console.log('Passed: opaque details survive status edits; closed runs and unsafe revisions cannot write');
+  {
+    const ui=setup({case_id:'123',status:'passed',details:'Old',revision:1});
+    const live=result=>ui.window.listeners.message({source:ui.parent,data:{type:'qar-live',state:{closed:false,document_hash:'fixture',results:[result]}}});
+    live({case_id:'123',status:'failed',details:'Remote',revision:2});
+    assert.equal(ui.controls['edit-status'].value,'failed'); assert.equal(ui.controls['edit-comment'].value,'Remote');
+    assert.equal(ui.latest('qar-save'),undefined);
+    ui.controls['edit-comment'].value='My draft';ui.controls['edit-comment'].listeners.input();
+    live({case_id:'123',status:'passed',details:'Another writer',revision:3});
+    assert.equal(ui.controls['edit-comment'].value,'My draft');assert.equal(ui.controls['review-result'].hidden,false);
+    ui.controls['pass-result'].listeners.click();assert.equal(ui.latest('qar-save'),undefined);
+    ui.controls['review-result'].listeners.click();
+    ui.reply(ui.latest('qar-review'),{closed:false,result:{case_id:'123',status:'passed',details:'Another writer',revision:3}});await tick();
+    ui.controls['replace-draft'].onclick();
+    assert.equal(ui.latest('qar-save').payload.expected_revision,3);assert.equal(ui.latest('qar-save').payload.details,'My draft');
+  }
+  console.log('Passed: live updates refresh clean rows and preserve conflicting drafts until explicit review');
+  {
+    const ui=setup({case_id:'123',status:'passed',details:'Old',revision:1});
+    ui.controls['edit-comment'].value='Draft';
+    ui.window.listeners.message({source:ui.parent,data:{type:'qar-live',state:{closed:true,document_hash:'fixture',results:[]}}});
+    assert.equal(ui.controls['edit-comment'].value,'Draft');assert.equal(ui.controls['pass-result'].disabled,true);
+    const changed=setup(null);
+    changed.window.listeners.message({source:changed.parent,data:{type:'qar-live',state:{closed:false,document_hash:'different',results:[]}}});
+    changed.controls['pass-result'].listeners.click();assert.equal(changed.latest('qar-save'),undefined);
+    assert.equal(changed.controls['edit-comment'].disabled,true);
+  }
+  console.log('Passed: live closure and local source replacement disable writes without discarding drafts');
+
 }
 main().catch(error=>{console.error(error);process.exitCode=1});

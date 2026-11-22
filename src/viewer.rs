@@ -252,7 +252,13 @@ pub(crate) fn workspace(m: &Header, assets: &str, token: Option<&str>) -> String
     } else {
         body.push_str("<p class=\"empty\">No documents in this run.</p>");
     }
-    body.push_str("</main><footer class=\"status-bar\"><span>Execution version unknown</span><span id=\"viewer-message\" role=\"status\">Manual refresh · no live updates</span></footer></div>");
+    body.push_str("</main><footer class=\"status-bar\"><span>Execution version unknown</span><span id=\"viewer-message\" role=\"status\">");
+    body.push_str(if token.is_some() {
+        "Connecting live updates…"
+    } else {
+        "Read-only snapshot"
+    });
+    body.push_str("</span></footer></div>");
     let script = if token.is_some() {
         format!(
             "{}\n{}",
@@ -275,7 +281,8 @@ pub(crate) fn workspace(m: &Header, assets: &str, token: Option<&str>) -> String
 pub(crate) fn document_page(bundle: &Bundle, index: usize, interactive: bool) -> String {
     let document = &bundle.manifest.documents[index];
     let mut body = format!(
-        "<div class=\"document-workspace hide-ids\"><div class=\"column-headings\"><span class=\"id-heading\">ID<button class=\"resize-handle\" data-column=\"id\" role=\"separator\" aria-label=\"Resize ID column\" aria-orientation=\"vertical\"></button></span><span>Status<button class=\"resize-handle\" data-column=\"status\" role=\"separator\" aria-label=\"Resize status column\" aria-orientation=\"vertical\"></button></span><span>Markdown · {}<button class=\"resize-handle\" data-column=\"comment\" role=\"separator\" aria-label=\"Resize comment column\" aria-orientation=\"vertical\"></button></span><div class=\"comment-heading\">Comment<details class=\"column-menu\"><summary aria-label=\"Column options\" title=\"Column options\">⚙</summary><div class=\"menu-popover\"><label><input type=\"checkbox\" id=\"show-ids\"> Show IDs</label></div></details></div></div><div class=\"document-grid\"><div class=\"column-rule id-rule\"></div><div class=\"column-rule status-rule\"></div><div class=\"column-rule comment-rule\"></div><article class=\"markdown\" aria-label=\"{}\">",
+        "<div class=\"document-workspace hide-ids\" data-source-hash=\"{}\"><div class=\"column-headings\"><span class=\"id-heading\">ID<button class=\"resize-handle\" data-column=\"id\" role=\"separator\" aria-label=\"Resize ID column\" aria-orientation=\"vertical\"></button></span><span>Status<button class=\"resize-handle\" data-column=\"status\" role=\"separator\" aria-label=\"Resize status column\" aria-orientation=\"vertical\"></button></span><span>Markdown · {}<button class=\"resize-handle\" data-column=\"comment\" role=\"separator\" aria-label=\"Resize comment column\" aria-orientation=\"vertical\"></button></span><div class=\"comment-heading\">Comment<details class=\"column-menu\"><summary aria-label=\"Column options\" title=\"Column options\">⚙</summary><div class=\"menu-popover\"><label><input type=\"checkbox\" id=\"show-ids\"> Show IDs</label></div></details></div></div><div class=\"document-grid\"><div class=\"column-rule id-rule\"></div><div class=\"column-rule status-rule\"></div><div class=\"column-rule comment-rule\"></div><article class=\"markdown\" aria-label=\"{}\">",
+        escaped(&document.hash),
         escaped(&document.path),
         escaped(&document.path)
     );

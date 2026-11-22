@@ -534,16 +534,21 @@ impl LocalService {
         shutdown: impl Future<Output = Result<(), ServiceError>> + Send + 'static,
     ) -> Result<(), ServiceError> {
         let (sent, mut received) = oneshot::channel();
+        let events = crate::live_events::Feed::postgres(&self.pool);
+        let stopping = events.clone();
         let app = router(self.pool.clone())
             .merge(crate::viewer::live::service_router(
                 self.pool.clone(),
                 self.local_address()?,
                 self.identity_file.clone(),
+                events.clone(),
             ))
             .layer(Extension(IdentityFile(self.identity_file.clone())));
         let server = axum::serve(self.listener, app)
             .with_graceful_shutdown(async move {
-                let _ = sent.send(shutdown.await);
+                let result = shutdown.await;
+                stopping.shutdown();
+                let _ = sent.send(result);
             })
             .into_future();
         tokio::pin!(server);
@@ -559,6 +564,7 @@ impl LocalService {
                 signal.unwrap_or(Err(ServiceError::SignalFailed)).and(drained)
             }
         };
+        events.shutdown();
         let closed = timeout(CONNECT_TIMEOUT, self.pool.close())
             .await
             .map_err(|_| ServiceError::ShutdownTimedOut);
