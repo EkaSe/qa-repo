@@ -11,12 +11,17 @@ use sqlx::PgPool;
 use std::fs;
 use uuid::Uuid;
 
-fn request(archive: &Bundle, revision: Option<&str>, expected: Option<&str>) -> ImportRequest {
+fn request(archive: &Bundle, revision: Option<&str>) -> ImportRequest {
     ImportRequest {
         archive: archive.clone(),
         revision: revision.map(str::to_owned),
-        expected_destination: expected.map(str::to_owned),
     }
+}
+async fn fingerprint(pool: &PgPool, project: Uuid, run: Uuid) -> String {
+    Bundle::try_from(&local_runs::read_run(pool, project, run).await.unwrap())
+        .unwrap()
+        .fingerprint()
+        .unwrap()
 }
 
 pub async fn check(pool: &PgPool, base: &str) {
@@ -71,12 +76,12 @@ pub async fn check(pool: &PgPool, base: &str) {
     .await
     .unwrap();
     assert!(project.accepted_commit.is_none());
-    // Any valid commit is eligible without publication/acceptance.
-    let first = run_import::import(pool, project.id, request(&archive, None, None))
+    let first = run_import::import(pool, project.id, request(&archive, None))
         .await
         .unwrap();
-    assert!(first.changed);
-    let saved = local_runs::read_run(pool, project.id, archive.manifest.id)
+    assert_ne!(first.id, archive.manifest.id);
+    assert_eq!(first.source_run_id, archive.manifest.id);
+    let saved = local_runs::read_run(pool, project.id, first.id)
         .await
         .unwrap();
     assert_eq!(saved.state, RunState::Open);
@@ -84,81 +89,69 @@ pub async fn check(pool: &PgPool, base: &str) {
     assert_eq!(saved.results[0].status, ResultStatus::NotRun);
     assert_eq!(saved.results[0].revision, 1);
     assert_eq!(
-        saved.results[0].attribution,
-        archive.manifest.results[0].attribution
-    );
-    assert_eq!(
         saved.results[0].details,
         archive.manifest.results[0].details
     );
     assert_eq!(
-        Bundle::try_from(&saved).unwrap().fingerprint().unwrap(),
-        archive.fingerprint().unwrap()
+        saved.results[0].attribution,
+        archive.manifest.results[0].attribution
     );
-    assert!(
-        !run_import::import(pool, project.id, request(&archive, None, None))
-            .await
-            .unwrap()
-            .changed
+    let mut expected = archive.clone();
+    expected.manifest.id = first.id;
+    let original_fingerprint = expected.fingerprint().unwrap();
+    assert_eq!(
+        fingerprint(pool, project.id, first.id).await,
+        original_fingerprint
     );
-    assert!(
-        local_runs::project(pool, project.id)
-            .await
-            .unwrap()
-            .accepted_commit
-            .is_none()
-    );
+    assert_eq!(first.fingerprint, original_fingerprint);
+    let again = run_import::import(pool, project.id, request(&archive, None))
+        .await
+        .unwrap();
+    assert_ne!(again.id, first.id);
+    assert_ne!(again.id, archive.manifest.id);
 
-    // CLI preview/confirmation: refusal changes nothing, exact confirmation
-    // replaces all results instead of merging them.
-    let out = tempfile::tempdir().unwrap();
-    let path = out.path().join("archive");
+    // Even an archive carrying an existing database ID creates an independent run.
+    archive.manifest.id = first.id;
     archive
         .write_result("2", ResultStatus::Skipped, None, None)
         .unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let path = out.path().join("archive");
     directory::save(&path, &archive, ExpectedTarget::Absent).unwrap();
     let cli_base = base.to_owned();
     let id = project.id.to_string();
     let dir = path.to_str().unwrap().to_owned();
-    let rejected =
-        tokio::task::spawn_blocking(move || super::cli(&cli_base, &["run", "import", &id, &dir]))
-            .await
-            .unwrap();
-    assert!(!rejected.status.success());
-    assert!(String::from_utf8_lossy(&rejected.stderr).contains("confirmation_required"));
+    let uploaded = tokio::task::spawn_blocking(move || {
+        super::cli_json(&cli_base, &["run", "import", &id, &dir])
+    })
+    .await
+    .unwrap();
+    let uploaded_id: Uuid = uploaded["id"].as_str().unwrap().parse().unwrap();
+    assert_ne!(uploaded_id, first.id);
+    assert_eq!(uploaded["source_run_id"], first.id.to_string());
     assert_eq!(
-        local_runs::read_run(pool, project.id, archive.manifest.id)
+        local_runs::read_run(pool, project.id, uploaded_id)
             .await
             .unwrap()
             .results
             .len(),
-        1
+        2
     );
-    let preview = run_import::preview(pool, project.id, request(&archive, None, None))
+    assert_eq!(
+        fingerprint(pool, project.id, first.id).await,
+        original_fingerprint
+    );
+    assert_eq!(directory::read(&path).unwrap().manifest.id, first.id);
+    // Legacy replacement requests are rejected, never silently reinterpreted.
+    let response = reqwest::Client::new()
+        .post(format!("{base}/api/projects/{}/runs/import", project.id))
+        .json(&json!({"archive":archive,"expected_destination":original_fingerprint}))
+        .send()
         .await
         .unwrap();
-    let fingerprint = preview.destination_fingerprint.unwrap();
-    let cli_base = base.to_owned();
-    let id = project.id.to_string();
-    let dir = path.to_str().unwrap().to_owned();
-    let accepted = tokio::task::spawn_blocking(move || {
-        super::cli_json(
-            &cli_base,
-            &[
-                "run",
-                "import",
-                &id,
-                &dir,
-                "--confirm-replace",
-                &fingerprint,
-            ],
-        )
-    })
-    .await
-    .unwrap();
-    assert_eq!(accepted["changed"], true);
+    assert_eq!(response.status(), 400);
 
-    // Advancing source verification to B does not rewrite the local artifact.
+    // Verification may use a later valid commit, without changing local bytes or acceptance.
     super::git(root, &["checkout", "-b", "edits"]);
     fs::write(root.join("cases/context.md"), "New context\n").unwrap();
     let b = super::commit(root);
@@ -166,67 +159,40 @@ pub async fn check(pool: &PgPool, base: &str) {
         AcceptedCatalog::from_published(qar::read_configured_git_catalog(root, None, &b).unwrap())
             .unwrap();
     let mut advanced = Bundle::from_accepted(&source, "cases").unwrap();
-    advanced.manifest.id = archive.manifest.id;
-    advanced.manifest.created_at = archive.manifest.created_at.clone();
+    advanced.manifest.id = first.id;
     advanced.manifest.commit_id = a.clone();
     advanced.manifest.results = archive.manifest.results.clone();
     advanced.manifest.name = archive.manifest.name.clone();
-    advanced.manifest.format_version = archive.manifest.format_version;
-    // A cannot explain these bytes; the rejected import stores nothing.
+    advanced.manifest.format_version = 3;
     assert_eq!(
-        run_import::import(pool, project.id, request(&advanced, None, None))
+        run_import::import(pool, project.id, request(&advanced, None))
             .await
             .unwrap_err()
             .code,
         "source_mismatch"
     );
-    let preview = run_import::preview(pool, project.id, request(&advanced, Some("edits"), None))
+    let preview = run_import::preview(pool, project.id, request(&advanced, Some("edits")))
         .await
         .unwrap();
     assert_eq!(preview.commit_id, b);
-    let expected = preview.destination_fingerprint.unwrap();
-    // An intervening result update invalidates the reviewed fingerprint.
-    persistent_results::overwrite(
+    assert_eq!(preview.source_run_id, first.id);
+    let created = run_import::import(
         pool,
         project.id,
-        archive.manifest.id,
-        "1",
-        qar::persistent_results::OverwriteResult {
-            status: ResultStatus::Failed,
-            details: None,
-            expected_revision: 1,
-        },
+        request(&advanced, Some(&preview.commit_id)),
     )
     .await
     .unwrap();
-    assert_eq!(
-        run_import::import(
-            pool,
-            project.id,
-            request(&advanced, Some(&b), Some(&expected))
-        )
-        .await
-        .unwrap_err()
-        .code,
-        "destination_changed"
-    );
-    let preview = run_import::preview(pool, project.id, request(&advanced, Some(&b), None))
-        .await
-        .unwrap();
-    let expected = preview.destination_fingerprint.unwrap();
-    run_import::import(
-        pool,
-        project.id,
-        request(&advanced, Some(&b), Some(&expected)),
-    )
-    .await
-    .unwrap();
-    let saved = local_runs::read_run(pool, project.id, archive.manifest.id)
+    let saved = local_runs::read_run(pool, project.id, created.id)
         .await
         .unwrap();
     assert_eq!(saved.commit_id, b);
     assert_eq!(saved.origin_commit_id.as_deref(), Some(a.as_str()));
     assert_eq!(advanced.manifest.commit_id, a);
+    assert_eq!(
+        fingerprint(pool, project.id, first.id).await,
+        original_fingerprint
+    );
     assert!(
         local_runs::project(pool, project.id)
             .await
@@ -234,126 +200,101 @@ pub async fn check(pool: &PgPool, base: &str) {
             .accepted_commit
             .is_none()
     );
-    let exported = Bundle::try_from(&saved).unwrap();
-    assert!(
-        !run_import::import(pool, project.id, request(&exported, None, None))
-            .await
-            .unwrap()
-            .changed
-    );
 
-    // Failed replacement rolls back even after deleting old results/updating source.
-    let mut incoming = exported.clone();
+    // A failed result insertion rolls back the new run, leaving old runs intact.
+    let mut incoming = Bundle::try_from(&saved).unwrap();
     incoming.manifest.results.clear();
     incoming
         .write_result("2", ResultStatus::Blocked, None, None)
         .unwrap();
-    sqlx::query("ALTER TABLE run_results ADD CONSTRAINT reject_import_fixture CHECK (status <> 'blocked') NOT VALID").execute(pool).await.unwrap();
-    assert_eq!(
-        run_import::import(
-            pool,
-            project.id,
-            request(&incoming, None, Some(&exported.fingerprint().unwrap()))
-        )
+    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM runs WHERE project_id=$1")
+        .bind(project.id)
+        .fetch_one(pool)
         .await
-        .unwrap_err()
-        .code,
-        "storage_failed"
-    );
-    assert_eq!(
-        Bundle::try_from(
-            &local_runs::read_run(pool, project.id, archive.manifest.id)
-                .await
-                .unwrap()
-        )
-        .unwrap()
-        .fingerprint()
-        .unwrap(),
-        exported.fingerprint().unwrap()
-    );
+        .unwrap();
+    sqlx::query("ALTER TABLE run_results ADD CONSTRAINT reject_import_fixture CHECK (status <> 'blocked') NOT VALID").execute(pool).await.unwrap();
+    let rejected = run_import::import(pool, project.id, request(&incoming, None))
+        .await
+        .unwrap_err();
     sqlx::query("ALTER TABLE run_results DROP CONSTRAINT reject_import_fixture")
         .execute(pool)
         .await
         .unwrap();
+    assert_eq!(rejected.code, "storage_failed");
+    let after: i64 = sqlx::query_scalar("SELECT count(*) FROM runs WHERE project_id=$1")
+        .bind(project.id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(before, after);
+    assert_eq!(
+        fingerprint(pool, project.id, first.id).await,
+        original_fingerprint
+    );
 
-    // Invalid committed catalog, uncommitted differences, unknown result IDs,
-    // and IDs owned by another project cannot be imported.
+    // Closure and uploads do not operate on the same run, even with the same source ID.
+    let (closing, copying) = tokio::join!(
+        persistent_results::close(pool, project.id, first.id),
+        run_import::import(pool, project.id, request(&archive, None))
+    );
+    let closed = closing.unwrap();
+    let copied = copying.unwrap();
+    assert_ne!(closed.id, copied.id);
+    assert_eq!(
+        local_runs::read_run(pool, project.id, copied.id)
+            .await
+            .unwrap()
+            .state,
+        RunState::Open
+    );
+    let closed_archive = Bundle::try_from(&closed).unwrap();
+    let closed_fingerprint = closed_archive.fingerprint().unwrap();
+    let closed_copy = run_import::import(pool, project.id, request(&closed_archive, None))
+        .await
+        .unwrap();
+    assert_ne!(closed_copy.id, closed.id);
+    assert_eq!(
+        local_runs::read_run(pool, project.id, closed_copy.id)
+            .await
+            .unwrap()
+            .state,
+        RunState::Closed
+    );
+    assert_eq!(
+        fingerprint(pool, project.id, closed.id).await,
+        closed_fingerprint
+    );
+
+    // Concurrent uploads never become replacement attempts.
+    let (one, two) = tokio::join!(
+        run_import::import(pool, project.id, request(&archive, None)),
+        run_import::import(pool, project.id, request(&archive, None))
+    );
+    assert_ne!(one.unwrap().id, two.unwrap().id);
     fs::write(root.join("cases/context.md"), "- [ ] Missing ID\n").unwrap();
     let invalid = super::commit(root);
     assert_eq!(
-        run_import::import(pool, project.id, request(&exported, Some(&invalid), None))
+        run_import::import(pool, project.id, request(&archive, Some(&invalid)))
             .await
             .unwrap_err()
             .code,
         "invalid_catalog"
     );
-    let mut unknown = exported.clone();
+    let mut unknown = archive.clone();
     unknown.manifest.results[0].case_id = "999".into();
     assert_eq!(
-        run_import::import(pool, project.id, request(&unknown, None, None))
+        run_import::import(pool, project.id, request(&unknown, None))
             .await
             .unwrap_err()
             .code,
         "invalid_archive"
     );
-    let other = Uuid::new_v4();
-    sqlx::query("INSERT INTO projects (id,repository_key,repository_path,published_branch) SELECT $1,$2,repository_path,published_branch FROM projects WHERE id=$3")
-        .bind(other).bind(format!("import-isolation-{other}")).bind(project.id).execute(pool).await.unwrap();
+    let missing = Uuid::new_v4();
     assert_eq!(
-        run_import::import(pool, other, request(&exported, None, None))
+        run_import::import(pool, missing, request(&archive, None))
             .await
             .unwrap_err()
             .code,
-        "run_project_conflict"
-    );
-
-    // Closure and replacement share the same lock. Neither path can reopen a
-    // closed run, including a confirmed import of an older open archive.
-    let expected = exported.fingerprint().unwrap();
-    let (closing, replacing) = tokio::join!(
-        persistent_results::close(pool, project.id, archive.manifest.id),
-        run_import::import(pool, project.id, request(&incoming, None, Some(&expected)))
-    );
-    closing.unwrap();
-    if let Err(error) = replacing {
-        assert_eq!(error.code, "run_closed");
-    }
-    let closed = local_runs::read_run(pool, project.id, archive.manifest.id)
-        .await
-        .unwrap();
-    let closed_archive = Bundle::try_from(&closed).unwrap();
-    assert_eq!(
-        run_import::import(
-            pool,
-            project.id,
-            request(
-                &exported,
-                None,
-                Some(&closed_archive.fingerprint().unwrap())
-            )
-        )
-        .await
-        .unwrap_err()
-        .code,
-        "run_closed"
-    );
-    assert!(
-        !run_import::import(pool, project.id, request(&closed_archive, None, None))
-            .await
-            .unwrap()
-            .changed
-    );
-    // Closed archives may create new runs; immutability protects destinations.
-    let mut new_closed = closed_archive.clone();
-    new_closed.manifest.id = Uuid::new_v4();
-    run_import::import(pool, project.id, request(&new_closed, None, None))
-        .await
-        .unwrap();
-    assert_eq!(
-        local_runs::read_run(pool, project.id, new_closed.manifest.id)
-            .await
-            .unwrap()
-            .state,
-        RunState::Closed
+        "not_found"
     );
 }

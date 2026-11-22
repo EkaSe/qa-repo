@@ -13,7 +13,7 @@ pub const HELP: &str = "Local pilot commands:
   qar run list PROJECT_ID [--limit 20] [--before RUN_ID] [--service URL] [--format human|json]
   qar run export PROJECT_ID RUN_ID --out DIR [--confirm-replace DESTINATION_FINGERPRINT]
   qar run view PROJECT_ID RUN_ID [--out FILE.html]
-  qar run import PROJECT_ID DIR [--revision COMMIT] [--confirm-replace DESTINATION_FINGERPRINT]
+  qar run import PROJECT_ID DIR [--revision COMMIT]
   qar result record PROJECT_ID RUN_ID CASE_ID --status passed|failed|skipped|blocked|not_run [--details-file PATH]
   qar result overwrite PROJECT_ID RUN_ID CASE_ID --expected-revision N --status STATUS [--details-file PATH]
   qar run close PROJECT_ID RUN_ID
@@ -33,7 +33,6 @@ struct Request {
     creating: Option<Uuid>,
     export: Option<(std::path::PathBuf, Option<String>)>,
     importing: bool,
-    confirmed: Option<String>,
     viewing: bool,
 }
 
@@ -176,12 +175,15 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
             }
         }
         ["run", "import", project, directory] => {
+            if confirmed.is_some() {
+                return Err("--confirm-replace applies only to export; database imports always create new runs".into());
+            }
             let archive = qar::directory::read(std::path::Path::new(directory))
                 .map_err(|cause| cause.to_string())?;
             (
                 Method::POST,
                 format!("api/projects/{}/runs/import", id(project)?),
-                json!({"archive":archive,"revision":revision,"expected_destination":null}),
+                json!({"archive":archive,"revision":revision}),
                 None,
             )
         }
@@ -261,9 +263,9 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
     let export = if matches!(positional.as_slice(), ["run", "export" | "view", _, _]) {
         out.map(|path| (std::path::PathBuf::from(path), confirmed.map(str::to_owned)))
     } else {
-        if out.is_some() || (confirmed.is_some() && !importing) {
+        if out.is_some() || confirmed.is_some() {
             return Err(
-                "--out applies only to export/view; --confirm-replace applies only to export/import"
+                "--out applies only to export/view; --confirm-replace applies only to export"
                     .into(),
             );
         }
@@ -278,7 +280,6 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
         creating,
         export,
         importing,
-        confirmed: confirmed.map(str::to_owned),
         viewing,
     })
 }
@@ -362,21 +363,9 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
             let preview = send(&client,&request.base,Method::POST,&format!("{}/preview",request.path),&body).await?;
             let preview:qar::run_import::ImportPreview=serde_json::from_value(preview).map_err(|_| "Invalid import preview")?;
             // Pin the verification to the commit resolved during preview, even
-            // if the user supplied a branch that moves while confirmation waits.
+            // if the user supplied a branch that moves between requests.
             body["revision"] = json!(preview.commit_id);
-            if !preview.identical {
-                match preview.destination_fingerprint.as_deref() {
-                    Some(fingerprint) => {
-                        if preview.destination_state == Some(qar::RunState::Closed) {
-                            return Err("run_closed: Closed database runs cannot be replaced".into());
-                        }
-                        super::transfer::confirm(preview.id,&request.path,fingerprint,request.confirmed.as_deref())?;
-                    }
-                    None if request.confirmed.is_some() => return Err("destination_changed: Previously reviewed destination is absent".into()),
-                    None => (),
-                }
-            }
-            body["expected_destination"] = json!(preview.destination_fingerprint);
+
         }
         let value = send(&client,&request.base,request.method,&request.path,&body).await?;
         if request.viewing && request.export.is_none() {
@@ -432,6 +421,25 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn database_import_rejects_replacement_before_reading_an_archive() {
+        let args: Vec<_> = [
+            "run",
+            "import",
+            "00000000-0000-4000-8000-000000000001",
+            "missing-directory",
+            "--confirm-replace",
+            "old-fingerprint",
+            "--service",
+            "http://127.0.0.1:8080",
+        ]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+        assert!(
+            matches!(parse(&args), Err(error) if error.contains("database imports always create new runs"))
+        );
+    }
     #[test]
     fn listing_rejects_unbounded_or_misplaced_pagination_options() {
         let project = "00000000-0000-4000-8000-000000000001";
