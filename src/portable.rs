@@ -74,7 +74,7 @@ pub(crate) fn add_source(
     }
     Ok(digest)
 }
-fn timestamp(value: &str) -> Result<(), Error> {
+pub(crate) fn timestamp(value: &str) -> Result<(), Error> {
     let parsed = DateTime::parse_from_rfc3339(value)
         .map_err(|_| invalid("Timestamp must be RFC3339 UTC"))?;
     if parsed.offset().local_minus_utc() != 0 {
@@ -125,6 +125,8 @@ pub struct ResultRecord {
     pub details: Option<Value>,
     pub revision: u64,
     pub execution_version: ExecutionVersion,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribution: Option<crate::local_identity::Attribution>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -154,7 +156,10 @@ impl Manifest {
     /// Check the index without reading document bodies. Full publish/source
     /// validation remains the responsibility of Bundle::validate.
     pub(crate) fn validate_metadata(&self) -> Result<(), Error> {
-        if self.format_version != 1 || self.index_version != 1 || !path(&self.managed_directory) {
+        if !matches!(self.format_version, 1 | 2)
+            || self.index_version != 1
+            || !path(&self.managed_directory)
+        {
             return Err(invalid("Unsupported manifest or managed directory"));
         }
         for id in std::iter::once(&self.commit_id).chain(self.origin_commit_id.iter()) {
@@ -192,6 +197,12 @@ impl Manifest {
         }
         let mut results = BTreeSet::new();
         for result in &self.results {
+            if let Some(attribution) = &result.attribution {
+                if self.format_version < 2 {
+                    return Err(invalid("Attribution requires archive version 2"));
+                }
+                attribution.validate()?;
+            }
             if !ids.contains(result.case_id.as_str())
                 || !results.insert(result.case_id.as_str())
                 || result.revision == 0
@@ -269,7 +280,7 @@ impl Bundle {
     pub fn validate(&self) -> Result<(), Error> {
         self.manifest.validate_metadata()?;
         let m = &self.manifest;
-        if m.format_version != 1 || m.index_version != 1 {
+        if !matches!(m.format_version, 1 | 2) || m.index_version != 1 {
             return Err(invalid("Unsupported archive/index version"));
         }
         if !path(&m.managed_directory) {
@@ -375,6 +386,11 @@ impl Bundle {
     pub fn fingerprint(&self) -> Result<String, Error> {
         self.validate()?;
         let mut manifest = self.manifest.clone();
+        manifest.format_version = if manifest.results.iter().any(|r| r.attribution.is_some()) {
+            2
+        } else {
+            1
+        };
         manifest.documents.sort_by(|a, b| a.path.cmp(&b.path));
         manifest.cases.sort_by(|a, b| a.id.cmp(&b.id));
         manifest.results.sort_by(|a, b| a.case_id.cmp(&b.case_id));
@@ -390,7 +406,21 @@ impl Bundle {
         details: Option<Value>,
         expected: Option<u64>,
     ) -> Result<ResultRecord, Error> {
+        self.write_result_attributed(id, status, details, expected, None)
+    }
+
+    pub fn write_result_attributed(
+        &mut self,
+        id: &str,
+        status: ResultStatus,
+        details: Option<Value>,
+        expected: Option<u64>,
+        attribution: Option<crate::local_identity::Attribution>,
+    ) -> Result<ResultRecord, Error> {
         self.validate()?;
+        if let Some(value) = &attribution {
+            value.validate()?;
+        }
         crate::result_policy::writable(
             self.state(),
             self.manifest.cases.iter().any(|case| case.id == id),
@@ -412,7 +442,11 @@ impl Bundle {
             details,
             revision,
             execution_version: ExecutionVersion::Unknown,
+            attribution,
         };
+        if value.attribution.is_some() {
+            self.manifest.format_version = 2;
+        }
         self.manifest.results.retain(|result| result.case_id != id);
         self.manifest.results.push(value.clone());
         self.manifest

@@ -237,8 +237,15 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
                 .transpose()?;
             no_options(&options)?;
             result_output(
-                &directory::write_result(Path::new(dir), id, status, details, expected)
-                    .map_err(|cause| cause.to_string())?,
+                &directory::write_result_attributed(
+                    Path::new(dir),
+                    id,
+                    status,
+                    details,
+                    expected,
+                    Some(qar::local_identity::for_write().map_err(|cause| cause.to_string())?),
+                )
+                .map_err(|cause| cause.to_string())?,
             )
         }
         _ => Err(HELP.into()),

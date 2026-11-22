@@ -234,9 +234,9 @@ pub async fn import(
         }
     }
     for result in &m.results {
-        sqlx::query("INSERT INTO run_results (run_id,catalog_id,case_id,status,details,revision) VALUES ($1,$2,$3,$4,$5::json,$6)")
+        sqlx::query("INSERT INTO run_results (run_id,catalog_id,case_id,status,details,revision,attribution) VALUES ($1,$2,$3,$4,$5::json,$6,$7::json)")
             .bind(m.id).bind(source).bind(&result.case_id).bind(result.status.as_str())
-            .bind(result.details.as_ref().map(serde_json::Value::to_string)).bind(result.revision as i64)
+            .bind(result.details.as_ref().map(serde_json::Value::to_string)).bind(result.revision as i64).bind(result.attribution.as_ref().map(serde_json::to_string).transpose().map_err(|_|invalid())?)
             .execute(&mut *tx).await.map_err(storage)?;
     }
     tx.commit().await.map_err(storage)?;

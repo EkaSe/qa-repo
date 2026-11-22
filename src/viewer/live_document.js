@@ -30,7 +30,9 @@ function enable(editor) {
   const notRun = !editor.draftStatus || editor.draftStatus === 'not_run';
   editor.row.dataset.status = notRun ? 'not-run' : editor.draftStatus;
   editor.status.value = notRun ? '' : editor.draftStatus;
-  editor.status.title = editor.draftStatus ? 'Change status' : 'Other statuses';
+  const author = editor.saved?.attribution;
+  const attribution = author ? `Last updated by ${author.writer.name} <${author.writer.email}> · ${author.writer.kind} · ${author.updated_at} · self-declared` : 'Author unknown';
+  editor.status.title = `${editor.draftStatus ? 'Change status' : 'Other statuses'}\n${attribution}`;
   editor.status.setAttribute('aria-label',`Status for case ${editor.id}: ${editor.draftStatus || 'Not run'}`);
   for (const option of editor.status.options) {
     if (['passed','failed'].includes(option.value)) option.hidden = notRun;

@@ -15,7 +15,7 @@ use std::{
 use self::catalogs::{self as local_runs, ApiError, Project, RegisterProject, StoredRun};
 use self::results::{self as persistent_results, OverwriteResult, RecordResult, StoredResult};
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{
         Path, Query, Request, State,
         rejection::{JsonRejection, QueryRejection},
@@ -189,6 +189,13 @@ pub fn migrator() -> Migrator {
             "not run status".into(),
             MigrationType::Simple,
             include_str!("../migrations/0006_not_run_status.sql").into_sql_str(),
+            false,
+        ),
+        Migration::new(
+            7,
+            "result attribution".into(),
+            MigrationType::Simple,
+            include_str!("../migrations/0007_result_attribution.sql").into_sql_str(),
             false,
         ),
     ])
@@ -406,33 +413,48 @@ async fn readiness(State(pool): State<PgPool>) -> (StatusCode, Json<Value>) {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct IdentityFile(pub Option<std::path::PathBuf>);
+
+pub(crate) fn local_attribution(
+    path: Option<&std::path::Path>,
+) -> Result<Option<crate::local_identity::Attribution>, ApiError> {
+    crate::local_identity::for_write_from(path)
+        .map(Some)
+        .map_err(persistent_results::identity_error)
+}
+
 async fn record_result(
     State(pool): State<PgPool>,
+    identity: Option<Extension<IdentityFile>>,
     Path((project, run, case)): Path<(String, String, String)>,
     request: Result<Json<RecordResult>, JsonRejection>,
 ) -> Result<(StatusCode, Json<StoredResult>), ApiError> {
-    let result = persistent_results::record(
+    let result = persistent_results::record_attributed(
         &pool,
         identifier(&project)?,
         identifier(&run)?,
         &case,
         body(request)?,
+        local_attribution(identity.as_ref().and_then(|i| i.0.0.as_deref()))?,
     )
     .await?;
     Ok((StatusCode::CREATED, Json(result)))
 }
 async fn overwrite_result(
     State(pool): State<PgPool>,
+    identity: Option<Extension<IdentityFile>>,
     Path((project, run, case)): Path<(String, String, String)>,
     request: Result<Json<OverwriteResult>, JsonRejection>,
 ) -> Result<Json<StoredResult>, ApiError> {
     Ok(Json(
-        persistent_results::overwrite(
+        persistent_results::overwrite_attributed(
             &pool,
             identifier(&project)?,
             identifier(&run)?,
             &case,
             body(request)?,
+            local_attribution(identity.as_ref().and_then(|i| i.0.0.as_deref()))?,
         )
         .await?,
     ))
@@ -451,6 +473,7 @@ async fn close_run(
 pub struct LocalService {
     listener: TcpListener,
     pool: PgPool,
+    identity_file: Option<std::path::PathBuf>,
 }
 
 impl LocalService {
@@ -460,7 +483,17 @@ impl LocalService {
             .await
             .map_err(|_| ServiceError::BindFailed)?;
         let pool = connect_and_migrate(&config).await?;
-        Ok(Self { listener, pool })
+        Ok(Self {
+            listener,
+            pool,
+            identity_file: None,
+        })
+    }
+
+    /// Explicit per-process configuration, useful to embedders and isolated tests.
+    pub fn with_identity_file(mut self, path: std::path::PathBuf) -> Self {
+        self.identity_file = Some(path);
+        self
     }
 
     pub fn local_address(&self) -> Result<SocketAddr, ServiceError> {
@@ -476,10 +509,13 @@ impl LocalService {
         shutdown: impl Future<Output = Result<(), ServiceError>> + Send + 'static,
     ) -> Result<(), ServiceError> {
         let (sent, mut received) = oneshot::channel();
-        let app = router(self.pool.clone()).merge(crate::viewer::live::service_router(
-            self.pool.clone(),
-            self.local_address()?,
-        ));
+        let app = router(self.pool.clone())
+            .merge(crate::viewer::live::service_router(
+                self.pool.clone(),
+                self.local_address()?,
+                self.identity_file.clone(),
+            ))
+            .layer(Extension(IdentityFile(self.identity_file.clone())));
         let server = axum::serve(self.listener, app)
             .with_graceful_shutdown(async move {
                 let _ = sent.send(shutdown.await);

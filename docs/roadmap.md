@@ -37,6 +37,10 @@ The shared-run MVP still needs live delivery and remote access/onboarding. Alloc
 
 Portable transfer uses whole-run replacement with no merging. Run-specific source changes remain excluded from database import. Local/service UI now share rendering, transport handlers, and client scripts; each backend owns persistence/concurrency.
 
+Local attribution is implemented: user configuration, required identity for new CLI/browser writes, last-writer/timestamp snapshots, nullable PostgreSQL metadata, and portable v2 with v1 reads. Shared-service actors, authenticated importer tracking, Git-provider login, and tokens remain proposals. VS Code must not require users to start a separate service; helper-process versus embedded-library integration remains a proposal.
+
+Agreed [local workflow](product.md#local-run-workflow--planned), not implemented: start always creates a new run; names, default ignored storage, listing, open/resume, browser launch, and closure/export convenience come next. VS Code integration follows those operations; source editing/merging remains separate future scope. Proposed command contracts are in [CLI](cli.md#planned-local-convenience-commands--not-implemented).
+
 1. **Live protocol:** event revisions differ from result revisions; define delivery/recovery before implementation.
 2. **Editing/manual tested versions:** define row-text normalization, document revisions, working membership, and references to wording tested. Preserve result/closure locking.
 3. **Registration beyond the pilot:** define remote matching/aliases, relocation, service discovery/local associations, and configuration compatibility. Separate clones must converge without equating forks.

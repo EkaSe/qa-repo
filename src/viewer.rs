@@ -14,6 +14,16 @@ fn escaped(text: &str) -> String {
 }
 
 fn annotation(case: &Case, result: Option<&ResultRecord>) -> String {
+    let author = result.and_then(|r| r.attribution.as_ref()).map_or_else(
+        || "Author unknown".to_owned(),
+        |a| {
+            format!(
+                "Last updated by {} <{}> · {:?} · {} · self-declared",
+                a.writer.name, a.writer.email, a.writer.kind, a.updated_at
+            )
+        },
+    );
+    let author = escaped(&author);
     let (status, label) = result.map_or(("not-run", "Not run"), |r| match r.status {
         crate::ResultStatus::NotRun => ("not-run", "Not run"),
         crate::ResultStatus::Passed => ("passed", "Passed"),
@@ -33,7 +43,7 @@ fn annotation(case: &Case, result: Option<&ResultRecord>) -> String {
     });
     let full = details.map_or(String::new(), serde_json::Value::to_string);
     format!(
-        "<div class=\"annotation-row\" data-for=\"case-{}\"><a class=\"case-id\" href=\"#case-{}\" aria-label=\"Case {}\">{}</a><span class=\"status-cell\" tabindex=\"0\"><span class=\"badge {status}\">{label}</span></span><span class=\"comment-cell\" tabindex=\"0\" title=\"{}\">{}</span></div>",
+        "<div class=\"annotation-row\" data-for=\"case-{}\"><a class=\"case-id\" href=\"#case-{}\" aria-label=\"Case {}\">{}</a><span class=\"status-cell\" tabindex=\"0\" title=\"{author}\"><span class=\"badge {status}\">{label}</span></span><span class=\"comment-cell\" tabindex=\"0\" title=\"{}\">{}</span></div>",
         case.id,
         case.id,
         case.id,

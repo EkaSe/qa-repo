@@ -66,7 +66,7 @@ fn regular_if_present(path: &Path) -> Result<bool, Error> {
     }
 }
 
-struct LockGuard(File);
+pub(crate) struct LockGuard(File);
 
 impl Drop for LockGuard {
     fn drop(&mut self) {
@@ -78,7 +78,7 @@ impl Drop for LockGuard {
     }
 }
 
-fn lock(path: &Path) -> Result<LockGuard, Error> {
+pub(crate) fn lock(path: &Path) -> Result<LockGuard, Error> {
     regular_if_present(path)?;
     let file = OpenOptions::new()
         .read(true)
@@ -97,7 +97,7 @@ fn lock(path: &Path) -> Result<LockGuard, Error> {
     }
 }
 
-fn atomic_file(root: &Path, name: &str, bytes: &[u8]) -> Result<(), Error> {
+pub(crate) fn atomic_file(root: &Path, name: &str, bytes: &[u8]) -> Result<(), Error> {
     let target = root.join(name);
     regular_if_present(&target)?;
     let temporary = root.join(format!(".qar-{}.tmp", Uuid::new_v4()));
@@ -286,7 +286,18 @@ pub fn write_result(
     details: Option<serde_json::Value>,
     expected: Option<u64>,
 ) -> Result<portable::ResultRecord, Error> {
-    write_result_for(path, None, id, status, details, expected)
+    write_result_for(path, None, id, status, details, expected, None)
+}
+
+pub fn write_result_attributed(
+    path: &Path,
+    id: &str,
+    status: ResultStatus,
+    details: Option<serde_json::Value>,
+    expected: Option<u64>,
+    attribution: Option<crate::local_identity::Attribution>,
+) -> Result<portable::ResultRecord, Error> {
+    write_result_for(path, None, id, status, details, expected, attribution)
 }
 
 pub(crate) fn write_result_for(
@@ -296,6 +307,7 @@ pub(crate) fn write_result_for(
     status: ResultStatus,
     details: Option<serde_json::Value>,
     expected: Option<u64>,
+    attribution: Option<crate::local_identity::Attribution>,
 ) -> Result<portable::ResultRecord, Error> {
     let store = Store::open(path, false)?;
     let mut run = store
@@ -304,7 +316,7 @@ pub(crate) fn write_result_for(
     if run_id.is_some_and(|id| id != run.manifest.id) {
         return Err(error("run_not_found", "Run directory was replaced"));
     }
-    let result = run.write_result(id, status, details, expected)?;
+    let result = run.write_result_attributed(id, status, details, expected, attribution)?;
     store.publish(&run)?;
     Ok(result)
 }

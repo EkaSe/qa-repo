@@ -24,6 +24,7 @@ Usage: qar validate [--repo-root PATH] [--managed-dir PATH] [--revision REV] [--
        qar result record|overwrite ...
        qar run close ...
        qar local accept|run|result ...
+       qar config identity ...
 
 Managed directory: explicit --managed-dir, then root qar.toml, then cases/.
 Without --repo-root, discover the nearest checkout root; otherwise use the current directory.
@@ -50,6 +51,12 @@ struct Options {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if args.first().is_some_and(|s| s == "config") {
+        return match cli::identity::run(&args) {
+            Ok(output) => emit(output.as_bytes(), false, 0),
+            Err(error) => emit(format!("error: {error}\n").as_bytes(), true, 2),
+        };
+    }
     if args.first().is_some_and(|arg| arg == "local") {
         return match cli::local::run(&args) {
             Ok(output) => emit(output.as_bytes(), false, 0),

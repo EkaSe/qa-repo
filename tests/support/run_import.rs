@@ -44,11 +44,19 @@ pub async fn check(pool: &PgPool, base: &str) {
             .unwrap();
     let mut archive = Bundle::from_accepted(&original, "cases").unwrap();
     archive
-        .write_result(
+        .write_result_attributed(
             "1",
             ResultStatus::NotRun,
             Some(json!({"comment":"Executed\0locally"})),
             None,
+            Some(
+                qar::local_identity::Attribution::new(qar::local_identity::UserIdentity {
+                    name: "Imported agent".into(),
+                    email: "agent@example.invalid".into(),
+                    kind: qar::local_identity::ActorKind::Agent,
+                })
+                .unwrap(),
+            ),
         )
         .unwrap();
     let project = local_runs::register(
@@ -72,6 +80,10 @@ pub async fn check(pool: &PgPool, base: &str) {
     assert_eq!(saved.state, RunState::Open);
     assert_eq!(saved.results[0].status, ResultStatus::NotRun);
     assert_eq!(saved.results[0].revision, 1);
+    assert_eq!(
+        saved.results[0].attribution,
+        archive.manifest.results[0].attribution
+    );
     assert_eq!(
         saved.results[0].details,
         archive.manifest.results[0].details
@@ -155,6 +167,7 @@ pub async fn check(pool: &PgPool, base: &str) {
     advanced.manifest.created_at = archive.manifest.created_at.clone();
     advanced.manifest.commit_id = a.clone();
     advanced.manifest.results = archive.manifest.results.clone();
+    advanced.manifest.format_version = archive.manifest.format_version;
     // A cannot explain these bytes; the rejected import stores nothing.
     assert_eq!(
         run_import::import(pool, project.id, request(&advanced, None, None))

@@ -57,7 +57,7 @@ Local registration keys the canonical Git common directory, so linked worktrees 
 
 ## Persistent schema
 
-Migrations 2–5 define seven application tables. Catalog/document/index rows are append-only through the API; administrative SQL is outside that guarantee.
+Migrations 2–7 define seven application tables. Catalog/document/index rows are append-only through the API; administrative SQL is outside that guarantee.
 
 | Table | Columns and constraints |
 | --- | --- |
@@ -67,7 +67,7 @@ Migrations 2–5 define seven application tables. Catalog/document/index rows ar
 | `catalog_documents` | `project_id`, `catalog_id`, unique catalog-relative `path`, `document_version_id` |
 | `catalog_cases` | `catalog_id`, unique catalog `case_id` string, `document_path`, inclusive `source_start`/exclusive `source_end` byte offsets |
 | `runs` | UUID `id`, `project_id`, `starting_catalog_id`, UTC-aware `created_at`, nullable UTC-aware `closed_at`, optional `origin_commit_id` provenance when import verifies against another commit |
-| `run_results` | Primary key `(run_id, case_id)`, derived `catalog_id`, five-value `status`, nullable JSON `details`, positive bigint `revision` |
+| `run_results` | Primary key `(run_id, case_id)`, derived `catalog_id`, five-value `status`, nullable JSON `details`, positive bigint `revision`, nullable JSON `attribution` (migration 7) |
 
 Composite foreign keys prevent cross-project catalogs/documents and bind results to their run's starting cases. This membership constraint must evolve before editable runs add cases.
 
@@ -89,7 +89,9 @@ Only commits used by runs get snapshots. No deletion/GC is implemented. Future c
 
 ## Standalone directories and portable data
 
-Portable v1 accepts explicit `not_run` annotations with revisions; older binaries reject archives containing this new status. It is a validated manifest plus exact UTF-8 sources, without database row IDs or machine paths. Disk layout is `run.json`, immutable `documents/<sha256>.md`, an ignored `.qar.lock`, and `.gitignore`. Paths live in the manifest; blobs deduplicate within a bundle and Git can reuse identical blobs across run directories. Full replacement switches the manifest to the incoming run; unused old blobs may remain and are not part of its logical contents. No merging or automatic GC occurs.
+`local_identity.rs` owns validated user configuration and self-declared writer snapshots. CLI/HTTP adapters resolve it per write, keeping ambient configuration out of pure run models. Native locks and atomic replacement protect configuration updates. Browser and API bodies cannot supply writer metadata; service-side configuration is authoritative only for this single-user localhost mode, not shared authentication. Import stores validated original metadata separately from result details and never upgrades trust.
+
+Portable v1 remains readable; v2 carries optional self-declared attribution. Writers upgrade a run when attribution is added. Older binaries reject v2. Logical fingerprints normalize the version according to whether attribution exists, preserving transfer idempotence for unattributed v1/v2 equivalents. It is a validated manifest plus exact UTF-8 sources, without database row IDs or machine paths. Disk layout is `run.json`, immutable `documents/<sha256>.md`, an ignored `.qar.lock`, and `.gitignore`. Paths live in the manifest; blobs deduplicate within a bundle and Git can reuse identical blobs across run directories. Full replacement switches the manifest to the incoming run; unused old blobs may remain and are not part of its logical contents. No merging or automatic GC occurs.
 
 One manifest contains both state and results so closure/result writes need one publication point. Native `File::try_lock` serializes cooperating processes; a busy lock fails explicitly. A scoped guard explicitly unlocks before closing its handle, preventing duplicated Unix descriptors from extending a completed operation’s lock lifetime. Handle closure remains the fallback on unlock failure. Write/sync a unique temporary file beside the target, then rename; immutable blobs are published first. Failed staging leaves the prior manifest authoritative. Leftover temporary/unreferenced files can survive a crash; this is not a PostgreSQL-level power-loss durability guarantee. Reject symlinks/reparse points, parent traversal, unexpected entry types, and unrelated destination content; trusted-local metadata race limits still apply.
 

@@ -652,6 +652,7 @@ impl TryFrom<&StoredRun> for crate::portable::Bundle {
                 revision: u64::try_from(result.revision)
                     .map_err(|_| invalid("Invalid result revision"))?,
                 execution_version: ExecutionVersion::Unknown,
+                attribution: result.attribution.clone(),
             });
         }
         documents.sort_by(|a, b| a.path.cmp(&b.path));
@@ -659,7 +660,11 @@ impl TryFrom<&StoredRun> for crate::portable::Bundle {
         results.sort_by(|a, b| a.case_id.cmp(&b.case_id));
         let bundle = Self {
             manifest: Manifest {
-                format_version: 1,
+                format_version: if results.iter().any(|r| r.attribution.is_some()) {
+                    2
+                } else {
+                    1
+                },
                 id: run.id,
                 commit_id: run.commit_id.clone(),
                 origin_commit_id: run.origin_commit_id.clone(),

@@ -7,7 +7,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::catalogs::{self as local_runs, ApiError, StoredRun, failure, missing, storage};
-use crate::ResultStatus;
+use crate::{ResultStatus, local_identity::Attribution};
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -31,10 +31,20 @@ pub struct StoredResult {
     pub details: Option<Value>,
     pub revision: i64,
     pub execution_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribution: Option<Attribution>,
 }
 
 fn invalid(message: &'static str) -> ApiError {
     failure(StatusCode::BAD_REQUEST, "invalid_result", message)
+}
+
+pub(crate) fn identity_error(error: crate::portable::Error) -> ApiError {
+    failure(
+        StatusCode::BAD_REQUEST,
+        error.code,
+        "Configure identity with qar config identity --from-git or --name NAME --email EMAIL; check the user configuration",
+    )
 }
 fn conflict(code: &'static str, message: &'static str) -> ApiError {
     failure(StatusCode::CONFLICT, code, message)
@@ -94,18 +104,18 @@ pub async fn record(
     case: &str,
     request: RecordResult,
 ) -> Result<StoredResult, ApiError> {
-    write(
-        pool,
-        project,
-        run,
-        case,
-        request.status,
-        request.details,
-        None,
-    )
-    .await
+    record_attributed(pool, project, run, case, request, None).await
 }
-
+pub async fn record_attributed(
+    pool: &PgPool,
+    project: Uuid,
+    run: Uuid,
+    case: &str,
+    request: RecordResult,
+    attribution: Option<Attribution>,
+) -> Result<StoredResult, ApiError> {
+    write(pool, project, run, case, request, None, attribution).await
+}
 pub async fn overwrite(
     pool: &PgPool,
     project: Uuid,
@@ -113,30 +123,49 @@ pub async fn overwrite(
     case: &str,
     request: OverwriteResult,
 ) -> Result<StoredResult, ApiError> {
+    overwrite_attributed(pool, project, run, case, request, None).await
+}
+pub async fn overwrite_attributed(
+    pool: &PgPool,
+    project: Uuid,
+    run: Uuid,
+    case: &str,
+    request: OverwriteResult,
+    attribution: Option<Attribution>,
+) -> Result<StoredResult, ApiError> {
     if request.expected_revision <= 0 {
         return Err(invalid("Expected revision must be positive"));
     }
+    let expected = request.expected_revision;
     write(
         pool,
         project,
         run,
         case,
-        request.status,
-        request.details,
-        Some(request.expected_revision),
+        RecordResult {
+            status: request.status,
+            details: request.details,
+        },
+        Some(expected),
+        attribution,
     )
     .await
 }
-
 async fn write(
     pool: &PgPool,
     project: Uuid,
     run: Uuid,
     case: &str,
-    status: ResultStatus,
-    details: Option<Value>,
+    request: RecordResult,
     expected: Option<i64>,
+    attribution: Option<Attribution>,
 ) -> Result<StoredResult, ApiError> {
+    let RecordResult { status, details } = request;
+    if let Some(value) = &attribution {
+        value
+            .validate()
+            .map_err(|_| invalid("Invalid attribution"))?;
+    }
     if !crate::identity::valid_id(case) {
         return Err(invalid(
             "Expected a positive decimal case ID without leading zeros",
@@ -169,9 +198,14 @@ async fn write(
     // Opaque JSON, not JSONB: preserve all Serde JSON string values, including
     // escaped NUL. No SQL JSON operators or build-time database are needed.
     let serialized = details.as_ref().map(Value::to_string);
+    let author = attribution
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|_| invalid("Invalid attribution"))?;
     if let Some(expected) = expected {
-        let changed = sqlx::query("UPDATE run_results SET status=$1, details=$2::json, revision=$3 WHERE run_id=$4 AND case_id=$5 AND revision=$6")
-            .bind(status.as_str()).bind(serialized).bind(revision).bind(run).bind(case).bind(expected).execute(&mut *tx).await.map_err(storage)?;
+        let changed = sqlx::query("UPDATE run_results SET status=$1, details=$2::json, revision=$3, attribution=$7::json WHERE run_id=$4 AND case_id=$5 AND revision=$6")
+            .bind(status.as_str()).bind(serialized).bind(revision).bind(run).bind(case).bind(expected).bind(&author).execute(&mut *tx).await.map_err(storage)?;
         if changed.rows_affected() != 1 {
             return Err(conflict(
                 "revision_conflict",
@@ -179,8 +213,8 @@ async fn write(
             ));
         }
     } else {
-        sqlx::query("INSERT INTO run_results (run_id,catalog_id,case_id,status,details,revision) VALUES ($1,$2,$3,$4,$5::json,$6)")
-            .bind(run).bind(catalog).bind(case).bind(status.as_str()).bind(serialized).bind(revision).execute(&mut *tx).await.map_err(storage)?;
+        sqlx::query("INSERT INTO run_results (run_id,catalog_id,case_id,status,details,revision,attribution) VALUES ($1,$2,$3,$4,$5::json,$6,$7::json)")
+            .bind(run).bind(catalog).bind(case).bind(status.as_str()).bind(serialized).bind(revision).bind(&author).execute(&mut *tx).await.map_err(storage)?;
     }
     tx.commit().await.map_err(storage)?;
     Ok(StoredResult {
@@ -189,6 +223,7 @@ async fn write(
         details,
         revision,
         execution_version: "unknown".into(),
+        attribution,
     })
 }
 
@@ -204,14 +239,25 @@ pub async fn close(pool: &PgPool, project: Uuid, run: Uuid) -> Result<StoredRun,
     local_runs::read_run(pool, project, run).await
 }
 
+type ResultRow = (String, String, Option<String>, i64, Option<String>);
+
 pub(crate) async fn read_results(
     tx: &mut Transaction<'_, Postgres>,
     run: Uuid,
 ) -> Result<Vec<StoredResult>, ApiError> {
-    let rows: Vec<(String,String,Option<String>,i64)> = sqlx::query_as("SELECT case_id,status,details::text,revision FROM run_results WHERE run_id=$1 ORDER BY case_id COLLATE \"C\"")
+    let rows: Vec<ResultRow> = sqlx::query_as("SELECT case_id,status,details::text,revision,attribution::text FROM run_results WHERE run_id=$1 ORDER BY case_id COLLATE \"C\"")
         .bind(run).fetch_all(&mut **tx).await.map_err(storage)?;
     let mut results = Vec::new();
-    for (case_id, status, details, revision) in rows {
+    for (case_id, status, details, revision, author) in rows {
+        let attribution: Option<Attribution> = author
+            .map(|v| serde_json::from_str(&v))
+            .transpose()
+            .map_err(|_| invalid("Invalid stored attribution"))?;
+        if let Some(value) = &attribution {
+            value
+                .validate()
+                .map_err(|_| invalid("Invalid stored attribution"))?;
+        }
         let status = serde_json::from_value(Value::String(status)).map_err(|_| {
             failure(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -235,6 +281,7 @@ pub(crate) async fn read_results(
             details,
             revision,
             execution_version: "unknown".into(),
+            attribution,
         });
     }
     Ok(results)
@@ -245,6 +292,12 @@ mod tests {
     use super::*;
     #[test]
     fn result_requests_reject_unknown_status_and_execution_version_claims() {
+        assert!(
+            serde_json::from_str::<RecordResult>(
+                r#"{"status":"passed","attribution":{"writer":"someone else"}}"#
+            )
+            .is_err()
+        );
         assert!(serde_json::from_str::<RecordResult>(r#"{"status":"pending"}"#).is_err());
         assert!(
             serde_json::from_str::<RecordResult>(r#"{"status":"passed","tested_commit":"abc"}"#)

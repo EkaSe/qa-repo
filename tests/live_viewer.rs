@@ -52,10 +52,12 @@ async fn local_viewer_loads_selected_sources_and_preserves_revision_closure_and_
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("run");
     let original = fixture();
+    let identity_file = root.path().join("identity.toml");
     directory::save(&dir, &original, ExpectedTarget::Absent).unwrap();
     let server = LocalViewer::start(dir.clone(), "127.0.0.1:0".parse().unwrap())
         .await
-        .unwrap();
+        .unwrap()
+        .with_identity_file(identity_file.clone());
     let url = server.url();
     let origin = reqwest::Url::parse(&url)
         .unwrap()
@@ -188,11 +190,22 @@ async fn local_viewer_loads_selected_sources_and_preserves_revision_closure_and_
             .json(&payload)
             .send()
     };
+    let missing_identity = send(payload.clone()).await.unwrap();
+    assert_eq!(missing_identity.status(), 400);
+    let missing_identity: Value = missing_identity.json().await.unwrap();
+    assert_eq!(missing_identity["code"], "identity_not_configured");
+    std::fs::write(
+        &identity_file,
+        "version=1\n[user]\nname='Local tester'\nemail='tester@example.invalid'\nkind='human'\n",
+    )
+    .unwrap();
     let first = send(payload.clone()).await.unwrap();
     assert_eq!(first.status(), 200);
     let first: Value = first.json().await.unwrap();
     assert_eq!(first["revision"], 1);
     assert_eq!(first["execution_version"], "unknown");
+    assert_eq!(first["attribution"]["writer"]["name"], "Local tester");
+    assert_eq!(first["attribution"]["source"], "self_declared");
     assert_eq!(send(payload.clone()).await.unwrap().status(), 409);
     assert_eq!(
         send(json!({"status":"failed","expected_revision":0}))

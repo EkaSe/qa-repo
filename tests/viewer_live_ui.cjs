@@ -29,6 +29,14 @@ function setup(saved) {
 }
 async function main(){
   {
+    const ui=setup({status:'passed',details:null,revision:1,attribution:{writer:{name:'Alice',email:'alice@example.invalid',kind:'human'},updated_at:'2026-11-20T10:00:00.000000Z',source:'self_declared'}});
+    assert.ok(ui.controls['edit-status'].title.includes('Last updated by Alice'));
+    ui.controls['edit-comment'].value='Only the comment changes';ui.blur();
+    assert.equal(ui.latest('qar-save').payload.status,'passed');
+    assert.equal(ui.latest('qar-save').payload.attribution,undefined);
+  }
+  console.log('Passed: authorship is shown on demand and normal writes cannot submit it');
+  {
     const ui=setup(null);
     assert.equal(ui.controls['edit-status'].value,'');
     assert.equal(ui.controls['edit-status'].options[1].hidden,true);

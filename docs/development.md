@@ -30,6 +30,7 @@ CI runs native Windows/Linux tests, catalog validation, and the demo; formatting
 Use stable Rust 1.94 or newer (declared in `Cargo.toml`; SQLx sets the dependency minimum). Native standard-library file locks need no extra service. PostgreSQL and HTTP are unnecessary for standalone execution:
 
 ```powershell
+cargo run --locked -- config identity --from-git
 cargo run --locked -- local accept --repo-root . --branch main
 cargo run --locked -- local run create --repo-root . --out runs/my-run
 cargo run --locked -- local result record runs/my-run 1 --status passed

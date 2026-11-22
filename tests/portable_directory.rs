@@ -87,7 +87,7 @@ fn portable_index_hash_membership_versions_and_claims_are_validated() {
     corrupt.manifest.documents[0].path = "../escape.md".into();
     assert!(corrupt.validate().is_err());
     let mut corrupt = valid.clone();
-    corrupt.manifest.format_version = 2;
+    corrupt.manifest.format_version = 3;
     assert!(corrupt.validate().is_err());
     let mut corrupt = valid.clone();
     corrupt
@@ -274,8 +274,16 @@ fn git(root: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().into()
 }
 fn cli(args: &[&str]) -> Output {
+    let identity_root = tempfile::tempdir().unwrap();
+    let identity_file = identity_root.path().join("config.toml");
+    fs::write(
+        &identity_file,
+        "version=1\n[user]\nname='CLI test'\nemail='cli@example.invalid'\nkind='human'\n",
+    )
+    .unwrap();
     Command::new(env!("CARGO_BIN_EXE_qar"))
         .args(args)
+        .env("QAR_CONFIG_FILE", identity_file)
         .env_remove("DATABASE_URL")
         .env("QAR_SERVICE_URL", "http://127.0.0.1:1")
         .output()

@@ -56,6 +56,9 @@ fn cli_json(base: &str, args: &[&str]) -> Value {
 }
 
 pub async fn check(url: &str) {
+    let identity_root = tempfile::tempdir().unwrap();
+    let identity_file = identity_root.path().join("config.toml");
+    fs::write(&identity_file, "version=1\n[user]\nname='Service test'\nemail='service@example.invalid'\nkind='automation'\n").unwrap();
     let root = tempfile::tempdir().unwrap();
     git(root.path(), &["init"]);
     git(root.path(), &["symbolic-ref", "HEAD", "refs/heads/main"]);
@@ -76,7 +79,8 @@ pub async fn check(url: &str) {
     let service =
         LocalService::start(ServiceConfig::from_values(Some(url), Some("127.0.0.1:0")).unwrap())
             .await
-            .unwrap();
+            .unwrap()
+            .with_identity_file(identity_file.clone());
     let address = service.local_address().unwrap();
     let base = format!("http://{address}");
     let (stop, stopped) = oneshot::channel();
@@ -422,7 +426,8 @@ pub async fn check(url: &str) {
     let service =
         LocalService::start(ServiceConfig::from_values(Some(url), Some("127.0.0.1:0")).unwrap())
             .await
-            .unwrap();
+            .unwrap()
+            .with_identity_file(identity_file.clone());
     let base = format!("http://{}", service.local_address().unwrap());
     let (stop, stopped) = oneshot::channel();
     let task = tokio::spawn(

@@ -38,6 +38,14 @@ An existing ID on an edited case is expected, not a duplicate against its own pr
 
 Dedicated-QA-repository automation may simplify formatting/merge later; formatter-like integration is the first workflow.
 
+## Local run workflow — planned
+
+- Start always creates a new run, optionally named; the UUID remains its identity and names need not be unique. Discover the checkout/configuration and use its stored accepted commit. If acceptance is missing, offer to validate and accept the configured published branch first; never silently use working files or the current branch.
+- Keep default runs in Git-ignored local storage, with an explicit directory override. List local runs with name, creation date, progress, and open/closed state; no global registry is needed initially. Open offers Resume or New; an explicit run directory works without its original repository.
+- Start/open launch the browser and manage a temporary helper. Stopping it preserves saved results; retain unsaved-draft warnings. Resume preserves source and results. Branch switches, file watchers, and repository edits never silently replace a run's content.
+- Closure offers optional portable archive export, also available later, without automatic Git commits. Run-document editing and reviewed upstream merges remain future work under the existing editing model.
+- VS Code offers New local run, Resume run, and Open run directory against the same storage and rules, with no manually started service. Bundled helper integration remains a technical proposal.
+
 ## Runs and results
 
 Local-only execution creates and retains runs without HTTP/PostgreSQL. Git-friendly directories and local/service transfer share portable data and domain rules; the future frontend should reuse them too. Transfer never commits/pushes; closure and unknown execution-version invariants still apply.
@@ -55,6 +63,14 @@ Runs share an immutable starting catalog and retain independent results and work
 
 The initial persistent CLI/API records results by case ID only. Every result reports its execution version as unknown: storing the run's commit does not prove which wording was tested. Callers cannot supply a tested-version claim in this increment. Explicit manual tested-version references and freshness calculations follow with editing. Closing an already closed run is rejected without changing its original closure time.
 
+Local attribution (implemented for CLI/browser writes):
+
+- Keep the current annotation's last writer and write timestamp, including comment edits and resets. Separate execution credit and author history are deferred. Attribution must distinguish humans, automation, and agents.
+- Configure local qar identity once; new result writes require it and attach it automatically, without a per-run executor selector. Reads/exports remain available without identity. Setup may offer to copy Git name/email; preserve explicit qar settings. Personal settings and credentials stay outside repository configuration.
+- Snapshot identity at write time; later configuration changes must not rename existing annotations. Local attribution is self-declared. Git name/email are hints, never proof of identity, permission, or grounds to merge actors automatically.
+- Local-only browser/extension use needs no additional login and uses the qar process's local configuration, including when a service is used solely by its local user. A future VS Code extension must manage its runtime without requiring a separately started service. Shared-service writes instead need authenticated attribution; credential mechanisms remain under review.
+- Transfers must preserve original attribution without upgrading self-declared claims to verified authorship. Legacy results have unknown authorship, never inferred from today's settings. Authenticated importer tracking and shared actors remain future work; local imports preserve self-declared authorship. See CLI for configuration and archive contracts.
+
 Future scope includes a case's history across recent runs, without requiring general cross-run reporting. This uses each run's retained current result and snapshot, not a history of overwritten results within a run. ID-reuse and case-version context must remain visible rather than implying semantic continuity.
 
 The annotated checklist displays each Markdown file in source order, including prose and nested steps. A gutter beside each identified case row shows its status and editable comment. Passing takes one click. An unexecuted row displays “Not run”. UI, CLI, automation, and agents share the run API, with live updates over WebSockets.
@@ -69,7 +85,7 @@ Future result-batch imports target an existing run when `runId` is provided, oth
 
 Accepted limitation: MVP imports need not identify the executed commit/case version, so qar cannot prove execution matched the run snapshot.
 
-Portable v1 archives retain open or closed runs, snapshots, and results, separate from importing execution results into a run. Database import requires an explicit target project and exact agreement with a valid commit in its repository, including context documents and committed configuration. The commit need not be accepted or on the published branch. Run-specific source changes are rejected. An optional import revision verifies against a later commit while preserving the original source hash as provenance; it does not modify the local archive or establish which wording was executed. Identical re-imports are no-ops. Export/import does not replace database backups.
+Portable archives retain open or closed runs, snapshots, and results, separate from importing execution results into a run. Database import requires an explicit target project and exact agreement with a valid commit in its repository, including context documents and committed configuration. The commit need not be accepted or on the published branch. Run-specific source changes are rejected. An optional import revision verifies against a later commit while preserving the original source hash as provenance; it does not modify the local archive or establish which wording was executed. Identical re-imports are no-ops. Export/import does not replace database backups.
 
 Archive transfer uses whole-run replacement, never automatic merging of documents or results. If a destination contains a different copy, show a warning and require explicit confirmation before replacing it. Cancellation leaves it unchanged. Closed database runs cannot be replaced, even with confirmation. Imported source never advances project acceptance. Replacing an export artifact does not modify its source run.
 

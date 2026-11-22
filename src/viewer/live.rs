@@ -31,6 +31,7 @@ struct Ui {
     backend: Backend,
     origin: String,
     token: String,
+    identity_file: Option<PathBuf>,
 }
 fn origin(address: SocketAddr) -> String {
     reqwest::Url::parse(&format!("http://{address}"))
@@ -40,6 +41,12 @@ fn origin(address: SocketAddr) -> String {
 }
 
 fn portable_error(cause: crate::portable::Error) -> ApiError {
+    if matches!(
+        cause.code,
+        "identity_not_configured" | "identity_configuration" | "invalid_identity"
+    ) {
+        return results::identity_error(cause);
+    }
     let status = match cause.code {
         "run_not_found" | "unknown_case" => StatusCode::NOT_FOUND,
         "run_closed" | "local_busy" | "result_exists" | "result_missing" | "revision_conflict"
@@ -152,7 +159,7 @@ impl Ui {
             Backend::Postgres(pool) => {
                 let project = self.project(project)?;
                 let saved = if let Some(revision) = request.expected_revision {
-                    results::overwrite(
+                    results::overwrite_attributed(
                         pool,
                         project,
                         run,
@@ -162,10 +169,11 @@ impl Ui {
                             details: request.details,
                             expected_revision: i64::try_from(revision).map_err(|_| invalid())?,
                         },
+                        crate::service::local_attribution(self.identity_file.as_deref())?,
                     )
                     .await?
                 } else {
-                    results::record(
+                    results::record_attributed(
                         pool,
                         project,
                         run,
@@ -174,6 +182,7 @@ impl Ui {
                             status: request.status,
                             details: request.details,
                         },
+                        crate::service::local_attribution(self.identity_file.as_deref())?,
                     )
                     .await?
                 };
@@ -183,6 +192,7 @@ impl Ui {
                     details: saved.details,
                     revision: saved.revision as u64,
                     execution_version: ExecutionVersion::Unknown,
+                    attribution: saved.attribution,
                 })
             }
             Backend::Directory(path) => {
@@ -191,6 +201,7 @@ impl Ui {
                 }
                 let path = path.clone();
                 let id = id.to_owned();
+                let identity_file = self.identity_file.clone();
                 blocking(move || {
                     crate::directory::write_result_for(
                         &path,
@@ -199,6 +210,9 @@ impl Ui {
                         request.status,
                         request.details,
                         request.expected_revision,
+                        crate::local_identity::for_write_from(identity_file.as_deref())
+                            .map(Some)
+                            .map_err(portable_error)?,
                     )
                     .map_err(portable_error)
                 })
@@ -230,11 +244,16 @@ fn routes(ui: Ui) -> Router {
         .route_layer(middleware::from_fn_with_state(ui.clone(), guard))
         .with_state(ui)
 }
-pub(crate) fn service_router(pool: PgPool, address: SocketAddr) -> Router {
+pub(crate) fn service_router(
+    pool: PgPool,
+    address: SocketAddr,
+    identity_file: Option<PathBuf>,
+) -> Router {
     routes(Ui {
         backend: Backend::Postgres(pool),
         origin: origin(address),
         token: Uuid::new_v4().to_string(),
+        identity_file,
     })
 }
 
@@ -345,7 +364,7 @@ async fn pg_header(pool: &PgPool, project: Uuid, run: Uuid) -> Result<super::Hea
         counts,
     })
 }
-type ResultRow = (String, String, Option<String>, i64);
+type ResultRow = (String, String, Option<String>, i64, Option<String>);
 fn record(row: ResultRow) -> Result<ResultRecord, ApiError> {
     Ok(ResultRecord {
         case_id: row.0,
@@ -357,6 +376,11 @@ fn record(row: ResultRow) -> Result<ResultRecord, ApiError> {
             .map_err(|_| invalid())?,
         revision: u64::try_from(row.3).map_err(|_| invalid())?,
         execution_version: ExecutionVersion::Unknown,
+        attribution: row
+            .4
+            .map(|v| serde_json::from_str(&v))
+            .transpose()
+            .map_err(|_| invalid())?,
     })
 }
 async fn pg_case(pool: &PgPool, project: Uuid, run: Uuid, id: &str) -> Result<CaseState, ApiError> {
@@ -368,7 +392,7 @@ async fn pg_case(pool: &PgPool, project: Uuid, run: Uuid, id: &str) -> Result<Ca
     let closed:Option<bool>=sqlx::query_scalar("SELECT r.closed_at IS NOT NULL FROM runs r JOIN catalog_cases cc ON cc.catalog_id=r.starting_catalog_id AND cc.case_id=$3 WHERE r.project_id=$1 AND r.id=$2")
         .bind(project).bind(run).bind(id).fetch_optional(&mut *tx).await.map_err(storage)?;
     let closed = closed.ok_or_else(missing)?;
-    let result:Option<ResultRow>=sqlx::query_as("SELECT case_id,status,details::text,revision FROM run_results WHERE run_id=$1 AND case_id=$2").bind(run).bind(id).fetch_optional(&mut *tx).await.map_err(storage)?;
+    let result:Option<ResultRow>=sqlx::query_as("SELECT case_id,status,details::text,revision,attribution::text FROM run_results WHERE run_id=$1 AND case_id=$2").bind(run).bind(id).fetch_optional(&mut *tx).await.map_err(storage)?;
     tx.commit().await.map_err(storage)?;
     Ok(CaseState {
         closed,
@@ -424,13 +448,17 @@ async fn pg_document(
             })
         })
         .collect::<Result<_, ApiError>>()?;
-    let rows:Vec<ResultRow>=sqlx::query_as("SELECT rr.case_id,rr.status,rr.details::text,rr.revision FROM run_results rr JOIN catalog_cases cc ON cc.catalog_id=rr.catalog_id AND cc.case_id=rr.case_id WHERE rr.run_id=$1 AND cc.document_path=$2")
+    let rows:Vec<ResultRow>=sqlx::query_as("SELECT rr.case_id,rr.status,rr.details::text,rr.revision,rr.attribution::text FROM run_results rr JOIN catalog_cases cc ON cc.catalog_id=rr.catalog_id AND cc.case_id=rr.case_id WHERE rr.run_id=$1 AND cc.document_path=$2")
         .bind(run).bind(&path).fetch_all(&mut *tx).await.map_err(storage)?;
-    let results = rows.into_iter().map(record).collect::<Result<_, _>>()?;
+    let results: Vec<ResultRecord> = rows.into_iter().map(record).collect::<Result<_, _>>()?;
     tx.commit().await.map_err(storage)?;
     let bundle = Bundle {
         manifest: Manifest {
-            format_version: 1,
+            format_version: if results.iter().any(|r| r.attribution.is_some()) {
+                2
+            } else {
+                1
+            },
             id: run,
             commit_id,
             origin_commit_id,
@@ -483,12 +511,17 @@ impl LocalViewer {
                 backend: Backend::Directory(path),
                 origin,
                 token: Uuid::new_v4().to_string(),
+                identity_file: None,
             },
             run,
         })
     }
     pub fn url(&self) -> String {
         format!("{}/ui/local/{}", self.ui.origin, self.run)
+    }
+    pub fn with_identity_file(mut self, path: PathBuf) -> Self {
+        self.ui.identity_file = Some(path);
+        self
     }
     pub async fn serve(
         self,
