@@ -133,6 +133,8 @@ pub struct ResultRecord {
 pub struct Manifest {
     pub format_version: u32,
     pub id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub commit_id: String,
     /// Original run source when import verifies its documents against a later commit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -153,14 +155,39 @@ pub struct Bundle {
 }
 
 impl Manifest {
+    /// Passed, failed, skipped, blocked, and not-run counts without source reads.
+    pub fn progress_counts(&self) -> [usize; 5] {
+        let mut counts = [0; 5];
+        for result in &self.results {
+            let index = match result.status {
+                crate::ResultStatus::Passed => 0,
+                crate::ResultStatus::Failed => 1,
+                crate::ResultStatus::Skipped => 2,
+                crate::ResultStatus::Blocked => 3,
+                crate::ResultStatus::NotRun => 4,
+            };
+            counts[index] += 1;
+        }
+        counts[4] += self.cases.len().saturating_sub(self.results.len());
+        counts
+    }
     /// Check the index without reading document bodies. Full publish/source
     /// validation remains the responsibility of Bundle::validate.
     pub(crate) fn validate_metadata(&self) -> Result<(), Error> {
-        if !matches!(self.format_version, 1 | 2)
+        if !matches!(self.format_version, 1..=3)
             || self.index_version != 1
             || !path(&self.managed_directory)
         {
             return Err(invalid("Unsupported manifest or managed directory"));
+        }
+        if let Some(name) = &self.name
+            && (self.format_version < 3
+                || name.trim().is_empty()
+                || name.chars().any(char::is_control))
+        {
+            return Err(invalid(
+                "Run names require version 3 and a nonempty single-line label",
+            ));
         }
         for id in std::iter::once(&self.commit_id).chain(self.origin_commit_id.iter()) {
             if !matches!(id.len(), 40 | 64)
@@ -251,6 +278,7 @@ impl Bundle {
             manifest: Manifest {
                 format_version: 1,
                 id: Uuid::new_v4(),
+                name: None,
                 commit_id: source.commit_id().into(),
                 origin_commit_id: None,
                 managed_directory: managed.into(),
@@ -280,7 +308,7 @@ impl Bundle {
     pub fn validate(&self) -> Result<(), Error> {
         self.manifest.validate_metadata()?;
         let m = &self.manifest;
-        if !matches!(m.format_version, 1 | 2) || m.index_version != 1 {
+        if !matches!(m.format_version, 1..=3) || m.index_version != 1 {
             return Err(invalid("Unsupported archive/index version"));
         }
         if !path(&m.managed_directory) {
@@ -386,7 +414,9 @@ impl Bundle {
     pub fn fingerprint(&self) -> Result<String, Error> {
         self.validate()?;
         let mut manifest = self.manifest.clone();
-        manifest.format_version = if manifest.results.iter().any(|r| r.attribution.is_some()) {
+        manifest.format_version = if manifest.name.is_some() {
+            3
+        } else if manifest.results.iter().any(|r| r.attribution.is_some()) {
             2
         } else {
             1
@@ -445,7 +475,7 @@ impl Bundle {
             attribution,
         };
         if value.attribution.is_some() {
-            self.manifest.format_version = 2;
+            self.manifest.format_version = self.manifest.format_version.max(2);
         }
         self.manifest.results.retain(|result| result.case_id != id);
         self.manifest.results.push(value.clone());

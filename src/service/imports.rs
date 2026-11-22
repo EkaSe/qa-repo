@@ -222,13 +222,13 @@ pub async fn import(
             .execute(&mut *tx)
             .await
             .map_err(storage)?;
-        sqlx::query("UPDATE runs SET starting_catalog_id=$1,created_at=$2::timestamptz,closed_at=$3::timestamptz,origin_commit_id=$4 WHERE id=$5 AND project_id=$6")
-            .bind(source).bind(&m.created_at).bind(&m.closed_at).bind(&m.origin_commit_id).bind(m.id).bind(project).execute(&mut *tx).await.map_err(storage)?;
+        sqlx::query("UPDATE runs SET starting_catalog_id=$1,created_at=$2::timestamptz,closed_at=$3::timestamptz,origin_commit_id=$4,name=$7 WHERE id=$5 AND project_id=$6")
+            .bind(source).bind(&m.created_at).bind(&m.closed_at).bind(&m.origin_commit_id).bind(m.id).bind(project).bind(&m.name).execute(&mut *tx).await.map_err(storage)?;
     } else {
         // UUID conflict in another project can race our earlier lookup. Never
         // mutate that row; ON CONFLICT turns it into an explicit conflict.
-        let inserted = sqlx::query("INSERT INTO runs (id,project_id,starting_catalog_id,created_at,closed_at,origin_commit_id) VALUES ($1,$2,$3,$4::timestamptz,$5::timestamptz,$6) ON CONFLICT (id) DO NOTHING")
-            .bind(m.id).bind(project).bind(source).bind(&m.created_at).bind(&m.closed_at).bind(&m.origin_commit_id).execute(&mut *tx).await.map_err(storage)?;
+        let inserted = sqlx::query("INSERT INTO runs (id,project_id,starting_catalog_id,created_at,closed_at,origin_commit_id,name) VALUES ($1,$2,$3,$4::timestamptz,$5::timestamptz,$6,$7) ON CONFLICT (id) DO NOTHING")
+            .bind(m.id).bind(project).bind(source).bind(&m.created_at).bind(&m.closed_at).bind(&m.origin_commit_id).bind(&m.name).execute(&mut *tx).await.map_err(storage)?;
         if inserted.rows_affected() != 1 {
             return Err(changed());
         }

@@ -177,6 +177,7 @@ fn page(title: &str, body: &str, script: &str, frames: bool) -> String {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Header {
     pub id: uuid::Uuid,
+    pub name: Option<String>,
     pub commit_id: String,
     pub closed: bool,
     pub files: Vec<String>,
@@ -184,20 +185,10 @@ pub(crate) struct Header {
 }
 impl Header {
     pub(crate) fn from_manifest(m: &crate::portable::Manifest) -> Self {
-        let mut counts = [0; 5];
-        for result in &m.results {
-            let index = match result.status {
-                crate::ResultStatus::NotRun => 4,
-                crate::ResultStatus::Passed => 0,
-                crate::ResultStatus::Failed => 1,
-                crate::ResultStatus::Skipped => 2,
-                crate::ResultStatus::Blocked => 3,
-            };
-            counts[index] += 1;
-        }
-        counts[4] += m.cases.len().saturating_sub(m.results.len());
+        let counts = m.progress_counts();
         Self {
             id: m.id,
+            name: m.name.clone(),
             commit_id: m.commit_id.clone(),
             closed: m.closed_at.is_some(),
             files: m.documents.iter().map(|d| d.path.clone()).collect(),
@@ -242,7 +233,7 @@ pub(crate) fn workspace(m: &Header, assets: &str, token: Option<&str>) -> String
     let mut body = format!(
         "<div class=\"workspace\"{settings}><header class=\"app-bar\"><strong>qar</strong><span class=\"run-label\" title=\"{}\">Run {}</span><span class=\"state\">{state}</span>{bar}<span class=\"readonly\">{label}</span>{refresh}<code title=\"Source commit\">{}</code></header><nav class=\"explorer\" aria-label=\"Files\"><h2>Files</h2>",
         m.id,
-        &m.id.to_string()[..8],
+        escaped(m.name.as_deref().unwrap_or(&m.id.to_string()[..8])),
         escaped(&m.commit_id.chars().take(8).collect::<String>())
     );
     let mut tree = Tree::default();

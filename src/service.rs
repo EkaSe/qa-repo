@@ -198,6 +198,13 @@ pub fn migrator() -> Migrator {
             include_str!("../migrations/0007_result_attribution.sql").into_sql_str(),
             false,
         ),
+        Migration::new(
+            8,
+            "run names".into(),
+            MigrationType::Simple,
+            include_str!("../migrations/0008_run_names.sql").into_sql_str(),
+            false,
+        ),
     ])
 }
 

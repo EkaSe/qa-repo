@@ -27,7 +27,9 @@ CI runs native Windows/Linux tests, catalog validation, and the demo; formatting
 
 ## Standalone runs
 
-Use stable Rust 1.94 or newer (declared in `Cargo.toml`; SQLx sets the dependency minimum). Native standard-library file locks need no extra service. PostgreSQL and HTTP are unnecessary for standalone execution:
+After installing qar and configuring identity, use `qar local start --name "Smoke test"` from a checkout. First start asks which branch to validate and confirms the exact commit; subsequent starts use saved acceptance and always create a new run. Browser launch is automatic; stop its foreground helper with Ctrl+C. `qar local list` shows saved runs and `qar local open` offers a selection. `qar local open PATH` resumes an explicit directory without the original repository. Use `--no-browser --format json` for headless helpers; scripts initialize acceptance with `--branch main --accept`. Defaults live in ignored `.qar/runs/`; export elsewhere deliberately before committing archives to Git.
+
+Use stable Rust 1.94 or newer (declared in `Cargo.toml`; SQLx sets the dependency minimum). Native standard-library file locks need no extra service. PostgreSQL is unnecessary; CLI-only execution also needs no HTTP helper:
 
 ```powershell
 cargo run --locked -- config identity --from-git

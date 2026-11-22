@@ -22,7 +22,7 @@ fn inspect(path: &Path) -> Result<fs::Metadata, Error> {
 
 /// Inspect every existing component before creation, including Windows reparses.
 /// The filesystem must still be trusted/stable; metadata checks are not no-follow handles.
-fn directory(path: &Path, create: bool) -> Result<PathBuf, Error> {
+pub(crate) fn directory(path: &Path, create: bool) -> Result<PathBuf, Error> {
     let absolute = if path.is_absolute() {
         path.to_owned()
     } else {
@@ -391,14 +391,50 @@ pub struct LocalAcceptance {
 }
 
 pub fn accept(root: &Path, branch: &str) -> Result<LocalAcceptance, Error> {
+    accept_inner(root, branch, None, false)
+}
+
+pub fn accept_expected(
+    root: &Path,
+    branch: &str,
+    expected: &str,
+) -> Result<LocalAcceptance, Error> {
+    accept_inner(root, branch, Some(expected), false)
+}
+
+pub fn accept_initial(root: &Path, branch: &str, expected: &str) -> Result<LocalAcceptance, Error> {
+    accept_inner(root, branch, Some(expected), true)
+}
+
+fn accept_inner(
+    root: &Path,
+    branch: &str,
+    expected: Option<&str>,
+    initial: bool,
+) -> Result<LocalAcceptance, Error> {
     let common = crate::git::local_repository(root, branch)
         .map_err(|cause| error("git_read_failed", cause.to_string()))?;
     let _held = lock(&common.join("qar-local.lock"))?;
+    if initial && let Some(saved) = read_acceptance(&common)? {
+        if saved.branch == branch && Some(saved.commit_id.as_str()) == expected {
+            return Ok(saved);
+        }
+        return Err(error(
+            "destination_changed",
+            "Local acceptance changed during setup; inspect and confirm again",
+        ));
+    }
     let (source, _) =
         crate::git::read_configured_git_snapshot(&common, None, &format!("refs/heads/{branch}"))
             .map_err(|cause| error("git_read_failed", cause.to_string()))?;
     let accepted = AcceptedCatalog::from_published(source)
         .map_err(|cause| error("invalid_catalog", cause.to_string()))?;
+    if expected.is_some_and(|hash| hash != accepted.commit_id()) {
+        return Err(error(
+            "destination_changed",
+            "Published branch moved since review; inspect and confirm again",
+        ));
+    }
     let result = LocalAcceptance {
         version: 1,
         branch: branch.into(),
@@ -413,16 +449,10 @@ pub fn accept(root: &Path, branch: &str) -> Result<LocalAcceptance, Error> {
     Ok(result)
 }
 
-pub fn create(root: &Path) -> Result<Bundle, Error> {
-    let checkout = crate::git_worktree_root(root)
-        .map_err(|cause| error("git_read_failed", cause.to_string()))?;
-    // Common-dir discovery does not require that a particular branch exists.
-    let common = crate::git::local_repository(&checkout, "qar-local-discovery")
-        .map_err(|cause| error("git_read_failed", cause.to_string()))?;
-    let _held = lock(&common.join("qar-local.lock"))?;
+fn read_acceptance(common: &Path) -> Result<Option<LocalAcceptance>, Error> {
     let path = common.join("qar-local.json");
     if !regular_if_present(&path)? {
-        return Err(error("no_accepted_catalog", "Run qar local accept first"));
+        return Ok(None);
     }
     let accepted: LocalAcceptance = serde_json::from_slice(&fs::read(path).map_err(io_error)?)
         .map_err(|cause| portable::invalid(cause.to_string()))?;
@@ -437,6 +467,27 @@ pub fn create(root: &Path) -> Result<Bundle, Error> {
             "Local acceptance requires version 1 and a full lowercase commit hash",
         ));
     }
+    Ok(Some(accepted))
+}
+
+pub fn acceptance(root: &Path) -> Result<Option<LocalAcceptance>, Error> {
+    let checkout =
+        crate::git_worktree_root(root).map_err(|e| error("git_read_failed", e.to_string()))?;
+    let common = crate::git::local_repository(&checkout, "qar-local-discovery")
+        .map_err(|e| error("git_read_failed", e.to_string()))?;
+    let _held = lock(&common.join("qar-local.lock"))?;
+    read_acceptance(&common)
+}
+
+pub fn create(root: &Path) -> Result<Bundle, Error> {
+    let checkout = crate::git_worktree_root(root)
+        .map_err(|cause| error("git_read_failed", cause.to_string()))?;
+    // Common-dir discovery does not require that a particular branch exists.
+    let common = crate::git::local_repository(&checkout, "qar-local-discovery")
+        .map_err(|cause| error("git_read_failed", cause.to_string()))?;
+    let _held = lock(&common.join("qar-local.lock"))?;
+    let accepted = read_acceptance(&common)?
+        .ok_or_else(|| error("no_accepted_catalog", "Run qar local accept first"))?;
     crate::git::local_repository(&checkout, &accepted.branch)
         .map_err(|cause| error("invalid_local_state", cause.to_string()))?;
     // Resolving the configured ref again only reports discrepancy; it never accepts.

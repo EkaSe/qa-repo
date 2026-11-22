@@ -10,6 +10,9 @@ use std::{
 };
 
 const HELP: &str = "Standalone commands:
+  qar local start [--name NAME] [--out DIR] [--branch NAME --accept] [--no-browser]
+  qar local list [--repo-root PATH] [--format human|json]
+  qar local open [DIR] [--no-browser]
   qar local accept --repo-root PATH --branch main
   qar local run create --repo-root PATH --out DIR
   qar local run show DIR
@@ -38,6 +41,9 @@ fn output(bundle: &Bundle, json: bool, documents: bool) -> Result<String, String
         bundle.manifest.cases.len(),
         bundle.manifest.results.len()
     );
+    if let Some(name) = &bundle.manifest.name {
+        text.push_str(&format!("Name: {name}\n"));
+    }
     for result in &bundle.manifest.results {
         text.push_str(&format!(
             "Case {}: {} (revision {})\n",
@@ -68,6 +74,12 @@ fn result_output(result: &ResultRecord) -> Result<String, String> {
 pub fn run(args: &[OsString]) -> Result<String, String> {
     if args.iter().any(|arg| arg == "--help") {
         return Ok(format!("{HELP}\n"));
+    }
+    if args
+        .get(1)
+        .is_some_and(|arg| arg == "start" || arg == "list" || arg == "open")
+    {
+        return super::local_lifecycle::run(args);
     }
     let args: Vec<_> = args
         .iter()

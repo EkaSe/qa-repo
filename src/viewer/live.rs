@@ -342,9 +342,9 @@ async fn pg_header(pool: &PgPool, project: Uuid, run: Uuid) -> Result<super::Hea
         .execute(&mut *tx)
         .await
         .map_err(storage)?;
-    let row:Option<(Uuid,String,bool)>=sqlx::query_as("SELECT c.id,c.commit_id,r.closed_at IS NOT NULL FROM runs r JOIN catalogs c ON c.id=r.starting_catalog_id WHERE r.project_id=$1 AND r.id=$2")
+    let row:Option<(Uuid,String,bool,Option<String>)>=sqlx::query_as("SELECT c.id,c.commit_id,r.closed_at IS NOT NULL,r.name FROM runs r JOIN catalogs c ON c.id=r.starting_catalog_id WHERE r.project_id=$1 AND r.id=$2")
         .bind(project).bind(run).fetch_optional(&mut *tx).await.map_err(storage)?;
-    let (catalog, commit_id, closed) = row.ok_or_else(missing)?;
+    let (catalog, commit_id, closed, name) = row.ok_or_else(missing)?;
     let files: Vec<String> = sqlx::query_scalar(
         "SELECT path FROM catalog_documents WHERE catalog_id=$1 ORDER BY path COLLATE \"C\"",
     )
@@ -358,6 +358,7 @@ async fn pg_header(pool: &PgPool, project: Uuid, run: Uuid) -> Result<super::Hea
     tx.commit().await.map_err(storage)?;
     Ok(super::Header {
         id: run,
+        name,
         commit_id,
         closed,
         files,
@@ -418,8 +419,9 @@ async fn pg_document(
         String,
         Option<String>,
         Option<String>,
+        Option<String>,
     );
-    let row:Option<RunRow>=sqlx::query_as("SELECT c.id,c.commit_id,c.managed_directory,c.index_version,to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),to_char(r.closed_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),r.origin_commit_id FROM runs r JOIN catalogs c ON c.id=r.starting_catalog_id WHERE r.project_id=$1 AND r.id=$2")
+    let row:Option<RunRow>=sqlx::query_as("SELECT c.id,c.commit_id,c.managed_directory,c.index_version,to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),to_char(r.closed_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),r.origin_commit_id,r.name FROM runs r JOIN catalogs c ON c.id=r.starting_catalog_id WHERE r.project_id=$1 AND r.id=$2")
         .bind(project).bind(run).fetch_optional(&mut *tx).await.map_err(storage)?;
     let (
         catalog,
@@ -429,6 +431,7 @@ async fn pg_document(
         created_at,
         closed_at,
         origin_commit_id,
+        name,
     ) = row.ok_or_else(missing)?;
     let doc:Option<(String,Vec<u8>)>=sqlx::query_as("SELECT d.path,v.source_bytes FROM catalog_documents d JOIN document_versions v ON v.id=d.document_version_id WHERE d.catalog_id=$1 ORDER BY d.path COLLATE \"C\" LIMIT 1 OFFSET $2")
         .bind(catalog).bind(i64::try_from(index).map_err(|_|invalid())?).fetch_optional(&mut *tx).await.map_err(storage)?;
@@ -454,12 +457,15 @@ async fn pg_document(
     tx.commit().await.map_err(storage)?;
     let bundle = Bundle {
         manifest: Manifest {
-            format_version: if results.iter().any(|r| r.attribution.is_some()) {
+            format_version: if name.is_some() {
+                3
+            } else if results.iter().any(|r| r.attribution.is_some()) {
                 2
             } else {
                 1
             },
             id: run,
+            name,
             commit_id,
             origin_commit_id,
             managed_directory,
@@ -543,6 +549,45 @@ impl LocalViewer {
     }
 }
 pub fn run_directory(path: PathBuf) -> Result<(), String> {
+    run_directory_open(path, false, false)
+}
+
+fn launch_browser(url: &str) {
+    use std::process::{Command, Stdio};
+    #[cfg(windows)]
+    let mut command = {
+        use std::os::windows::process::CommandExt;
+        let mut command = Command::new("rundll32.exe");
+        command
+            .arg("url.dll,FileProtocolHandler")
+            .creation_flags(0x08000000);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = Command::new("open");
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    let mut command = Command::new("xdg-open");
+    match command
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(mut child) => {
+            let url = url.to_owned();
+            std::thread::spawn(move || {
+                if !child.wait().is_ok_and(|status| status.success()) {
+                    eprintln!("Browser launch failed; open {url} manually");
+                }
+            });
+        }
+        Err(_) => eprintln!("Browser launcher unavailable; open {url} manually"),
+    }
+}
+
+/// Foreground helper; launch errors leave a usable printed URL and saved run.
+pub fn run_directory_open(path: PathBuf, browser: bool, json: bool) -> Result<(), String> {
     let address = std::env::var("QAR_LOCAL_LISTEN_ADDR")
         .unwrap_or_else(|_| "127.0.0.1:0".into())
         .parse()
@@ -552,8 +597,16 @@ pub fn run_directory(path: PathBuf) -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?;
     let result = runtime.block_on(async {
-        let server = LocalViewer::start(path, address).await?;
-        println!("Open {}", server.url());
+        let server = LocalViewer::start(path.clone(), address).await?;
+        let header=server.ui.header("local",server.run).await.map_err(|e|e.code.to_owned())?;
+        let url=server.url();
+        if json {
+            println!("{}",serde_json::json!({"id":server.run,"name":header.name,"path":path,"commit_id":header.commit_id,"state":if header.closed {"closed"}else{"open"},"url":url}));
+        } else {
+            println!("Run {} at {}\nOpen {url}\nStop the temporary viewer with Ctrl+C; saved results remain on disk.",header.name.as_deref().unwrap_or(&server.run.to_string()),path.display());
+        }
+        std::io::Write::flush(&mut std::io::stdout()).map_err(|e|e.to_string())?;
+        if browser { launch_browser(&url); }
         server
             .serve(async {
                 let _ = crate::service::shutdown_signal().await;

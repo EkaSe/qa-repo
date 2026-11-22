@@ -43,6 +43,8 @@ pub async fn check(pool: &PgPool, base: &str) {
         AcceptedCatalog::from_published(qar::read_configured_git_catalog(root, None, &a).unwrap())
             .unwrap();
     let mut archive = Bundle::from_accepted(&original, "cases").unwrap();
+    archive.manifest.name = Some("Imported local smoke".into());
+    archive.manifest.format_version = 3;
     archive
         .write_result_attributed(
             "1",
@@ -78,6 +80,7 @@ pub async fn check(pool: &PgPool, base: &str) {
         .await
         .unwrap();
     assert_eq!(saved.state, RunState::Open);
+    assert_eq!(saved.name, archive.manifest.name);
     assert_eq!(saved.results[0].status, ResultStatus::NotRun);
     assert_eq!(saved.results[0].revision, 1);
     assert_eq!(
@@ -167,6 +170,7 @@ pub async fn check(pool: &PgPool, base: &str) {
     advanced.manifest.created_at = archive.manifest.created_at.clone();
     advanced.manifest.commit_id = a.clone();
     advanced.manifest.results = archive.manifest.results.clone();
+    advanced.manifest.name = archive.manifest.name.clone();
     advanced.manifest.format_version = archive.manifest.format_version;
     // A cannot explain these bytes; the rejected import stores nothing.
     assert_eq!(

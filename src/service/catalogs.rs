@@ -116,6 +116,8 @@ pub struct RunCase {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct StoredRun {
     pub id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub project_id: Uuid,
     pub starting_catalog_id: Uuid,
     pub commit_id: String,
@@ -171,6 +173,8 @@ pub struct ResultCounts {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct RunSummary {
     pub id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub commit_id: String,
     pub created_at: String,
     pub closed_at: Option<String>,
@@ -221,6 +225,7 @@ pub async fn list_runs(
         i64,
         i64,
         i64,
+        Option<String>,
     );
     let rows: Vec<SummaryRow> = sqlx::query_as(
         "WITH page AS (
@@ -231,7 +236,7 @@ pub async fn list_runs(
          SELECT r.id,c.commit_id,to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
          to_char(r.closed_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
          (SELECT count(*) FROM catalog_cases cc WHERE cc.catalog_id=r.starting_catalog_id),
-         counts.passed,counts.failed,counts.skipped,counts.blocked
+         counts.passed,counts.failed,counts.skipped,counts.blocked,r.name
          FROM page r JOIN catalogs c ON c.id=r.starting_catalog_id
          CROSS JOIN LATERAL (
              SELECT count(*) FILTER (WHERE status='passed') AS passed,
@@ -257,8 +262,10 @@ pub async fn list_runs(
                 failed,
                 skipped,
                 blocked,
+                name,
             )| RunSummary {
                 id,
+                name,
                 commit_id,
                 created_at,
                 state: if closed_at.is_some() {
@@ -584,8 +591,8 @@ pub(crate) async fn read_run_tx(
         })
         .collect();
     let results = super::results::read_results(tx, run).await?;
-    let origin_commit_id: Option<String> =
-        sqlx::query_scalar("SELECT origin_commit_id FROM runs WHERE id=$1 AND project_id=$2")
+    let (origin_commit_id, name): (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT origin_commit_id,name FROM runs WHERE id=$1 AND project_id=$2")
             .bind(run)
             .bind(project)
             .fetch_one(&mut **tx)
@@ -598,6 +605,7 @@ pub(crate) async fn read_run_tx(
     };
     Ok(StoredRun {
         id: run,
+        name,
         project_id: project,
         starting_catalog_id: catalog,
         commit_id,
@@ -660,12 +668,15 @@ impl TryFrom<&StoredRun> for crate::portable::Bundle {
         results.sort_by(|a, b| a.case_id.cmp(&b.case_id));
         let bundle = Self {
             manifest: Manifest {
-                format_version: if results.iter().any(|r| r.attribution.is_some()) {
+                format_version: if run.name.is_some() {
+                    3
+                } else if results.iter().any(|r| r.attribution.is_some()) {
                     2
                 } else {
                     1
                 },
                 id: run.id,
+                name: run.name.clone(),
                 commit_id: run.commit_id.clone(),
                 origin_commit_id: run.origin_commit_id.clone(),
                 managed_directory: run.managed_directory.clone(),

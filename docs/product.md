@@ -38,12 +38,12 @@ An existing ID on an edited case is expected, not a duplicate against its own pr
 
 Dedicated-QA-repository automation may simplify formatting/merge later; formatter-like integration is the first workflow.
 
-## Local run workflow — planned
+## Local run workflow
 
-- Start always creates a new run, optionally named; the UUID remains its identity and names need not be unique. Discover the checkout/configuration and use its stored accepted commit. If acceptance is missing, offer to validate and accept the configured published branch first; never silently use working files or the current branch.
+- Start always creates a new run, optionally named; the UUID remains its identity and names need not be unique. Discover the checkout/configuration and use its stored accepted commit. If acceptance is missing, ask which published branch to validate, show its exact validated commit, and require confirmation. Scripts provide an explicit branch and acceptance flag. Ref/acceptance races stop for review; never silently use working files or the current branch.
 - Keep default runs in Git-ignored local storage, with an explicit directory override. List local runs with name, creation date, progress, and open/closed state; no global registry is needed initially. Open offers Resume or New; an explicit run directory works without its original repository.
 - Start/open launch the browser and manage a temporary helper. Stopping it preserves saved results; retain unsaved-draft warnings. Resume preserves source and results. Branch switches, file watchers, and repository edits never silently replace a run's content.
-- Closure offers optional portable archive export, also available later, without automatic Git commits. Run-document editing and reviewed upstream merges remain future work under the existing editing model.
+- Browser closure/export controls remain the next increment; existing CLI closure/export work without automatic Git commits. Run-document editing and reviewed upstream merges remain future work under the existing editing model.
 - VS Code offers New local run, Resume run, and Open run directory against the same storage and rules, with no manually started service. Bundled helper integration remains a technical proposal.
 
 ## Runs and results
