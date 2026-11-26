@@ -66,7 +66,7 @@ cargo run --locked --example remote_catalog -- https://github.com/owner/private.
 cargo run --locked --example remote_catalog -- git@github.com:owner/private.git target/ssh-cache main refs/tags/v1
 ```
 
-Use a full modern Git installation on PATH (2.45+ recommended) and an empty, dedicated cache directory outside the managed catalog. The default Git 2.20 on this development machine is too old for this adapter; ordinary local commands still support it. The example emits only commit/branch provenance, managed path, and counts. A remote catalog must pass publish validation, including IDs. Do not put credentials in URLs or repository files.
+Use a full modern Git installation on PATH (2.45+ recommended) and an empty, dedicated cache directory outside the managed catalog. Older installations report unsupported_git; upgrade the Git executable found first on PATH. The example emits only commit/branch provenance, managed path, and counts. A remote catalog must pass publish validation, including IDs. Do not put credentials in URLs or repository files.
 
 Configure the credential helper/SSH agent as the OS account running qar. Run Git interactively once outside qar to establish access (for example git ls-remote with the credential-free HTTPS URL). For SSH, establish known_hosts and agent keys first; qar will not ask for passwords, open login prompts, or accept new host keys. OpenSSH Host aliases/IdentityFile work; custom Git SSH wrappers are deferred. A service account does not inherit another user's credentials merely because they cloned the repository.
 
