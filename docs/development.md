@@ -56,6 +56,22 @@ To view a local run, use `qar local run view runs/my-run --out run.html`; for a 
 
 For an interactive directory run, execute `cargo run --locked -- local run serve runs/my-run` and open the printed URL. For a synthetic demo without setup, use `cargo run --locked --example viewer_demo -- --serve`; the example prints its generated run directory and UI URL. Stop with Ctrl+C; the run data remains under ignored `target/`. The same UI is available from the PostgreSQL service via `qar run view PROJECT_ID RUN_ID` without `--out`. Pass/fail shortcuts and the other-status dropdown save immediately; comments save on blur. Use the small ✕ to discard a draft and Review to resolve conflicts. Native HTTP checks: `cargo test --locked --test live_viewer`; UI state checks: `node tests/viewer_live_ui.cjs`.
 
+## Remote acquisition proof
+
+This example fetches/validates a catalog without registering a project, creating a run, or changing shared acceptance:
+
+```powershell
+cargo run --locked --example remote_catalog -- https://github.com/owner/private.git target/remote-cache main
+# Optional fourth argument: full commit ID or named branch/tag
+cargo run --locked --example remote_catalog -- git@github.com:owner/private.git target/ssh-cache main refs/tags/v1
+```
+
+Use a full modern Git installation on PATH (2.45+ recommended) and an empty, dedicated cache directory outside the managed catalog. The default Git 2.20 on this development machine is too old for this adapter; ordinary local commands still support it. The example emits only commit/branch provenance, managed path, and counts. A remote catalog must pass publish validation, including IDs. Do not put credentials in URLs or repository files.
+
+Configure the credential helper/SSH agent as the OS account running qar. Run Git interactively once outside qar to establish access (for example git ls-remote with the credential-free HTTPS URL). For SSH, establish known_hosts and agent keys first; qar will not ask for passwords, open login prompts, or accept new host keys. OpenSSH Host aliases/IdentityFile work; custom Git SSH wrappers are deferred. A service account does not inherit another user's credentials merely because they cloned the repository.
+
+Focused verification: cargo test --locked --lib remote_git. Fixtures use a loopback-only git daemon, without private hosting accounts or actual credentials. Git must include daemon and shell helpers. A minimal client bundle can use QAR_TEST_GIT_DAEMON to name a full Git executable for the fixture server. Network/process sandbox restrictions may require running these tests outside the sandbox. CI exercises the same fixtures on Windows/Linux. See [resource limits and activation gates](architecture.md#private-access-and-acquisition-proof); the cache-growth limit is monitored, not a hard transfer quota.
+
 ## Local PostgreSQL service
 
 Install a supported native PostgreSQL version; Docker/WSL are optional, not prerequisites. The service uses SQLx's Rust driver, so `psql` is a setup/administration tool rather than a runtime dependency. Create dedicated application/test roles and databases using an administrative `psql` session; for example:

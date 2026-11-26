@@ -26,7 +26,7 @@ Retired-ID reuse is configurable and allowed by default, without restoration wor
 
 When remotes are ambiguous (for example, fork `origin` versus team `upstream`), ask which repository to connect rather than guessing or equating forks. Without a remote the service can read, initialization/draft validation still work, but shared connection is unavailable. Teammates normally use `git clone`, then `qar connect`; browser-only users need no checkout.
 
-Local configuration and service connection are distinct from successful run creation. Connection establishes repository/settings access; each creation acquires, resolves, and validates its own source. The service owns shared registration and its bare partial clone; a repository UUID in tracked configuration is not the selected discovery model. Repository matching/alias rules, local association storage, and service-selection precedence remain open; uniqueness is one project per repository per service.
+Local configuration and service connection are distinct from successful run creation. Connection establishes repository/settings access; each creation acquires, resolves, and validates its own source. The service owns shared registration and its bare partial clone; private Git access uses its OS account's Git credential helper or SSH agent, independently of executor identity. qar stores no repository credentials. a repository UUID in tracked configuration is not the selected discovery model. Repository matching/alias rules, local association storage, and service-selection precedence remain open; uniqueness is one project per repository per service.
 
 ## Publication workflow
 

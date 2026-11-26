@@ -30,6 +30,7 @@ mod live_events;
 pub mod local_identity;
 pub mod local_workflow;
 pub mod portable;
+pub mod remote_git;
 mod result_policy;
 mod runs;
 pub mod service;

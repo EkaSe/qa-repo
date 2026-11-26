@@ -32,7 +32,7 @@
 - Support native Windows/PowerShell and Linux without mandatory WSL/Docker. Check tool availability; avoid unnecessary infrastructure/background processes.
 - PostgreSQL, Axum, Tokio, SQLx, and Serde are selected. Use parameterized runtime-checked SQL; builds/default tests need no live DB. DB tests explicitly opt in and use an isolated test schema.
 - The trust model is localhost. Never expose an unauthenticated write API publicly.
-- Current Git reads are network-free. Future remote access must use bare partial clones and report unsupported filtering rather than silently download full repositories.
+- Ordinary local Git reads remain network-free and reject promisor repositories. The separate remote acquisition proof uses bare partial caches and existing Git credentials; keep it separate until shared activation/resource limits are reviewed. Reject unsupported filtering without an unfiltered fallback.
 
 ## Documentation and catalog
 
