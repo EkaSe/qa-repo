@@ -1,2 +1,5 @@
 version = 1
 managed_directory = "cases"
+
+[local]
+default_branch = "main"

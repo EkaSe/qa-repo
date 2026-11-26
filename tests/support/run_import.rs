@@ -49,7 +49,8 @@ pub async fn check(pool: &PgPool, base: &str) {
             .unwrap();
     let mut archive = Bundle::from_accepted(&original, "cases").unwrap();
     archive.manifest.name = Some("Imported local smoke".into());
-    archive.manifest.format_version = 3;
+    archive.manifest.format_version = 4;
+    archive.manifest.source_branch = Some("main".into());
     archive
         .write_result_attributed(
             "1",
@@ -86,6 +87,16 @@ pub async fn check(pool: &PgPool, base: &str) {
         .unwrap();
     assert_eq!(saved.state, RunState::Open);
     assert_eq!(saved.name, archive.manifest.name);
+    assert_eq!(saved.source_branch.as_deref(), Some("main"));
+    assert_eq!(
+        local_runs::list_runs(pool, project.id, Default::default())
+            .await
+            .unwrap()
+            .runs[0]
+            .source_branch
+            .as_deref(),
+        Some("main")
+    );
     assert_eq!(saved.results[0].status, ResultStatus::NotRun);
     assert_eq!(saved.results[0].revision, 1);
     assert_eq!(
@@ -163,7 +174,8 @@ pub async fn check(pool: &PgPool, base: &str) {
     advanced.manifest.commit_id = a.clone();
     advanced.manifest.results = archive.manifest.results.clone();
     advanced.manifest.name = archive.manifest.name.clone();
-    advanced.manifest.format_version = 3;
+    advanced.manifest.format_version = 4;
+    advanced.manifest.source_branch = Some("main".into());
     assert_eq!(
         run_import::import(pool, project.id, request(&advanced, None))
             .await
@@ -186,6 +198,7 @@ pub async fn check(pool: &PgPool, base: &str) {
     let saved = local_runs::read_run(pool, project.id, created.id)
         .await
         .unwrap();
+    assert!(saved.source_branch.is_none());
     assert_eq!(saved.commit_id, b);
     assert_eq!(saved.origin_commit_id.as_deref(), Some(a.as_str()));
     assert_eq!(advanced.manifest.commit_id, a);

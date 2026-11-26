@@ -111,26 +111,21 @@ pub fn create(
     output: Option<&Path>,
     name: Option<String>,
 ) -> Result<(PathBuf, Bundle), Error> {
-    create_expected(root, output, name, None)
+    create_selected(root, output, name, None, None)
 }
 
-pub fn create_expected(
+pub fn create_selected(
     root: &Path,
     output: Option<&Path>,
     name: Option<String>,
-    expected: Option<&str>,
+    branch: Option<&str>,
+    revision: Option<&str>,
 ) -> Result<(PathBuf, Bundle), Error> {
     let root = checkout(root)?;
-    let mut bundle = directory::create(&root)?;
-    if expected.is_some_and(|hash| hash != bundle.manifest.commit_id) {
-        return Err(portable::error(
-            "destination_changed",
-            "Local acceptance changed before run creation; inspect and retry",
-        ));
-    }
+    let mut bundle = prepare_source(&root, branch, revision)?;
     if let Some(name) = name {
         bundle.manifest.name = Some(name);
-        bundle.manifest.format_version = 3;
+        bundle.manifest.format_version = bundle.manifest.format_version.max(3);
     }
     bundle.validate()?;
     let path = output
@@ -152,6 +147,8 @@ pub fn create_expected(
 pub struct RunSummary {
     pub id: Uuid,
     pub name: Option<String>,
+    pub source_branch: Option<String>,
+    pub commit_id: String,
     pub path: PathBuf,
     pub created_at: String,
     pub state: crate::RunState,
@@ -203,6 +200,8 @@ pub fn list(root: &Path) -> Result<RunList, Error> {
                 result.runs.push(RunSummary {
                     id,
                     name: manifest.name,
+                    source_branch: manifest.source_branch,
+                    commit_id: manifest.commit_id,
                     path: entry.path(),
                     created_at: manifest.created_at,
                     state: if manifest.closed_at.is_some() {
@@ -230,4 +229,114 @@ pub fn list(root: &Path) -> Result<RunList, Error> {
     });
     result.warnings.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(result)
+}
+
+enum SourceSelector<'a> {
+    Branch(&'a str),
+    Revision(&'a str),
+}
+
+/// Only checkout configuration chooses a default. Source bytes/config come from the pinned commit.
+pub fn prepare_source(
+    root: &Path,
+    branch: Option<&str>,
+    revision: Option<&str>,
+) -> Result<Bundle, Error> {
+    if branch.is_some() && revision.is_some() {
+        return Err(portable::error(
+            "conflicting_source",
+            "Supply --branch or --revision, not both",
+        ));
+    }
+    let config = match crate::read_repository_config(root) {
+        Ok(config) => config,
+        Err(e) if branch.is_some() || revision.is_some() => {
+            eprintln!("Warning: checkout configuration is not used for explicit selection: {e}");
+            None
+        }
+        Err(e) => return Err(portable::error("invalid_configuration", e.to_string())),
+    };
+    let selection = match (branch, revision) {
+        (Some(branch), _) => SourceSelector::Branch(branch),
+        (_, Some(revision)) => SourceSelector::Revision(revision),
+        _ => SourceSelector::Branch(config.as_ref().and_then(|c| c.default_branch()).ok_or_else(|| {
+            portable::error(
+                "missing_default_branch",
+                "Set [local] default_branch in checkout qar.toml, or supply --branch NAME or --revision REV",
+            )
+        })?),
+    };
+    let selector = match selection {
+        SourceSelector::Branch(branch) => {
+            if !crate::config::valid_branch(branch) {
+                return Err(portable::error(
+                    "invalid_branch",
+                    "Expected a relative local branch name, e.g. main",
+                ));
+            }
+            format!("refs/heads/{branch}")
+        }
+        SourceSelector::Revision(revision) => revision.to_owned(),
+    };
+    let (commit, source_branch) =
+        crate::git::resolve_local_source(root, &selector).map_err(|e| {
+            portable::error(
+                "source_resolution_failed",
+                format!("Cannot resolve {selector}: {e}"),
+            )
+        })?;
+    let (catalog, managed) = crate::git::read_configured_git_snapshot(root, None, &commit)
+        .map_err(|e| {
+            portable::error(
+                "git_read_failed",
+                format!("Source {selector} at {commit}: {e}"),
+            )
+        })?;
+    let catalog = crate::AcceptedCatalog::from_published(catalog).map_err(|e| {
+        let mut message = format!("Source {selector} at {commit}: {e}");
+        if let crate::AcceptedCatalogError::InvalidCatalog(diagnostics) = &e {
+            for diagnostic in diagnostics {
+                message.push_str(&format!(
+                    "\n  {} bytes {}..{}: {:?}",
+                    diagnostic.path.display(),
+                    diagnostic.source_range.start,
+                    diagnostic.source_range.end,
+                    diagnostic.kind
+                ));
+            }
+        }
+        message.push_str("\nFix the reported source problems and commit before creating a run.");
+        portable::error("invalid_catalog", message)
+    })?;
+    let managed = managed
+        .to_str()
+        .ok_or_else(|| portable::invalid("Managed path must be UTF-8"))?
+        .replace('\\', "/");
+    let mut bundle = Bundle::from_accepted(&catalog, &managed)?;
+    bundle.manifest.source_branch = source_branch;
+    if bundle.manifest.source_branch.is_some() {
+        bundle.manifest.format_version = 4;
+    }
+    eprintln!("Source {selector} at {commit}");
+    let checkout_managed = config
+        .as_ref()
+        .map(|c| c.managed_directory().to_string_lossy().into_owned());
+    let mut paths = vec!["qar.toml", managed.as_str()];
+    if let Some(path) = &checkout_managed {
+        paths.push(path);
+    }
+    match crate::git::changed_source_paths(root, &paths) {
+        Ok(changes) if !changes.is_empty() => {
+            eprintln!(
+                "Uncommitted source changes excluded (checkout local.default_branch is used only when selecting the default):"
+            );
+            for path in changes {
+                eprintln!("  {path}");
+            }
+        }
+        Err(e) => eprintln!("Warning: could not inspect excluded working changes: {e}"),
+        _ => (),
+    }
+    bundle.validate()?;
+    Ok(bundle)
 }

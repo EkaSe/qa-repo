@@ -11,12 +11,13 @@
 - Inspect the repository and Git status; preserve existing user work.
 - Read README.md and relevant docs. `docs/product.md` owns behavior, `docs/architecture.md` technical choices, and `docs/roadmap.md` implementation/approval status and open decisions. Proposals are not approvals.
 - Direct user instructions and subsequent explicit approvals take precedence over earlier restrictions. Update the appropriate document when decisions change.
-- The local PostgreSQL pilot includes registration, acceptance, shared immutable catalogs, runs, and ID-only results/closure. Follow its byte-preservation, project-isolation, revision, and locking invariants. Results do not prove which wording was executed.
-- Standalone execution/export and create-only database uploads are approved. Uploads must exactly match any valid commit readable in the target project's Git repository; each gets a fresh database run UUID and never advances acceptance or merges into/replaces an existing run. Offline snapshots and interactive localhost result/comment UI are approved for PostgreSQL first, then local directories, sharing rendering and run rules. Source editing, remote onboarding, and publication automation still need bounded approval. Follow the roadmap for approved allocation and live-delivery boundaries.
+- The current PostgreSQL pilot includes legacy acceptance, shared immutable catalogs, runs, and ID-only results/closure. The agreed target selects/fetches/resolves/validates source at creation, removing acceptance and older-valid fallback; standalone creation now implements local selection/validation and branch provenance, while shared creation awaits the bounded remote cutover. Preserve bytes, project isolation, existing runs, revisions, and locking. Results do not prove which wording was executed.
+- Standalone execution/export and create-only database uploads are approved. Uploads must exactly match any valid commit readable in the target project's Git repository; each gets a fresh database run UUID and never merges into/replaces an existing run. Offline snapshots and interactive localhost result/comment UI share rendering and run rules across PostgreSQL and local directories. Source editing, tested-version tracking, explicit upstream merging, and remote onboarding require separate bounded approval. Follow the roadmap for creation migration, allocation, and live-delivery boundaries.
 
 ## Implementation discipline
 
 - Work in small, independently verifiable increments: state the change, implement it, run relevant checks, and report limitations. Stop before expanding scope.
+- Breaking API changes are allowed for the creation migration; preserving stored runs and allocation high-water marks remains required.
 - Use a Rust modular monolith with simple explicit types/data flow. Conceptual boundaries do not require separate crates, traits, or layers.
 - Explain dependencies before adding them. Discuss frameworks, persistence choices, parser designs, and substantial schema/API changes before implementation.
 - Prefer tests of domain invariants and failure cases; identify what they protect.

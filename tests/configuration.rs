@@ -625,3 +625,31 @@ fn junction_in_creation_path_is_rejected_before_any_external_directory_write() {
     assert!(!outside.path().join("cases").exists());
     assert!(!root.path().join("qar.toml").exists());
 }
+#[test]
+fn optional_local_defaults_preserve_version_one_and_strict_keys() {
+    let base = "version=1\nmanaged_directory='cases'\n";
+    assert!(
+        qar::RepositoryConfig::parse(base)
+            .unwrap()
+            .default_branch()
+            .is_none()
+    );
+    let config =
+        qar::RepositoryConfig::parse(&format!("{base}[local]\ndefault_branch='feature/cases'\n"))
+            .unwrap();
+    assert_eq!(config.version(), 1);
+    assert_eq!(config.default_branch(), Some("feature/cases"));
+    for settings in [
+        "default_branch=1",
+        "defalt_branch='main'",
+        "default_branch='refs/heads/main'",
+        "default_branch='main^'",
+        "default_branch=''",
+        "default_branch='a.lock/b'",
+    ] {
+        assert!(
+            qar::RepositoryConfig::parse(&format!("{base}[local]\n{settings}\n")).is_err(),
+            "{settings}"
+        );
+    }
+}

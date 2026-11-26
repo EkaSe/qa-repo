@@ -17,6 +17,14 @@ pub struct RepositoryConfig {
     managed_directory: String,
     #[serde(default, skip_serializing_if = "AllocationMode::is_online")]
     allocation_mode: AllocationMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    local: Option<LocalSettings>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct LocalSettings {
+    default_branch: Option<String>,
 }
 
 /// Portable repository default; explicit command options take precedence.
@@ -52,6 +60,14 @@ impl RepositoryConfig {
             ));
         }
         validate_managed(&config.managed_directory)?;
+        if let Some(branch) = config.default_branch()
+            && !valid_branch(branch)
+        {
+            return Err(ConfigError::new(
+                "invalid_default_branch",
+                "local.default_branch must be a relative local branch name",
+            ));
+        }
         Ok(config)
     }
 
@@ -72,7 +88,14 @@ impl RepositoryConfig {
             version: 1,
             managed_directory: path.to_string(),
             allocation_mode: AllocationMode::Online,
+            local: None,
         })
+    }
+
+    pub fn default_branch(&self) -> Option<&str> {
+        self.local
+            .as_ref()
+            .and_then(|local| local.default_branch.as_deref())
     }
 
     pub fn managed_directory(&self) -> &Path {
@@ -306,4 +329,21 @@ fn ensure_directory(root: &Path, managed: &Path) -> Result<(), ConfigError> {
         }
     }
     Ok(())
+}
+
+/// Portable subset of Git local branch names, without refs/heads/ prefix.
+pub(crate) fn valid_branch(branch: &str) -> bool {
+    !branch.is_empty()
+        && !branch.starts_with(['-', '/'])
+        && !branch.starts_with("refs/")
+        && !branch.ends_with(['/', '.'])
+        && !branch.contains("..")
+        && !branch.contains("@{")
+        && branch != "@"
+        && !branch
+            .chars()
+            .any(|c| c.is_control() || " ~^:?*[\\".contains(c))
+        && branch
+            .split('/')
+            .all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
 }

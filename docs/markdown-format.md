@@ -32,7 +32,7 @@ This API is extraction only: it does not check malformed identity comments, and 
 
 Inside the managed directory, outermost Markdown checkboxes automatically become cases. Nested checkboxes become steps. Both checked and unchecked boxes identify cases; execution results remain server-managed.
 
-Identity metadata uses case-sensitive HTML comments on the case's opening line, after its checkbox. `<!-- test id=104 -->` assigns identity, while `<!-- test -->` or no comment means unassigned. IDs are positive ASCII decimal strings without leading zeros; no TC prefix or `new` value is accepted. ID allocation and filesystem write-back remain unimplemented.
+Identity metadata uses case-sensitive HTML comments on the case's opening line, after its checkbox. `<!-- test id=104 -->` assigns identity, while `<!-- test -->` or no comment means unassigned. IDs are positive ASCII decimal strings without leading zeros; no TC prefix or `new` value is accepted. Explicit `qar fix` implements allocation/minimal filesystem write-back; see the [CLI contract](cli.md#id-allocation).
 
 ## Identity API and grammar
 
@@ -44,11 +44,11 @@ The scanner recognizes lowercase `test` followed by whitespace, a closing-commen
 
 Metadata-looking text inside HTML tag attributes is excluded using Markdown HTML regions and quote-aware tag boundaries, including multiline attributes and CRLF event gaps. Actual comments between tags remain eligible for metadata diagnostics. Attribute text cannot supply a case ID or satisfy publish completeness. This boundary scanner does not render HTML or provide HTML sanitization.
 
-Unclosed test comments are diagnosed through the current line, then scanning continues. Checkbox extraction still follows pulldown-cmark: malformed HTML that hides subsequent Markdown may prevent some candidates from being discovered. Errors always block acceptance; recovery does not invent hidden cases. Document diagnostics alone do not establish cross-file validity or acceptance: the catalog validator checks global uniqueness; reservations/history and server acceptance remain future work.
+Unclosed test comments are diagnosed through the current line, then scanning continues. Checkbox extraction still follows pulldown-cmark: malformed HTML that hides subsequent Markdown may prevent some candidates from being discovered. Errors block complete-catalog eligibility for creation/incoming Git snapshots; recovery does not invent hidden cases. Document diagnostics alone do not establish cross-file validity: the catalog validator checks global uniqueness. Historical identity-policy enforcement remains future work.
 
 Preserve original source and unrelated Markdown. Parsing continues through recoverable errors, returning recognizable cases and location-based diagnostics rather than failing the entire extraction. Recovery must not silently invent identities or boundaries. Exact recovery rules for ambiguous regions remain unresolved.
 
-Malformed test metadata and invalid or duplicate permanent IDs prohibit publication of the complete catalog. The last valid catalog remains active. Missing metadata on a new checkbox and a deliberate placeholder are not errors. Unrelated prose and comments are ignored by case interpretation and preserved.
+Malformed test metadata and invalid/duplicate IDs block complete-catalog publish validation. Draft validation permits missing IDs/placeholders; creation and incoming Git snapshots require assigned unique IDs. An invalid selected snapshot stops creation, without falling back to an older valid catalog. Existing runs retain their saved source/annotations. Unrelated prose/comments are preserved. Future interactive editing must retain drafts and diagnostics without discarding or guessing existing annotations; its exact draft/save/execution boundary remains undecided, rather than automatically applying strict creation rules to every keystroke. See [editing behavior](product.md#source-editing-from-runs--future).
 
 ## Illustrative syntax
 

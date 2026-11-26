@@ -480,40 +480,9 @@ pub fn acceptance(root: &Path) -> Result<Option<LocalAcceptance>, Error> {
 }
 
 pub fn create(root: &Path) -> Result<Bundle, Error> {
-    let checkout = crate::git_worktree_root(root)
-        .map_err(|cause| error("git_read_failed", cause.to_string()))?;
-    // Common-dir discovery does not require that a particular branch exists.
-    let common = crate::git::local_repository(&checkout, "qar-local-discovery")
-        .map_err(|cause| error("git_read_failed", cause.to_string()))?;
-    let _held = lock(&common.join("qar-local.lock"))?;
-    let accepted = read_acceptance(&common)?
-        .ok_or_else(|| error("no_accepted_catalog", "Run qar local accept first"))?;
-    crate::git::local_repository(&checkout, &accepted.branch)
-        .map_err(|cause| error("invalid_local_state", cause.to_string()))?;
-    // Resolving the configured ref again only reports discrepancy; it never accepts.
-    if crate::git::local_branch_commit(&common, &accepted.branch)
-        .ok()
-        .as_deref()
-        != Some(accepted.commit_id.as_str())
-    {
-        eprintln!(
-            "Published branch differs or is unavailable; using the stored local accepted commit."
-        );
-    }
-    let (source, managed) =
-        crate::git::read_configured_git_snapshot(&common, None, &accepted.commit_id)
-            .map_err(|cause| error("git_read_failed", cause.to_string()))?;
-    let source = AcceptedCatalog::from_published(source)
-        .map_err(|cause| error("invalid_catalog", cause.to_string()))?;
-    let managed = managed
-        .to_str()
-        .ok_or_else(|| portable::invalid("Managed path must be UTF-8"))?;
-    let managed = if cfg!(windows) {
-        managed.replace('\\', "/")
-    } else {
-        managed.to_owned()
-    };
-    Bundle::from_accepted(&source, &managed)
+    let checkout =
+        crate::git_worktree_root(root).map_err(|e| error("git_read_failed", e.to_string()))?;
+    crate::local_workflow::prepare_source(&checkout, None, None)
 }
 
 #[cfg(all(test, unix))]

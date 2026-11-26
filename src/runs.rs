@@ -13,8 +13,8 @@ use crate::{
     catalog::{SourceDocument, parse_catalog},
 };
 
-/// An immutable catalog the trusted caller identifies as the current accepted
-/// published state. Construction checks content, not branch membership or DB state.
+/// An immutable, completely validated Git catalog. The historical name remains
+/// while shared creation migrates; it implies neither branch membership nor DB acceptance.
 #[derive(Debug, Clone)]
 pub struct AcceptedCatalog {
     snapshot: Arc<CatalogSnapshot>,
@@ -60,9 +60,9 @@ pub enum AcceptedCatalogError {
 impl fmt::Display for AcceptedCatalogError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidCommitId => f.write_str("Accepted source requires a full Git commit ID"),
+            Self::InvalidCommitId => f.write_str("Validated source requires a full Git commit ID"),
             Self::PartialCatalog => {
-                f.write_str("Accepted source requires a complete managed catalog")
+                f.write_str("Validated source requires a complete managed catalog")
             }
             Self::InvalidDocumentPath(path) => write!(
                 f,
@@ -74,7 +74,7 @@ impl fmt::Display for AcceptedCatalogError {
             }
             Self::InvalidCatalog(diagnostics) => write!(
                 f,
-                "Accepted source has {} publication-blocking content errors",
+                "Source has {} publication-blocking content errors",
                 diagnostics.len()
             ),
         }
@@ -84,7 +84,7 @@ impl fmt::Display for AcceptedCatalogError {
 impl std::error::Error for AcceptedCatalogError {}
 
 impl AcceptedCatalog {
-    /// The caller must supply the stored accepted published commit and matching
+    /// The caller must supply the exact resolved Git commit and matching
     /// Git-read content. No arbitrary-revision run-creation operation is provided.
     /// Rebuilds parsed state because the loader's public catalog is mutable.
     pub fn from_published(source: GitCatalog) -> Result<Self, AcceptedCatalogError> {

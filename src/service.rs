@@ -213,6 +213,13 @@ pub fn migrator() -> Migrator {
             include_str!("../migrations/0009_allocation_counter.sql").into_sql_str(),
             false,
         ),
+        Migration::new(
+            10,
+            "run source branch".into(),
+            MigrationType::Simple,
+            include_str!("../migrations/0010_run_source_branch.sql").into_sql_str(),
+            false,
+        ),
     ])
 }
 

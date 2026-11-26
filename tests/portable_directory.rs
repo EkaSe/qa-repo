@@ -32,6 +32,35 @@ fn bundle() -> Bundle {
 }
 
 #[test]
+fn branch_provenance_survives_writes_closure_and_transfer_without_source_git() {
+    let root = tempfile::tempdir().unwrap();
+    let mut source = bundle();
+    source.manifest.source_branch = Some("feature/checklists".into());
+    assert!(source.validate().is_err()); // Older versions cannot claim provenance.
+    source.manifest.format_version = 4;
+    source.validate().unwrap();
+    let fingerprint = source.fingerprint().unwrap();
+    let mut alternate = source.clone();
+    alternate.manifest.source_branch = Some("other".into());
+    assert_ne!(fingerprint, alternate.fingerprint().unwrap());
+    for branch in ["", "refs/heads/main", "main\n", "../main", "main.lock"] {
+        alternate.manifest.source_branch = Some(branch.into());
+        assert!(alternate.validate().is_err());
+    }
+    let path = root.path().join("run");
+    directory::save(&path, &source, ExpectedTarget::Absent).unwrap();
+    directory::write_result(&path, "1", ResultStatus::Passed, None, None).unwrap();
+    directory::write_result(&path, "1", ResultStatus::NotRun, None, Some(1)).unwrap();
+    let closed = directory::close(&path).unwrap();
+    assert_eq!(closed.manifest.source_branch, source.manifest.source_branch);
+    assert_eq!(closed.manifest.format_version, 4);
+    let copied: Bundle = serde_json::from_slice(&serde_json::to_vec(&closed).unwrap()).unwrap();
+    let export = root.path().join("export");
+    directory::save(&export, &copied, ExpectedTarget::Absent).unwrap();
+    assert_eq!(directory::read(&export).unwrap(), closed);
+}
+
+#[test]
 fn reset_keeps_details_and_monotonic_revisions_across_directory_and_json_round_trips() {
     let root = tempfile::tempdir().unwrap();
     let out = root.path().join("run");
@@ -87,7 +116,7 @@ fn portable_index_hash_membership_versions_and_claims_are_validated() {
     corrupt.manifest.documents[0].path = "../escape.md".into();
     assert!(corrupt.validate().is_err());
     let mut corrupt = valid.clone();
-    corrupt.manifest.format_version = 4;
+    corrupt.manifest.format_version = 5;
     assert!(corrupt.validate().is_err());
     let mut corrupt = valid.clone();
     corrupt
@@ -300,7 +329,7 @@ fn success(args: &[&str]) -> Value {
 }
 
 #[test]
-fn standalone_cli_uses_accepted_git_state_and_exports_with_exact_destination_confirmation() {
+fn standalone_cli_validates_selected_git_state_and_exports_with_exact_destination_confirmation() {
     let root = tempfile::tempdir().unwrap();
     let repo = root.path().join("repo");
     fs::create_dir(&repo).unwrap();
@@ -327,16 +356,6 @@ fn standalone_cli_uses_accepted_git_state_and_exports_with_exact_destination_con
     let export = export.to_str().unwrap();
     let failed = cli(&["local", "run", "create", "--repo-root", repo, "--out", run]);
     assert_eq!(failed.status.code(), Some(2));
-    success(&[
-        "local",
-        "accept",
-        "--repo-root",
-        repo,
-        "--branch",
-        "main",
-        "--format",
-        "json",
-    ]);
     fs::write(
         Path::new(repo).join("cases/a.md"),
         "- [ ] Uncommitted draft\n",
@@ -345,11 +364,22 @@ fn standalone_cli_uses_accepted_git_state_and_exports_with_exact_destination_con
     git(Path::new(repo), &["add", "."]);
     git(Path::new(repo), &["commit", "-m", "Invalid newer draft"]);
     assert_eq!(
-        cli(&["local", "accept", "--repo-root", repo, "--branch", "main"])
-            .status
-            .code(),
+        cli(&[
+            "local",
+            "run",
+            "create",
+            "--repo-root",
+            repo,
+            "--out",
+            run,
+            "--branch",
+            "main"
+        ])
+        .status
+        .code(),
         Some(2)
     );
+    assert!(!Path::new(run).exists());
     let created = success(&[
         "local",
         "run",
@@ -358,6 +388,8 @@ fn standalone_cli_uses_accepted_git_state_and_exports_with_exact_destination_con
         repo,
         "--out",
         run,
+        "--revision",
+        &accepted,
         "--format",
         "json",
     ]);
@@ -441,8 +473,23 @@ fn standalone_cli_uses_accepted_git_state_and_exports_with_exact_destination_con
     assert!(
         String::from_utf8(invalid.stderr)
             .unwrap()
-            .contains("full lowercase commit hash")
+            .contains("missing_default_branch")
     );
+    // Legacy metadata, even corrupt, cannot select or block an explicit source.
+    let created = success(&[
+        "local",
+        "run",
+        "create",
+        "--repo-root",
+        repo,
+        "--out",
+        root.path().join("explicit-output").to_str().unwrap(),
+        "--revision",
+        &accepted,
+        "--format",
+        "json",
+    ]);
+    assert_eq!(created["manifest"]["commit_id"], accepted);
     // Reading/executing a saved directory does not require the original repo.
     fs::rename(Path::new(repo), root.path().join("moved-repo")).unwrap();
     let saved = success(&["local", "run", "show", run, "--format", "json"]);

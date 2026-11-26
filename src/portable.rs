@@ -136,6 +136,8 @@ pub struct Manifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     pub commit_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_branch: Option<String>,
     /// Original run source when import verifies its documents against a later commit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin_commit_id: Option<String>,
@@ -174,7 +176,7 @@ impl Manifest {
     /// Check the index without reading document bodies. Full publish/source
     /// validation remains the responsibility of Bundle::validate.
     pub(crate) fn validate_metadata(&self) -> Result<(), Error> {
-        if !matches!(self.format_version, 1..=3)
+        if !matches!(self.format_version, 1..=4)
             || self.index_version != 1
             || !path(&self.managed_directory)
         {
@@ -187,6 +189,13 @@ impl Manifest {
         {
             return Err(invalid(
                 "Run names require version 3 and a nonempty single-line label",
+            ));
+        }
+        if let Some(branch) = &self.source_branch
+            && (self.format_version < 4 || !crate::config::valid_branch(branch))
+        {
+            return Err(invalid(
+                "Branch provenance requires version 4 and a relative branch name",
             ));
         }
         for id in std::iter::once(&self.commit_id).chain(self.origin_commit_id.iter()) {
@@ -281,6 +290,7 @@ impl Bundle {
                 name: None,
                 commit_id: source.commit_id().into(),
                 origin_commit_id: None,
+                source_branch: None,
                 managed_directory: managed.into(),
                 index_version: 1,
                 created_at: now(),
@@ -308,7 +318,7 @@ impl Bundle {
     pub fn validate(&self) -> Result<(), Error> {
         self.manifest.validate_metadata()?;
         let m = &self.manifest;
-        if !matches!(m.format_version, 1..=3) || m.index_version != 1 {
+        if !matches!(m.format_version, 1..=4) || m.index_version != 1 {
             return Err(invalid("Unsupported archive/index version"));
         }
         if !path(&m.managed_directory) {
@@ -414,7 +424,9 @@ impl Bundle {
     pub fn fingerprint(&self) -> Result<String, Error> {
         self.validate()?;
         let mut manifest = self.manifest.clone();
-        manifest.format_version = if manifest.name.is_some() {
+        manifest.format_version = if manifest.source_branch.is_some() {
+            4
+        } else if manifest.name.is_some() {
             3
         } else if manifest.results.iter().any(|r| r.attribution.is_some()) {
             2

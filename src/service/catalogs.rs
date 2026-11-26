@@ -122,6 +122,8 @@ pub struct StoredRun {
     pub starting_catalog_id: Uuid,
     pub commit_id: String,
     pub origin_commit_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_branch: Option<String>,
     pub managed_directory: String,
     pub index_version: i32,
     pub created_at: String,
@@ -173,6 +175,7 @@ pub struct ResultCounts {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct RunSummary {
     pub id: Uuid,
+    pub source_branch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     pub commit_id: String,
@@ -226,6 +229,7 @@ pub async fn list_runs(
         i64,
         i64,
         Option<String>,
+        Option<String>,
     );
     let rows: Vec<SummaryRow> = sqlx::query_as(
         "WITH page AS (
@@ -236,7 +240,7 @@ pub async fn list_runs(
          SELECT r.id,c.commit_id,to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
          to_char(r.closed_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
          (SELECT count(*) FROM catalog_cases cc WHERE cc.catalog_id=r.starting_catalog_id),
-         counts.passed,counts.failed,counts.skipped,counts.blocked,r.name
+         counts.passed,counts.failed,counts.skipped,counts.blocked,r.name,r.source_branch
          FROM page r JOIN catalogs c ON c.id=r.starting_catalog_id
          CROSS JOIN LATERAL (
              SELECT count(*) FILTER (WHERE status='passed') AS passed,
@@ -263,7 +267,9 @@ pub async fn list_runs(
                 skipped,
                 blocked,
                 name,
+                source_branch,
             )| RunSummary {
+                source_branch,
                 id,
                 name,
                 commit_id,
@@ -591,13 +597,15 @@ pub(crate) async fn read_run_tx(
         })
         .collect();
     let results = super::results::read_results(tx, run).await?;
-    let (origin_commit_id, name): (Option<String>, Option<String>) =
-        sqlx::query_as("SELECT origin_commit_id,name FROM runs WHERE id=$1 AND project_id=$2")
-            .bind(run)
-            .bind(project)
-            .fetch_one(&mut **tx)
-            .await
-            .map_err(storage)?;
+    let (origin_commit_id, name, source_branch): (Option<String>, Option<String>, Option<String>) =
+        sqlx::query_as(
+            "SELECT origin_commit_id,name,source_branch FROM runs WHERE id=$1 AND project_id=$2",
+        )
+        .bind(run)
+        .bind(project)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(storage)?;
     let state = if closed_at.is_some() {
         crate::RunState::Closed
     } else {
@@ -610,6 +618,7 @@ pub(crate) async fn read_run_tx(
         starting_catalog_id: catalog,
         commit_id,
         origin_commit_id,
+        source_branch,
         managed_directory,
         index_version,
         created_at,
@@ -668,7 +677,9 @@ impl TryFrom<&StoredRun> for crate::portable::Bundle {
         results.sort_by(|a, b| a.case_id.cmp(&b.case_id));
         let bundle = Self {
             manifest: Manifest {
-                format_version: if run.name.is_some() {
+                format_version: if run.source_branch.is_some() {
+                    4
+                } else if run.name.is_some() {
                     3
                 } else if results.iter().any(|r| r.attribution.is_some()) {
                     2
@@ -679,6 +690,7 @@ impl TryFrom<&StoredRun> for crate::portable::Bundle {
                 name: run.name.clone(),
                 commit_id: run.commit_id.clone(),
                 origin_commit_id: run.origin_commit_id.clone(),
+                source_branch: run.source_branch.clone(),
                 managed_directory: run.managed_directory.clone(),
                 index_version: u32::try_from(run.index_version)
                     .map_err(|_| invalid("Invalid index version"))?,

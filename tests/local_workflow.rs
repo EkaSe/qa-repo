@@ -36,7 +36,7 @@ fn repo() -> tempfile::TempDir {
     fs::create_dir(root.path().join("cases")).unwrap();
     fs::write(
         root.path().join("qar.toml"),
-        "version=1\nmanaged_directory='cases'\n",
+        "version=1\nmanaged_directory='cases'\n[local]\ndefault_branch='main'\n",
     )
     .unwrap();
     fs::write(
@@ -64,14 +64,116 @@ fn identity(root: &Path) -> std::path::PathBuf {
 }
 
 #[test]
-fn new_runs_use_saved_acceptance_names_and_targeted_ignore_without_following_repository_edits() {
+fn source_precedence_strict_branches_and_committed_configuration() {
+    let root = repo();
+    let first = git(root.path(), &["rev-parse", "HEAD"]);
+    git(root.path(), &["branch", "other"]);
+    git(root.path(), &["tag", "main"]);
+    // The tracked default can differ from this checkout; selection must not recurse.
+    fs::write(
+        root.path().join("qar.toml"),
+        "version=1\nmanaged_directory='cases'\n[local]\ndefault_branch='missing'\n",
+    )
+    .unwrap();
+    git(root.path(), &["add", "qar.toml"]);
+    git(
+        root.path(),
+        &["commit", "-m", "Different committed default"],
+    );
+    let selected = git(root.path(), &["rev-parse", "refs/heads/main"]);
+    fs::write(
+        root.path().join("qar.toml"),
+        "version=1\nmanaged_directory='drafts'\n[local]\ndefault_branch='main'\n",
+    )
+    .unwrap();
+    fs::create_dir(root.path().join("drafts")).unwrap();
+    fs::write(root.path().join("drafts/ignored.md"), "- [ ] Draft\n").unwrap();
+    fs::write(
+        root.path().join("cases/a.md"),
+        "- [ ] Invalid working draft\n",
+    )
+    .unwrap();
+    let source = local_workflow::prepare_source(root.path(), None, None).unwrap();
+    assert_eq!(source.manifest.commit_id, selected);
+    assert_eq!(source.manifest.managed_directory, "cases");
+    assert_eq!(source.manifest.source_branch.as_deref(), Some("main"));
+    assert_eq!(source.manifest.cases.len(), 2);
+    let other = local_workflow::prepare_source(root.path(), Some("other"), None).unwrap();
+    assert_eq!(other.manifest.commit_id, first);
+    assert_eq!(other.manifest.source_branch.as_deref(), Some("other"));
+    assert!(local_workflow::prepare_source(root.path(), None, Some("main")).is_err());
+    for branch in ["absent", "refs/heads/main", "main^", "../main", "-main"] {
+        assert!(
+            local_workflow::prepare_source(root.path(), Some(branch), None).is_err(),
+            "{branch}"
+        );
+    }
+    assert_eq!(
+        local_workflow::prepare_source(root.path(), Some("other"), Some("HEAD"))
+            .unwrap_err()
+            .code,
+        "conflicting_source"
+    );
+    let detached = local_workflow::prepare_source(root.path(), None, Some(&first)).unwrap();
+    assert_eq!(detached.manifest.commit_id, first);
+    assert!(detached.manifest.source_branch.is_none());
+    // Moving the branch cannot mutate an already prepared snapshot.
+    git(root.path(), &["update-ref", "refs/heads/main", &first]);
+    assert_eq!(source.manifest.commit_id, selected);
+    assert_eq!(
+        local_workflow::prepare_source(root.path(), Some("main"), None)
+            .unwrap()
+            .manifest
+            .commit_id,
+        first
+    );
+}
+
+#[test]
+fn missing_default_never_uses_head_or_legacy_acceptance_and_invalid_heads_fail() {
+    let root = repo();
+    directory::accept(root.path(), "main").unwrap(); // Legacy counter seed only.
+    fs::write(
+        root.path().join("qar.toml"),
+        "version=1\nmanaged_directory='cases'\n",
+    )
+    .unwrap();
+    assert_eq!(
+        local_workflow::create(root.path(), None, None)
+            .unwrap_err()
+            .code,
+        "missing_default_branch"
+    );
+    assert!(!root.path().join(".qar/runs").exists());
+    let pinned = local_workflow::prepare_source(root.path(), None, Some("HEAD")).unwrap();
+    fs::write(root.path().join("cases/a.md"), "- [ ] Missing ID\n").unwrap();
+    git(root.path(), &["add", "qar.toml", "cases/a.md"]);
+    git(root.path(), &["commit", "-m", "Invalid newer catalog"]);
+    assert_eq!(
+        local_workflow::create_selected(root.path(), None, None, Some("main"), None)
+            .unwrap_err()
+            .code,
+        "invalid_catalog"
+    );
+    assert!(!root.path().join(".qar/runs").exists());
+    assert_eq!(
+        local_workflow::prepare_source(root.path(), None, Some(&pinned.manifest.commit_id))
+            .unwrap()
+            .sources,
+        pinned.sources
+    );
+}
+
+#[test]
+fn new_runs_pin_current_branch_preserve_names_and_append_targeted_ignore() {
     let root = repo();
     let accepted = directory::accept(root.path(), "main").unwrap();
     let before = fs::read(root.path().join(".gitignore")).unwrap();
     let (one, original) =
         local_workflow::create(root.path(), None, Some("Smoke 🦀".into())).unwrap();
     assert_eq!(original.manifest.name.as_deref(), Some("Smoke 🦀"));
-    assert_eq!(original.manifest.format_version, 3);
+    assert_eq!(original.manifest.format_version, 4);
+    assert_eq!(original.manifest.source_branch.as_deref(), Some("main"));
     let ignore = fs::read(root.path().join(".gitignore")).unwrap();
     assert!(ignore.starts_with(&before));
     assert!(ignore.ends_with(b"\r\n/.qar/runs/\r\n"));
@@ -94,8 +196,8 @@ fn new_runs_use_saved_acceptance_names_and_targeted_ignore_without_following_rep
     git(root.path(), &["commit", "-m", "New published head"]);
     let (two, next) = local_workflow::create(root.path(), None, Some("Smoke 🦀".into())).unwrap();
     assert_ne!(one, two);
-    assert_eq!(next.manifest.commit_id, accepted.commit_id);
-    assert_eq!(next.sources, original.sources);
+    assert_ne!(next.manifest.commit_id, accepted.commit_id);
+    assert_ne!(next.sources, original.sources);
     assert_eq!(directory::read(&one).unwrap(), original);
     assert_eq!(fs::read(root.path().join(".gitignore")).unwrap(), ignore);
     let custom = root.path().join("custom-run");
@@ -115,7 +217,7 @@ fn new_runs_use_saved_acceptance_names_and_targeted_ignore_without_following_rep
     directory::write_result_attributed(&one, "1", ResultStatus::Passed, None, None, Some(author))
         .unwrap();
     let named = directory::read(&one).unwrap();
-    assert_eq!(named.manifest.format_version, 3);
+    assert_eq!(named.manifest.format_version, 4);
     assert_eq!(named.manifest.name, original.manifest.name);
     let mut older = named.clone();
     older.manifest.format_version = 2;
@@ -181,12 +283,6 @@ fn accepting_after_review_rejects_a_moved_branch_and_preserves_previous_acceptan
             .code,
         "destination_changed"
     );
-    assert_eq!(
-        local_workflow::create_expected(root.path(), None, None, Some(reviewed.commit_id()))
-            .unwrap_err()
-            .code,
-        "destination_changed"
-    );
     assert!(!root.path().join(".qar/runs").exists());
 }
 
@@ -240,6 +336,11 @@ async fn one_command_start_always_creates_and_explicit_open_resumes_without_git(
     let root = repo();
     let personal = tempfile::tempdir().unwrap();
     let config = identity(personal.path());
+    fs::write(
+        root.path().join("qar.toml"),
+        "version=1\nmanaged_directory='cases'\n",
+    )
+    .unwrap();
     let rejected = cli(
         &config,
         root.path(),
@@ -252,7 +353,6 @@ async fn one_command_start_always_creates_and_explicit_open_resumes_without_git(
         "start",
         "--branch",
         "main",
-        "--accept",
         "--name",
         "Smoke",
         "--no-browser",
@@ -300,6 +400,11 @@ async fn one_command_start_always_creates_and_explicit_open_resumes_without_git(
         .unwrap();
     assert_eq!(written.status(), 200);
     drop(server);
+    fs::write(
+        root.path().join("qar.toml"),
+        "version=1\nmanaged_directory='cases'\n[local]\ndefault_branch='main'\n",
+    )
+    .unwrap();
     let (other, second) = start(&config, root.path(), &args);
     assert_ne!(first["id"], second["id"]);
     drop(other);

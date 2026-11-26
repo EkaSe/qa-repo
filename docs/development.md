@@ -4,6 +4,8 @@ Use native Rust/Cargo and Git on PATH. Windows/PowerShell and Linux are supporte
 
 ## Try it
 
+Standalone creation now resolves and validates its branch/revision at creation without acceptance. The shared PostgreSQL creation pilot still uses legacy acceptance until its separate fetch-on-creation cutover. Existing saved runs/archives remain readable.
+
 Start with the [README quick start](../README.md#try-it-now); use the [CLI reference](cli.md) for options and output contracts. `cargo doc --no-deps --open` opens the library API; start with `AcceptedCatalog`, `Run`, and `RunError`.
 
 To install the current executable locally:
@@ -33,21 +35,20 @@ After `qar init`, run `qar fix --offline` to assign missing IDs without PostgreS
 
 ## Standalone runs
 
-After installing qar and configuring identity, use `qar local start --name "Smoke test"` from a checkout. First start asks which branch to validate and confirms the exact commit; subsequent starts use saved acceptance and always create a new run. Browser launch is automatic; stop its foreground helper with Ctrl+C. `qar local list` shows saved runs and `qar local open` offers a selection. `qar local open PATH` resumes an explicit directory without the original repository. Use `--no-browser --format json` for headless helpers; scripts initialize acceptance with `--branch main --accept`. Defaults live in ignored `.qar/runs/`; export elsewhere deliberately before committing archives to Git.
+After installing qar and configuring identity, set [local] default_branch = "main" in root qar.toml, then use qar local start --name "Smoke test". Each start resolves and validates the current local branch tip and always creates a new run. Override per call with --branch NAME or --revision REV (not both); creation never fetches or silently chooses HEAD. Only committed catalog content is used; relevant working changes are reported. Browser launch is automatic; stop its foreground helper with Ctrl+C. qar local list shows saved runs and qar local open offers a selection. qar local open PATH resumes without the original repository. Use --no-browser --format json for headless helpers. Defaults live in ignored .qar/runs/; export elsewhere deliberately before committing archives to Git.
 
 Use stable Rust 1.94 or newer (declared in `Cargo.toml`; SQLx sets the dependency minimum). Native standard-library file locks need no extra service. PostgreSQL is unnecessary; CLI-only execution also needs no HTTP helper:
 
 ```powershell
 cargo run --locked -- config identity --from-git
-cargo run --locked -- local accept --repo-root . --branch main
-cargo run --locked -- local run create --repo-root . --out runs/my-run
+cargo run --locked -- local run create --repo-root . --branch main --out runs/my-run
 cargo run --locked -- local result record runs/my-run 1 --status passed
 cargo run --locked -- local run show runs/my-run
 cargo run --locked -- local run close runs/my-run
 cargo run --locked -- local run export runs/my-run --out exports/my-run
 ```
 
-Commit case IDs/source changes before acceptance; current worktree drafts are ignored. Saved directories can be executed/read without the original repository. Manually add an export to Git if desired; qar never commits/pushes it. Keep archives outside `cases/`. Generated `.gitignore` excludes locks/temp files. Test with `cargo test --locked --test portable_directory`; see [transfer contracts](cli.md#standalone-runs-and-export).
+Commit case IDs/source changes before creation; current worktree drafts are excluded. Saved directories can be executed/read without the original repository. Manually add an export to Git if desired; qar never commits/pushes it. Keep archives outside `cases/`. Generated `.gitignore` excludes locks/temp files. Test with `cargo test --locked --test portable_directory`; see [transfer contracts](cli.md#standalone-runs-and-export).
 
 With the service running and a registered project, upload an open or closed run using `qar run import PROJECT_ID runs/my-run`. Its source must match the recorded commit in the service's registered repository. Add `--revision COMMIT` to verify against another valid commit instead; the entire managed catalog must match, and project acceptance is unchanged. Each upload creates a fresh database run; use the returned UUID to open it. Repeated uploads create additional copies, without merging or replacing any existing run.
 

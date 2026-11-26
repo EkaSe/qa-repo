@@ -51,13 +51,13 @@ Future remote access must use bare partial clones, fetching needed managed blobs
 
 ## Snapshots and local identity
 
-`AcceptedCatalog::from_published` checks scope/hash/path shape, reparses public mutable inputs, and reruns publish validation. Its caller supplies publication eligibility. In-memory `Run` shares immutable documents/ranges through `Arc`; private fields protect snapshots and `&mut self` serializes local writes. This borrowing guarantee does not extend across clients; PostgreSQL provides persistent coordination.
+`AcceptedCatalog::from_published` currently checks scope/hash/path shape, reparses public mutable inputs, and reruns publish validation; it does not itself prove publication or acceptance. Its name/caller contract are legacy: migration should expose a validated catalog without implying project-wide acceptance authority. In-memory `Run` shares immutable documents/ranges through `Arc`; private fields protect snapshots and `&mut self` serializes local writes. This borrowing guarantee does not extend across clients; PostgreSQL provides persistent coordination.
 
 Local registration keys the canonical Git common directory, so linked worktrees converge. Conflicting branch settings fail. Service UUIDs are independent of paths; separate-clone matching/relocation remain unresolved. This physical key is not the future remote identity/authentication policy. Remote uniqueness needs verified aliases and a DB constraint, not check-then-insert. See [onboarding behavior](product.md).
 
 ## Persistent schema
 
-Migrations 2–9 define seven application tables. Catalog/document/index rows are append-only through the API; administrative SQL is outside that guarantee.
+Migrations 2–10 currently define seven application tables. This is the implemented schema, not the proposed migration. Catalog/document/index rows are append-only through the API; administrative SQL is outside that guarantee. The target design retires `projects.accepted_commit` and `acceptance_revision` as creation authority, preserving existing runs and catalog references.
 
 | Table | Columns and constraints |
 | --- | --- |
@@ -66,7 +66,7 @@ Migrations 2–9 define seven application tables. Catalog/document/index rows ar
 | `catalogs` | UUID `id`, `project_id`, `commit_id`, committed `managed_directory`, `index_version`; unique project/commit/index version |
 | `catalog_documents` | `project_id`, `catalog_id`, unique catalog-relative `path`, `document_version_id` |
 | `catalog_cases` | `catalog_id`, unique catalog `case_id` string, `document_path`, inclusive `source_start`/exclusive `source_end` byte offsets |
-| `runs` | UUID `id`, `project_id`, `starting_catalog_id`, UTC-aware `created_at`, nullable UTC-aware `closed_at`, optional `origin_commit_id` provenance when import verifies against another commit, nullable `name` display label (migration 8) |
+| `runs` | UUID `id`, `project_id`, `starting_catalog_id`, UTC-aware `created_at`, nullable UTC-aware `closed_at`, optional `origin_commit_id` provenance when import verifies against another commit, nullable `name` display label (migration 8), nullable `source_branch` descriptive provenance (migration 10) |
 | `run_results` | Primary key `(run_id, case_id)`, derived `catalog_id`, five-value `status`, nullable JSON `details`, positive bigint `revision`, nullable JSON `attribution` (migration 7) |
 
 Composite foreign keys prevent cross-project catalogs/documents and bind results to their run's starting cases. This membership constraint must evolve before editable runs add cases.
@@ -75,7 +75,9 @@ Hash complete original UTF-8 bytes, including whitespace, line endings, metadata
 
 Details use opaque PostgreSQL `JSON`, serialized/read as text in Rust. This preserves Serde strings including escaped NUL that JSONB rejects; no SQL JSON operators/indexes or new driver feature is needed. Revisions use signed bigint; exhaustion fails without mutation.
 
-## Acceptance and transactions
+## Legacy acceptance and current transactions
+
+The next two paragraphs describe shared service creation, which still uses acceptance pending its separate cutover. Standalone creation already resolves/validates source per request.
 
 Acceptance reads the configured `refs/heads/<branch>`, validates committed content, and conditionally updates its hash/revision. It stores no snapshot. A slow validator cannot replace acceptance advanced since it started. This pilot's local branch is publication authority, without remote-push proof/synchronization. A moving ref may change after observation; acceptance names the exact validated commit. Project inspection reports the observed discrepancy.
 
@@ -87,6 +89,68 @@ Result DTOs always report execution version unknown; no tested-version column ex
 
 Only commits used by runs get snapshots. No deletion/GC is implemented. Future cleanup must retain catalogs referenced by runs/patch bases and document versions referenced by catalogs, overrides, tested versions, or deleted rows.
 
+## Creation-time acquisition design
+
+Shared creation uses service `projects.published_branch`. Standalone selection reads the checkout's `qar.toml`, with optional `[local]` / `default_branch`. These are separate authorities; service selection ignores the local default, even when it appears in the selected commit. Explicit local `--branch` / `--revision` are mutually exclusive and do not persist changes to either default. No machine-level branch override is introduced.
+
+Local selection has two configuration phases: use the checkout config only to obtain a missing explicit selector, resolve once, then read configuration/managed source from that exact commit for validation. The selected commit need not contain `[local]`; do not recursively select a different source from its config. Explicit selectors bypass the need for a checkout default, but not selected-commit configuration validation. Existing validation commands retain their configuration/error rules. Missing defaults fail with instructions to configure one or supply a selector; legacy `qar-local.json` and HEAD are not fallbacks.
+
+Inspect relevant staged/unstaged/untracked changes in root `qar.toml` and the selected managed directory (also the checkout managed directory when different). Report paths, not file contents; explain that source edits are excluded. An uncommitted checkout default is used for selection, while uncommitted managed-path/content changes are not used for source validation. This warning is informational, not a clean-tree requirement. A failed inspection must be reported rather than claiming the checkout is clean; it must never cause use of working source.
+
+Agreed direction: no background Git fetch/poller or separate acceptance step. Default shared creation must fetch the configured published branch successfully, resolve its observed head once to a full commit ID, validate the complete committed managed catalog, and create the run. Standalone creation resolves its configured local branch or explicit revision without network access. Explicit remote mutable refs require fresh targeted acquisition; an immutable ID already readable in the configured repository need not fetch unrelated refs. Required acquisition/resolution failure is fatal even if older snapshots exist. Committed configuration and Markdown come from the selected commit, never working-file substitutes.
+
+Once observed, pin the commit through validation/materialization; later ref movement does not redirect or invalidate this request. Concurrent requests may legitimately use different observed heads, including rewrites/rewinds. Serialize service-owned fetch/ref updates per repository or isolate request refs so another fetch cannot change the chosen observation. There is no global acceptance ordering or branch-rewrite approval. Existing run reads/resume/export use saved data without source Git access; audit standalone open/list discovery for incidental Git calls too.
+
+Acquisition/validation happens before the DB transaction. Retain the project-row lock for isolation, settings recheck, catalog deduplication, and atomic run creation, not for acceptance-revision checks or long network operations. Recheck captured repository/branch settings before inserting. `runs.starting_catalog_id -> catalogs.commit_id` already records the exact starting commit. Acquisition/validation failures create no run/partial catalog, although downloaded cache objects may remain. Lost responses after commit remain ambiguous; no automatic creation retries.
+
+Cache reuse requires the same project, exact commit, managed configuration, and applicable parser/index/validation policy; it never excuses fresh default-branch acquisition. `index_version` alone cannot certify every future validation rule. For the first increment, revalidate complete cached bytes and check their index instead of adding validation-certificate storage. Stored `managed_directory` is not the root `qar.toml` source: reacquire/check committed configuration (or its absence) at that same commit until a reviewed stored-config/certification contract exists. Version changed interpretations rather than rewriting old indexes. Existing runs remain readable independently of new creation eligibility.
+
+### Proposed selectors and acquisition limits
+
+This contract is proposed for review, not an implemented widening of Git access:
+
+| Context | Explicit revision support |
+| --- | --- |
+| Standalone/local adapter | Single-commit Git revisions already resolvable locally: `HEAD`, refs, full/unambiguous abbreviated IDs, ancestry expressions. Reject ambiguous names, ranges, non-commit objects, and option-like/control-containing input. Never fetch. |
+| Future shared remote adapter | Full 40/64-character IDs and named branches/tags (`refs/heads/...`, `refs/tags/...`, or uniquely matching short names), peeling annotated tags to commits. Initially reject ambiguous names, abbreviated IDs, ambient bare-cache `HEAD`, reflogs, ancestry/history-search expressions, and arbitrary refspecs. A client can resolve expressions locally and submit the full ID. |
+
+Unavailable history or a server refusing an object ID is an explicit failure, not automatic deepening/history search or substitution. Preserve existing validation/import syntax unless separately changed. References: [Git revisions](https://git-scm.com/docs/gitrevisions), [fetch](https://git-scm.com/docs/git-fetch).
+
+Remote acquisition remains a separately reviewed adapter: service-owned bare partial clones, verified filtering support, explicit acquisition of selected commit/tree metadata plus root `qar.toml` and managed Markdown blobs, and no unintended lazy network access during parsing. Proposed initial fetch scope is one selected tip at depth 1, without wildcard/all-refs mirroring, automatic deepening, unrelated blobs, or full-clone fallback. Metadata may extend beyond the managed path. The current reader deliberately rejects promisor repositories; do not simply remove that guard. See [partial clone](https://git-scm.com/docs/partial-clone).
+
+Proposed configurable budgets for review: 120 seconds acquisition/resolution, 10 MiB per requested source blob, 100 MiB total managed source, 10,000 Markdown files, 100,000 inspected tree entries, and 256 MiB transfer/staging growth per request. Check known sizes and cap streamed reads/process lifetime. A remote proof increment must establish enforceable filter/transfer/time limits and credential cancellation on native Windows/Linux before enabling it. Unsupported enforcement fails explicitly; these are not guarantees of today's Git wrapper or new limits on retained-run reads.
+
+### Migration contracts
+
+| Current implementation | Required migration |
+| --- | --- |
+| `service/catalogs.rs::{accept,create_run}`, `service.rs::{get_project,create_run}` | Replace acceptance/CAS and discrepancy fallback with a source request, pinned resolution, complete validation, and phase-specific diagnostics; retain project isolation and deduplication. |
+| `service/catalogs.rs::register`, `projects.repository_key/repository_path/published_branch` | Local registration currently requires a checkout/common-directory identity. Remote source association and a service-owned bare cache need explicit settings migration, preserving project UUIDs/namespace and existing runs. A cache path must not become repository identity; do not equate forks or silently merge projects. |
+| `config.rs::RepositoryConfig` | Implemented optional table/field extends version 1, preserving old files and strict unknown-field rejection. Older executables reject the extension. Missing defaults do not break validation, service selection, explicit selectors, or old committed configs. |
+| `git.rs`, `directory.rs::{LocalAcceptance,acceptance,create}`, `local_workflow.rs`, `cli/local_lifecycle.rs`, `cli/local.rs` | Replace saved accepted hashes/confirmation with two-phase config selection; add mutually exclusive creation selectors to start and run-create, remove `--accept`. Strict branch lookup, one resolution, source diagnostics, and Git-free resume are required. Legacy metadata cannot supply a default. |
+| `cli/service_client.rs` | Remove pre-create accepted/published-state inspection and acceptance commands. Use optional `revision` with fresh configured-branch selection as the default; breaking API changes are allowed without a compatibility discriminator. |
+| `service/allocation.rs`, `allocation.rs` | Both seed from accepted commits today. Preserve high-water marks and migrate that dependency before deleting metadata. Proposed replacement: retained validated catalogs/legacy known IDs, then advancement on catalog materialization. Missing legacy seeds require diagnostics, never reset/recycling. Online checkout/common-directory matching also assumes a shared filesystem; preserve/review association checks when introducing a bare cache, rather than trusting a supplied project UUID. |
+| `runs.rs`, `portable.rs`, stored run/catalog rows | Clarify/rename the validated-catalog boundary without an API compatibility alias. Keep IDs, sources, indexes, results, attribution, closure, and v1/v2/v3 archive reading. Per-run branch provenance is implemented below; never overload `origin_commit_id` or change catalog identity. |
+| `service/imports.rs` | Keep fresh upload UUIDs and exact valid-commit/source agreement. Moving project storage to a promisor cache needs explicit acquisition/reader compatibility; do not weaken verification, silently change import revision syntax, or allow run-specific edits as a side effect. |
+
+Keep old fields only while data migration/allocation consumers still need them, never as creation authority. Preserve allocation seeds before removal; do not silently copy a legacy saved branch into tracked configuration. API fields/endpoints can be removed directly; no staged API compatibility layer is required. Apply new migrations, never edit applied SQL or rebase retained runs. The bounded sequence and data-preservation gates are in [roadmap](roadmap.md#creation-migration-proposal).
+
+### Configuration and provenance storage
+
+Implemented: keep `version = 1` and add optional `[local]` / `default_branch`, following the existing optional `allocation_mode` extension. Reject wrong types, unknown keys, and invalid relative branch names; absence remains valid configuration but requires an explicit selector for local creation. The service ignores the local branch for selection and does not check whether it exists. Normal config syntax/type validation still applies. Branch switches may change this tracked local default intentionally; machine overrides remain deferred.
+
+Approved and implemented: nullable `source_branch` on each run and portable manifest, plus portable format 4 when present. Use a relative branch name for default/`--branch` selection and explicit revisions that directly identify an unambiguous branch tip; otherwise leave it unknown. Do not infer a branch from ancestry or `branch --contains`. Keep the exact commit authoritative. Store this on runs, not shared catalogs: several branches can select the same commit. Existing DB rows and v1–3 archives have unknown provenance; do not backfill from today's settings. No source lookup is needed to resume a run after a branch is removed.
+
+Manifest validation/fingerprint version selection, migration 10, create/read/list/export DTOs, and directory writes preserve this together so result updates/closure/transfer cannot discard provenance. Uploads remain create-only and verify exact content/commit; an archive branch is descriptive input, not verified branch ownership or current-tip proof. Retargeting rule for upload `--revision`: clear `source_branch` if the verified commit differs, keeping `origin_commit_id` under its existing meaning. Do not repurpose that field as a branch or patch base. This storage/version change does not include editor or merge schemas.
+
+## Working documents and patch bases
+
+Future increments requiring bounded approval: retain immutable starting and patch-base catalogs, initially identical. Run-specific immutable document-version overrides form the editable working copy without copying every starting document. Saves require expected document revisions and the existing run-row closure lock; annotation writes retain their own revision checks. The result membership FK currently targets starting cases and must evolve before adding/removing working cases. Retain deleted/ambiguous annotations and last-known text. Draft persistence, invalid-save/execution boundaries, new IDs, and orphan display remain unresolved; never infer attachment by location/wording.
+
+Review/patch generation uses retained base/working bytes, preserving line endings/unrelated text and identifying the base commit. Initially the base is the starting commit. File additions/deletions/renames, path quoting, no-final-newline/NUL handling, and patch-engine choice need a bounded contract with Git-apply round-trip tests. Closure freezes documents and annotations together; patches remain downloadable. Until tested-version tracking exists, execution version remains unknown. Later manual freshness uses opening-row instruction text, excluding ID/path/offsets and surrounding prose/nested steps; commit publication alone is not its key.
+
+Explicit upstream integration completely validates an incoming snapshot, plans a three-way merge of patch base / working / incoming, and rechecks working state and openness before atomic application. Preserve newer annotations rather than copying stale result state from a merge plan. Conflicts/cancellation/concurrent edits leave old state/base unchanged. Only successful integration advances the patch base, never the starting commit. Identical published edits then disappear from pending diffs without making unchanged wording stale. Version portable formats when multiple bases/working documents arrive; never reinterpret legacy `commit_id` as a moving base. Create-only uploads still reject run-specific edits until separately revised.
+
 ## Standalone directories and portable data
 
 `local_identity.rs` owns validated user configuration and self-declared writer snapshots. CLI/HTTP adapters resolve it per write, keeping ambient configuration out of pure run models. Native locks and atomic replacement protect configuration updates. Browser and API bodies cannot supply writer metadata; service-side configuration is authoritative only for this single-user localhost mode, not shared authentication. Import stores validated original metadata separately from result details and never upgrades trust.
@@ -95,9 +159,9 @@ Portable v1/v2 remain readable; v2 carries self-declared attribution and v3 perm
 
 One manifest contains both state and results so closure/result writes need one publication point. Native `File::try_lock` serializes cooperating processes; a busy lock fails explicitly. A scoped guard explicitly unlocks before closing its handle, preventing duplicated Unix descriptors from extending a completed operation’s lock lifetime. Handle closure remains the fallback on unlock failure. Write/sync a unique temporary file beside the target, then rename; immutable blobs are published first. Failed staging leaves the prior manifest authoritative. Leftover temporary/unreferenced files can survive a crash; this is not a PostgreSQL-level power-loss durability guarantee. Reject symlinks/reparse points, parent traversal, unexpected entry types, and unrelated destination content; trusted-local metadata race limits still apply.
 
-Local acceptance saves a versioned full hash/branch in the Git common directory (`qar-local.json`), guarded by a separate native lock. Creation reads that accepted commit and committed configuration, never a moving revision expression or worktree draft. Invalid newer content preserves acceptance. Saved run reads/execution need neither Git nor a service. Chrono with only `std` formats/parses portable UTC timestamps; native standard-library file locks coordinate local writers.
+Legacy local acceptance stores a full hash/branch in Git common-directory qar-local.json under a native lock. Standalone creation no longer reads it; legacy readers/writers remain for allocation seeds and migration tests. The checkout default or explicit selector chooses each source. Never use legacy hashes/branches as fallback source/default configuration. Saved run reads/execution need neither Git nor a service. Chrono formats/parses portable UTC timestamps; native locks coordinate local writers.
 
-`local_workflow.rs` owns default storage, targeted Git-ignore append, manifest-only listing, and creation preconditions. First setup rechecks the reviewed ref hash under the acceptance lock; concurrent identical initial setups converge, conflicting acceptance changes fail. Startup also rechecks its observed accepted hash before persisting the new run. Existing output ancestors are inspected/canonicalized before containment checks, including Windows short-path aliases. Git-ignore updates preserve existing bytes under a native lock. Acceptance, ignore edits, and run creation are not one filesystem transaction.
+`local_workflow.rs` owns default storage, targeted Git-ignore append, listing, and current acceptance-based startup preconditions. Migrate those prompts/checks to creation-time resolution while retaining containment/native locking. Existing ancestors are inspected/canonicalized, including Windows short-path aliases. Configuration, ignore edits, and run creation are not one filesystem transaction.
 
 `cli/local_lifecycle.rs` owns terminal selection/confirmation. Start/open reuse the foreground localhost viewer and print a URL before launching the system browser (`rundll32` on Windows, `open` on macOS, `xdg-open` on Linux), using argument arrays without a shell. Launch is best-effort and optional; no daemon or new runtime dependency is introduced. The extension helper protocol remains undesigned.
 
@@ -133,8 +197,6 @@ Source replacement preflights insertions before allocating, checks the full cata
 
 ## Future integration boundaries
 
-- **Synchronization proposal:** fetch/poll, later webhooks; validate exact commits and conditionally advance acceptance. Duplicate/delayed work must not replace newer state. Git merge and DB acceptance are separate transactions; Git indexes must be rebuildable and metadata needs recovery beyond Git content.
 - **Remaining standalone integration:** the shared UI now runs over local directories as well as PostgreSQL; offline CLI commands still need no server. Import currently requires Git objects even for a previously stored catalog; offline verification against retained catalogs is deferred.
-- **Agreed editing direction:** immutable starting catalog, patch base initially pointing to it, and run-specific document-version overrides. Save/apply merges against the expected open-document revision. Fingerprint opening-row instruction text excluding ID, path, and offsets. Generate patches from the base; advance it only after reviewed three-way integration of base/working/new accepted source. Resolve conflicts explicitly and preserve closure. Working membership, deleted rows, and manual tested-version references remain undesigned.
 
 Brokers, microservices, Kubernetes, and custom Git hosting are outside the implemented stack. Native Windows does not require Docker/WSL.

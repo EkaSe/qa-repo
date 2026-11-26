@@ -436,8 +436,9 @@ async fn pg_document(
         Option<String>,
         Option<String>,
         Option<String>,
+        Option<String>,
     );
-    let row:Option<RunRow>=sqlx::query_as("SELECT c.id,c.commit_id,c.managed_directory,c.index_version,to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),to_char(r.closed_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),r.origin_commit_id,r.name FROM runs r JOIN catalogs c ON c.id=r.starting_catalog_id WHERE r.project_id=$1 AND r.id=$2")
+    let row:Option<RunRow>=sqlx::query_as("SELECT c.id,c.commit_id,c.managed_directory,c.index_version,to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),to_char(r.closed_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),r.origin_commit_id,r.name,r.source_branch FROM runs r JOIN catalogs c ON c.id=r.starting_catalog_id WHERE r.project_id=$1 AND r.id=$2")
         .bind(project).bind(run).fetch_optional(&mut *tx).await.map_err(storage)?;
     let (
         catalog,
@@ -448,6 +449,7 @@ async fn pg_document(
         closed_at,
         origin_commit_id,
         name,
+        source_branch,
     ) = row.ok_or_else(missing)?;
     let doc:Option<(String,Vec<u8>)>=sqlx::query_as("SELECT d.path,v.source_bytes FROM catalog_documents d JOIN document_versions v ON v.id=d.document_version_id WHERE d.catalog_id=$1 ORDER BY d.path COLLATE \"C\" LIMIT 1 OFFSET $2")
         .bind(catalog).bind(i64::try_from(index).map_err(|_|invalid())?).fetch_optional(&mut *tx).await.map_err(storage)?;
@@ -473,7 +475,9 @@ async fn pg_document(
     tx.commit().await.map_err(storage)?;
     let bundle = Bundle {
         manifest: Manifest {
-            format_version: if name.is_some() {
+            format_version: if source_branch.is_some() {
+                4
+            } else if name.is_some() {
                 3
             } else if results.iter().any(|r| r.attribution.is_some()) {
                 2
@@ -484,6 +488,7 @@ async fn pg_document(
             name,
             commit_id,
             origin_commit_id,
+            source_branch,
             managed_directory,
             index_version: index_version as u32,
             created_at,

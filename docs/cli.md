@@ -8,6 +8,8 @@ The listener is served only after successful pool creation and embedded migratio
 
 ## Local project and run pilot
 
+This section describes the implemented shared legacy acceptance contract. The approved target removes acceptance and selects/validates source during creation; the proposed replacement below is not implemented. Existing examples remain accurate for the current executable until implementation migration.
+
 ```text
 qar project register --repo-root PATH --branch main
 qar project show PROJECT_ID
@@ -24,7 +26,7 @@ These commands accept `--service http://127.0.0.1:8080` and `--format human|json
 
 Registration requires an explicit local checkout path and branch; the path must be visible to the service on the same machine. A canonical Git common directory identifies this pilot project, making repeat registration/linked worktrees converge; separate clones and relocation need later identity support. Conflicting branch settings return `settings_conflict`. The service reads committed configuration, not working edits. Acceptance validates the configured `refs/heads/<branch>` in publish mode and stores its hash; it does not fetch, prove a remote push, or create snapshot rows. Invalid content keeps the previous accepted commit.
 
-Run creation takes no revision/selection and includes the whole accepted catalog. The first run persists immutable documents/cases atomically; later runs share that catalog, even if local Git becomes unavailable. `project show` includes `published_commit` and `published_state`: `not_accepted`, `matches`, `differs`, or `unavailable`. CLI creation observes this state first and reports a discrepancy, then creates from accepted state; the observation is not a lock on the Git branch. Every successful create request makes a distinct run. After a timeout/lost response, use `run list` and `run show` to inspect state before retrying; automated reconciliation/idempotency are deferred. Viewer, source editing, and deletion remain future increments.
+Legacy run creation takes no revision/selection and includes the whole accepted catalog. The first run persists immutable documents/cases atomically; later runs share that catalog, even if local Git becomes unavailable. `project show` includes `published_commit` and `published_state`: `not_accepted`, `matches`, `differs`, or `unavailable`. CLI creation observes this state first and reports a discrepancy, then creates from accepted state; the observation is not a lock on the Git branch. Every successful create request makes a distinct run. After a timeout/lost response, use `run list` and `run show` to inspect state before retrying; automated reconciliation/idempotency are deferred. Source editing and deletion remain future increments.
 
 | HTTP method/path | Request | Success |
 | --- | --- | --- |
@@ -38,7 +40,7 @@ Run creation takes no revision/selection and includes the whole accepted catalog
 | `PUT /api/projects/{project}/runs/{run}/results/{case}` | `{"status":"failed","expected_revision":1,"details":...}` | 200 replacement result |
 | `POST /api/projects/{project}/runs/{run}/close` | `{}` | 200 closed run snapshot |
 
-Mutation requests require `application/json`; unknown fields are rejected. Run responses include `id`, `project_id`, `starting_catalog_id`, `commit_id`, optional `origin_commit_id`, `managed_directory`, `index_version`, `created_at` (UTC), `documents` (`path`, `document_version_id`, complete `source`), and `cases` (`id`, `document_path`, `source_start`, `source_end`). Offsets are UTF-8 bytes with exclusive ends into the matching saved document. JSON escapes control characters without changing source. Database DTOs differ from the portable format below.
+Mutation requests require `application/json`; unknown fields are rejected. Run responses include `id`, `project_id`, `starting_catalog_id`, `commit_id`, optional `origin_commit_id` and `source_branch`, `managed_directory`, `index_version`, `created_at` (UTC), `documents` (`path`, `document_version_id`, complete `source`), and `cases` (`id`, `document_path`, `source_start`, `source_end`). Offsets are UTF-8 bytes with exclusive ends into the matching saved document. JSON escapes control characters without changing source. Database DTOs differ from the portable format below.
 
 Application errors use `{code,message}`: 400 invalid JSON/UUID, 404 unknown or cross-project run, 409 settings/acceptance conflicts or missing accepted state, 422 Git/catalog rejection, 503 storage failure. Framework routing/body-size failures may use their own response format; OpenAPI generation remains deferred. Browser Origin headers are rejected for the pilot API; there is no authenticated/public service or browser client.
 
@@ -48,7 +50,7 @@ All statuses are lowercase `passed`, `failed`, `skipped`, `blocked`, or `not_run
 
 Result responses contain `case_id`, `status`, `details`, `revision`, and `execution_version: "unknown"`. These are ID-only submissions. A run's saved commit does not prove the submitted result executed that version. Top-level tested-version/provenance fields are not accepted; arbitrary details remain uninterpreted. `run show` adds `state` (`open`/`closed`), nullable UTC `closed_at`, and a `results` array to its existing snapshot fields. Human output includes current results and the unknown execution-version limitation. Reads retain source and annotations across service restarts.
 
-Errors include 400 `invalid_result`, 404 `unknown_case`/`not_found`, and 409 `result_exists`, `result_missing`, `revision_conflict`, `revision_exhausted`, or `run_closed`. Closure permits unexecuted cases; closed runs reject writes and repeated closure. Failed requests preserve state. After ambiguous delivery inspect `run show`; clients never retry automatically. See [product](product.md#runs-and-results) for invariants and [architecture](architecture.md#acceptance-and-transactions) for locking.
+Errors include 400 `invalid_result`, 404 `unknown_case`/`not_found`, and 409 `result_exists`, `result_missing`, `revision_conflict`, `revision_exhausted`, or `run_closed`. Closure permits unexecuted cases; closed runs reject writes and repeated closure. Failed requests preserve state. After ambiguous delivery inspect `run show`; clients never retry automatically. See [product](product.md#runs-and-results) for invariants and [architecture](architecture.md#legacy-acceptance-and-current-transactions) for locking.
 
 ### Run listing
 
@@ -69,8 +71,7 @@ Result metadata is optional `attribution: {writer: {name, email, kind}, updated_
 ## Standalone runs and export
 
 ```text
-qar local accept --repo-root PATH --branch main
-qar local run create --repo-root PATH --out DIR
+qar local run create --repo-root PATH --out DIR [--branch NAME | --revision REV]
 qar local run show DIR
 qar local result record DIR CASE_ID --status passed
 qar local result overwrite DIR CASE_ID --expected-revision 1 --status failed
@@ -79,13 +80,13 @@ qar local run export DIR --out DESTINATION
 qar run export PROJECT_ID RUN_ID --out DESTINATION
 ```
 
-Local storage/state commands use no HTTP/database runtime; start/open/serve run a temporary localhost viewer. Acceptance saves a validated full commit hash in Git's common directory; creation reads that hash and committed configuration. A branch discrepancy is reported without silently accepting it. Normal result/closure rules match the service, including unknown execution version. Results accept `--details-file`; commands accept `--format human|json`. `local run show` JSON is the self-contained portable bundle, not the database DTO/report schema 2. Keep run directories outside the configured managed catalog. Existing run UUIDs, revisions, closure, context, and original Markdown bytes survive export.
+Local storage/state commands use no HTTP/database runtime; start/open/serve run a temporary localhost viewer. Creation resolves a local branch/revision once and completely validates its committed configuration/catalog. No acceptance step or older-valid fallback exists locally. Legacy acceptance metadata remains only for allocation seed compatibility. Normal result/closure rules match the service, including unknown execution version. Results accept --details-file; commands accept --format human|json. local run show JSON is the portable bundle, not database DTO/report schema 2. Keep run directories outside the configured managed catalog. Source bytes and existing run identity/state survive export.
 
-Portable v1/v2/v3 disk layout is `run.json` plus `documents/<sha256>.md`. The manifest has `format_version`, `id`, `commit_id`, optional `origin_commit_id`, `managed_directory`, `index_version`, UTC `created_at`/nullable `closed_at`, documents (`path`, `hash`), complete case ranges, and current results (`case_id`, `status`, `details`, `revision`, `execution_version: "unknown"`, optional `attribution`). V1 results cannot carry attribution; v2/v3 can. Optional nonempty single-line `name` labels require v3; names need not be unique. Legacy writers remain unknown, and reads/closure never backfill them. New attributed writes upgrade to v2. There are no database/machine identifiers. `GET /api/projects/{project}/runs/{run}/archive` returns `{manifest, sources}`, with exact source strings keyed by hash; service export writes that same disk format.
+Portable v1/v2/v3/v4 disk layout is `run.json` plus `documents/<sha256>.md`. The manifest has `format_version`, `id`, `commit_id`, optional `origin_commit_id` and `source_branch`, `managed_directory`, `index_version`, UTC `created_at`/nullable `closed_at`, documents (`path`, `hash`), complete case ranges, and current results (`case_id`, `status`, `details`, `revision`, `execution_version: "unknown"`, optional `attribution`). V1 results cannot carry attribution; v2–4 can. Optional nonempty single-line `name` labels require v3 or newer; names need not be unique. Legacy writers remain unknown, and reads/closure never backfill them. New attributed writes upgrade to at least v2. Optional relative `source_branch` requires v4 and remains descriptive provenance; absent means unknown. Existing reads never infer it. There are no database/machine identifiers. `GET /api/projects/{project}/runs/{run}/archive` returns `{manifest, sources}`, with exact source strings keyed by hash; service export writes that same disk format.
 
 A differing export destination requires an interactive warning and typing `replace`. Noninteractive calls fail with `confirmation_required`; after reviewing the printed destination fingerprint, `--confirm-replace HASH` explicitly confirms that version. Both paths recheck under the file lock, returning `destination_changed` on stale intent. Identical exports are no-ops. Destination directories containing unrelated entries or corrupt archives are refused. Replacement changes the logical run in full, without merging or changing its source run; old unreferenced blobs may remain. A held lock gives `local_busy`. Invalid archives/acceptance metadata are rejected before execution. These are trusted-local files, not a general multi-writer synchronization protocol.
 
-`qar run import PROJECT_ID DIR [--revision REV]` uploads an open or closed archive as a new database run with a fresh UUID. By default its recorded commit is verified; `--revision` selects another commit available in the registered repository. Publish validation and exact complete-catalog agreement are required, including line endings, context-only files, paths, and index. Source mismatch gives `source_mismatch`; no run-specific edits are allowed. The CLI pins the resolved hash after preview. Import preserves name, results/revisions, attribution, timestamps, state, and optional original-commit provenance; local files and project acceptance are unchanged. Timestamps normalize to microseconds. The archive UUID is never a destination ID; every upload creates another run, even for identical input. Existing runs are never merged into or replaced, and `--confirm-replace` is rejected for import. Delivery failures are ambiguous: no automatic retries; inspect the project run list before retrying to avoid duplicate copies.
+`qar run import PROJECT_ID DIR [--revision REV]` uploads an open or closed archive as a new database run with a fresh UUID. By default its recorded commit is verified; `--revision` selects another commit available in the registered repository. Publish validation and exact complete-catalog agreement are required, including line endings, context-only files, paths, and index. Source mismatch gives `source_mismatch`; no run-specific edits are allowed. The CLI pins the resolved hash after preview. Import preserves name, results/revisions, attribution, timestamps, state, and optional original-commit/branch provenance; retargeting to a different commit clears source_branch; local files and project acceptance are unchanged. Timestamps normalize to microseconds. The archive UUID is never a destination ID; every upload creates another run, even for identical input. Existing runs are never merged into or replaced, and `--confirm-replace` is rejected for import. Delivery failures are ambiguous: no automatic retries; inspect the project run list before retrying to avoid duplicate copies.
 
 `POST /api/projects/{project}/runs/import/preview` takes `{archive, revision?}` and returns `source_run_id`, verified `commit_id`, and `incoming_fingerprint`; it allocates no destination. `POST /api/projects/{project}/runs/import` takes the same body and returns 200 `{id, source_run_id, commit_id, fingerprint}` after atomic creation. `id` is newly generated; `source_run_id` identifies the input archive and is response-only, without a stored lineage relationship. The returned fingerprint describes the new copy, including its new UUID. Both endpoints require JSON and verify source without advancing acceptance. Legacy `expected_destination` fields are rejected as unknown input, including null. No existing result revision can be reset by database import.
 
@@ -95,7 +96,7 @@ A differing export destination requires an interactive warning and typing `repla
 
 `qar local list` discovers runs in the current checkout's default store and shows name, creation date, progress, and state. `qar local open` offers Resume or New run; `qar local open DIR` opens an explicit directory independently of repository discovery. Initial listing does not index custom output directories globally. Browser closure/export controls reuse existing run operations.
 
-Start/list and interactive open accept `--repo-root PATH` (default: discover from the current directory). Start also accepts `--branch NAME --accept` for first acceptance without a prompt. With saved acceptance, repeated flags do not advance it; a different branch is rejected. New starts require local identity. First interactive setup asks for a branch and confirms its validated hash; scripts need both flags. Explicit `open DIR` needs neither Git nor identity, preserves saved data, and permits closed-run viewing.
+Start/list and interactive open accept --repo-root PATH (default: discover from the current directory). Start always creates a new run, supports mutually exclusive --branch/--revision, and requires local identity. No acceptance flags or prompts remain. Explicit open DIR needs neither Git nor identity, preserves saved data, and permits closed-run viewing. Local source precedence and configuration are documented below.
 
 Start/open use `--no-browser` for headless operation and `--format human|json`. Both remain in the foreground until Ctrl+C. JSON emits one startup object `{id,name,path,commit_id,state,url}`; interactive open without a directory requires a terminal/human format. Browser-launch failure leaves the printed URL usable. If viewer startup fails after creation, the error identifies the saved run directory. Stopping the helper never closes/deletes the run.
 
@@ -126,6 +127,31 @@ Both backends share `/ui/{project}/{run}` (local uses literal project `local`), 
 `GET .../updates?document=N` returns `{counts,closed,document_hash,results}` without Markdown, source maps, or other files' result details. Indices match the initial file list. Omitting `document` returns counts/closure only (`document_hash:null`, `results:[]`); an invalid index gives 404, invalid query syntax gives 400. PostgreSQL reads counts/results in one read-only snapshot; local directories read one locked manifest. Counts use the existing `[passed,failed,skipped,blocked,not_run]` order.
 
 `GET .../events` upgrades to WebSocket with the exact viewer Origin and `Sec-WebSocket-Protocol: qar-live, TOKEN`, where TOKEN is the page's per-process request token; only `qar-live` is negotiated back. The server sends only `{"type":"resync"}` hints, never comments or result payloads. Clients reread `/updates` on connection/reconnect and hints. No replay cursor or event revision exists; results retain their own revisions. Server capacity is bounded and returns 503 `live_capacity` when full. Only ping/pong/close input is accepted; mutations remain HTTP. Clean rows update in place while conflicting drafts require Review. Source-hash changes disable editing until reload. Stop/restart rotates the request token; reload the workspace afterward. Direct run-file editing and replacing an executing local run directory are unsupported.
+
+## Creation source contract
+
+Local syntax is implemented. Shared revision/fetch-on-creation below remains proposed; shared commands still use legacy acceptance.
+
+```toml
+# In version = 1 root qar.toml
+[local]
+default_branch = "main"
+```
+
+```text
+qar local start [--branch NAME | --revision REV]
+qar local run create --repo-root PATH --out PATH [--branch NAME | --revision REV]
+```
+
+Local precedence is explicit selector, then checkout `[local].default_branch`, then an error with setup instructions. Reject both flags together. `--branch NAME` accepts a relative local branch name (for example `main` or `feature/checklists`), resolved only as `refs/heads/NAME`; tags or remote-tracking refs cannot satisfy it. Use `--revision` for other supported locally readable revisions. No network, HEAD fallback, persistent command override, or first-acceptance prompt. After pinning the source, read its committed config for managed-path validation; do not use its local default to select again. Existing `qar project register --branch` configures a service project, unlike a one-command local override.
+
+Shared default creation fetches the service-configured published branch; explicit revisions resolve in the service repository. Checkout `[local]` cannot redirect the service or make unpublished local objects available there. Exact selectors/acquisition budgets are proposed in [architecture](architecture.md#proposed-selectors-and-acquisition-limits). Both modes validate the complete selected catalog and never use an older valid fallback. Creation output reports the selector, resolved commit and relevant excluded working changes; an uncommitted checkout default used for local selection is identified separately. Successful creation retains applicable branch provenance, not just transient display output.
+
+Proposed HTTP migration: `POST /api/projects/{project}/runs` takes `{}` for the freshly acquired configured branch or `{"revision":"..."}` for an explicit revision. Breaking API changes are permitted; no tagged source discriminator, API-version bridge, or old-client compatibility handshake is required. Remove legacy source/acceptance behavior directly. GET run/list/export and result/closure behavior remain unchanged unless the implementation review finds a necessary change. This wire shape remains a proposal for bounded review.
+
+Local `qar local accept` and `--accept` are removed. The later shared cutover removes `qar project accept` and `POST .../accept`; compatibility aliases and a 410 stub are unnecessary. Remove accepted-commit/acceptance-revision response fields and `published_state` discrepancy checks from creation clients. Project inspection describes configured source and optional informational observations, not an authoritative accepted/current-valid pointer. A stored legacy hash cannot select new runs.
+
+Creation errors must identify acquisition/resolution/validation stage, requested source, the resolved commit when available, and actionable managed-file diagnostics, without credentials. Cache reuse cannot hide a failed required fetch/resolution. Failure before successful creation leaves no run; delivery failure after commit remains ambiguous and must not auto-retry. Local migration preserves counter seeds and old run directories, but does not use or silently copy the legacy saved branch as a checkout default. Existing `qar-local.json` acceptance fields are legacy migration input only. Branch provenance uses the approved [storage/format contract](architecture.md#configuration-and-provenance-storage). No editor, patch, or upstream-integration endpoint is implemented by this contract change.
 
 ## ID allocation
 
@@ -160,7 +186,7 @@ version = 1
 managed_directory = "cases"
 ```
 
-There are two required fields and optional `allocation_mode = "online" | "offline"` (default `"online"`); unknown fields, duplicate keys, unsupported versions, and malformed TOML are errors. Tracked paths are UTF-8, slash-separated, relative normal components without `.git`, parent traversal, trailing dots/spaces, Windows-reserved names/characters, or collision with root `qar.toml`. Windows CLI path separators are converted when creating configuration. This stricter config-path policy does not claim complete filesystem containment.
+There are two required fields, optional `allocation_mode = "online" | "offline"` (default `"online"`), and optional `[local]` / `default_branch` for standalone creation; unknown fields, duplicate keys, unsupported versions, and malformed TOML are errors. Tracked paths are UTF-8, slash-separated, relative normal components without `.git`, parent traversal, trailing dots/spaces, Windows-reserved names/characters, or collision with root `qar.toml`. Windows CLI path separators are converted when creating configuration. This stricter config-path policy does not claim complete filesystem containment.
 
 Existing configuration is validated and preserved byte-for-byte. Repeating init with a different `--managed-dir` fails with `configuration_conflict`; edit the file explicitly instead. No source text, IDs, Git index/refs, credentials, or service state is changed. Configuration creation uses create-new semantics to prevent overwriting another file; this is not a transactional multi-file operation. A failed draft check leaves configuration/directories in place. Concurrent readers during initial writing may need to retry; an interrupted initial write may need manual correction. No files are deleted for rollback.
 
@@ -170,7 +196,7 @@ Validation precedence: explicit `--managed-dir` > valid root `qar.toml` > `cases
 
 For `--revision`, config and case contents come from the same resolved commit, including in bare repositories. Uncommitted config is ignored; a missing committed config uses `cases/`. An explicit managed path still overrides valid committed config. Config must be a regular blob. The existing `read_git_catalog` library function remains explicitly path-driven; `read_configured_git_catalog` adds optional override/config/default resolution.
 
-Config errors use `invalid_configuration`, `unsupported_configuration_version`, `invalid_managed_directory`, `configuration_conflict`, or ordinary link/path/I/O codes. Git config parse/version failures use `invalid_configuration` with an explanatory message. No service/project UUID or machine settings belong in this file. `qar connect` is not implemented.
+Config errors use `invalid_default_branch`, `invalid_configuration`, `unsupported_configuration_version`, `invalid_managed_directory`, `configuration_conflict`, or ordinary link/path/I/O codes. Git config parse/version failures use `invalid_configuration` with an explanatory message. No service/project UUID or machine settings belong in this file. `qar connect` is not implemented.
 
 Run from the repository root using native Cargo:
 

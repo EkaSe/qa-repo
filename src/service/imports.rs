@@ -71,6 +71,7 @@ async fn prepare(
                 archive.manifest.origin_commit_id = Some(archive.manifest.commit_id.clone());
             }
             archive.manifest.commit_id = catalog.commit_id().into();
+            archive.manifest.source_branch = None;
         }
         // PostgreSQL stores microseconds. Canonicalize before fingerprinting and
         // storage, so a subsequent export has the same normalized timestamps.
@@ -133,8 +134,8 @@ pub async fn import(
         Some(id) => id,
         None => local_runs::insert_catalog(&mut tx, project, &catalog, &managed).await?,
     };
-    sqlx::query("INSERT INTO runs (id,project_id,starting_catalog_id,created_at,closed_at,origin_commit_id,name) VALUES ($1,$2,$3,$4::timestamptz,$5::timestamptz,$6,$7)")
-        .bind(m.id).bind(project).bind(source).bind(&m.created_at).bind(&m.closed_at).bind(&m.origin_commit_id).bind(&m.name).execute(&mut *tx).await.map_err(storage)?;
+    sqlx::query("INSERT INTO runs (id,project_id,starting_catalog_id,created_at,closed_at,origin_commit_id,name,source_branch) VALUES ($1,$2,$3,$4::timestamptz,$5::timestamptz,$6,$7,$8)")
+        .bind(m.id).bind(project).bind(source).bind(&m.created_at).bind(&m.closed_at).bind(&m.origin_commit_id).bind(&m.name).bind(&m.source_branch).execute(&mut *tx).await.map_err(storage)?;
     for result in &m.results {
         sqlx::query("INSERT INTO run_results (run_id,catalog_id,case_id,status,details,revision,attribution) VALUES ($1,$2,$3,$4,$5::json,$6,$7::json)")
             .bind(m.id).bind(source).bind(&result.case_id).bind(result.status.as_str())

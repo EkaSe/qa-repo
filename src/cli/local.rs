@@ -10,11 +10,10 @@ use std::{
 };
 
 const HELP: &str = "Standalone commands:
-  qar local start [--name NAME] [--out DIR] [--branch NAME --accept] [--no-browser]
+  qar local start [--name NAME] [--out DIR] [--branch NAME | --revision REV] [--no-browser]
   qar local list [--repo-root PATH] [--format human|json]
   qar local open [DIR] [--no-browser]
-  qar local accept --repo-root PATH --branch main
-  qar local run create --repo-root PATH --out DIR
+  qar local run create --repo-root PATH --out DIR [--branch NAME | --revision REV]
   qar local run show DIR
   qar local run view DIR --out FILE.html
   qar local run serve DIR
@@ -23,7 +22,7 @@ const HELP: &str = "Standalone commands:
   qar local run close DIR
   qar local run export DIR --out DIR [--confirm-replace DESTINATION_FINGERPRINT]
 All commands accept --format human|json. Keep run directories outside the managed catalog.
-Local accept validates the configured local published branch; creation uses its saved accepted hash.
+Creation resolves and validates a committed local source; it never fetches or falls back.
 Local run serve starts a loopback HTTP viewer; other commands need no HTTP service.
 No PostgreSQL, Git index/ref/source writes, ID allocation, or automatic merging.";
 
@@ -41,6 +40,9 @@ fn output(bundle: &Bundle, json: bool, documents: bool) -> Result<String, String
         bundle.manifest.cases.len(),
         bundle.manifest.results.len()
     );
+    if let Some(branch) = &bundle.manifest.source_branch {
+        text.push_str(&format!("Source branch: {branch}\n"));
+    }
     if let Some(name) = &bundle.manifest.name {
         text.push_str(&format!("Name: {name}\n"));
     }
@@ -95,6 +97,7 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
                 arg,
                 "--repo-root"
                     | "--branch"
+                    | "--revision"
                     | "--out"
                     | "--status"
                     | "--details-file"
@@ -141,46 +144,20 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
             qar::viewer::live::run_directory(PathBuf::from(dir))?;
             Ok(String::new())
         }
-        ["local", "accept"] => {
-            let root = required(&mut options, "--repo-root")?;
-            let branch = required(&mut options, "--branch")?;
-            no_options(&options)?;
-            let accepted =
-                directory::accept(Path::new(&root), &branch).map_err(|cause| cause.to_string())?;
-            serde_json::to_string_pretty(&accepted)
-                .map(|value| format!("{value}\n"))
-                .map_err(|cause| cause.to_string())
-        }
         ["local", "run", "create"] => {
             let root = required(&mut options, "--repo-root")?;
             let out = required(&mut options, "--out")?;
+            let branch = options.remove("--branch");
+            let revision = options.remove("--revision");
             no_options(&options)?;
-            let bundle = directory::create(Path::new(&root)).map_err(|cause| cause.to_string())?;
-            // Never accidentally add snapshot checkboxes to the source catalog.
-            let checkout = qar::git_worktree_root(Path::new(&root))
-                .map_err(|cause| cause.to_string())?
-                .canonicalize()
-                .map_err(|cause| cause.to_string())?;
-            let absolute = if Path::new(&out).is_absolute() {
-                PathBuf::from(&out)
-            } else {
-                std::env::current_dir()
-                    .map_err(|cause| cause.to_string())?
-                    .join(&out)
-            };
-            let managed = checkout.join(&bundle.manifest.managed_directory);
-            let comparable = absolute.to_string_lossy().replace("\\\\?\\", "");
-            let managed = managed.to_string_lossy().replace("\\\\?\\", "");
-            let (comparable, managed) = if cfg!(windows) {
-                (comparable.to_lowercase(), managed.to_lowercase())
-            } else {
-                (comparable, managed)
-            };
-            if Path::new(&comparable).starts_with(Path::new(&managed)) {
-                return Err("Run output must be outside the managed catalog".into());
-            }
-            directory::save(Path::new(&out), &bundle, directory::ExpectedTarget::Absent)
-                .map_err(|cause| cause.to_string())?;
+            let (_, bundle) = qar::local_workflow::create_selected(
+                Path::new(&root),
+                Some(Path::new(&out)),
+                None,
+                branch,
+                revision,
+            )
+            .map_err(|e| e.to_string())?;
             output(&bundle, json, false)
         }
         ["local", "run", "show", dir] => {

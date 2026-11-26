@@ -1,5 +1,5 @@
 //! Convenient local start/list/open commands; no registry or background daemon.
-use qar::{directory, local_workflow};
+use qar::local_workflow;
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const HELP: &str = "qar local start [--repo-root PATH] [--name NAME] [--out DIR] [--branch NAME --accept] [--no-browser] [--format human|json]\nqar local list [--repo-root PATH] [--format human|json]\nqar local open [DIR] [--no-browser] [--format human|json]\nStart always creates a new run. Open without DIR offers Resume or New run in a terminal. Helpers serve until Ctrl+C.";
+const HELP: &str = "qar local start [--repo-root PATH] [--name NAME] [--out DIR] [--branch NAME | --revision REV] [--no-browser] [--format human|json]\nqar local list [--repo-root PATH] [--format human|json]\nqar local open [DIR] [--no-browser] [--format human|json]\nStart always creates a new run. Open without DIR offers Resume or New run in a terminal. Helpers serve until Ctrl+C.";
 
 fn ask(prompt: &str) -> Result<String, String> {
     if !io::stdin().is_terminal() {
@@ -60,50 +60,13 @@ fn start(
     name: Option<String>,
     out: Option<&Path>,
     branch: Option<&str>,
-    accept: bool,
+    revision: Option<&str>,
     browser: bool,
     json: bool,
 ) -> Result<String, String> {
     qar::local_identity::for_write().map_err(|e| e.to_string())?;
     let root = local_workflow::checkout(root).map_err(|e| e.to_string())?;
-    let expected = match directory::acceptance(&root).map_err(|e| e.to_string())? {
-        Some(saved) => {
-            if branch.is_some_and(|b| b != saved.branch) {
-                return Err(format!(
-                    "Published branch is already {}; use qar local accept explicitly to change acceptance",
-                    saved.branch
-                ));
-            }
-            saved.commit_id
-        }
-        None => {
-            let branch = match branch {
-                Some(branch) => branch.to_owned(),
-                None if accept || json || !io::stdin().is_terminal() => return Err(
-                    "No accepted catalog; specify --branch NAME --accept, or use qar local accept"
-                        .into(),
-                ),
-                None => ask("Published branch to validate (e.g. main or master): ")?,
-            };
-            let reviewed =
-                local_workflow::review_branch(&root, &branch).map_err(|e| e.to_string())?;
-            let hash = reviewed.commit_id().to_owned();
-            if !accept {
-                if json {
-                    return Err("First acceptance needs --accept in JSON mode".into());
-                }
-                eprintln!("Validated refs/heads/{branch} at {hash}.");
-                if !ask("Accept this commit for new local runs? [y/N]: ")?.eq_ignore_ascii_case("y")
-                {
-                    return Err("Cancelled; acceptance and runs unchanged".into());
-                }
-            }
-            directory::accept_initial(&root, &branch, &hash)
-                .map_err(|e| e.to_string())?
-                .commit_id
-        }
-    };
-    let (path, _) = local_workflow::create_expected(&root, out, name, Some(&expected))
+    let (path, _) = local_workflow::create_selected(&root, out, name, branch, revision)
         .map_err(|e| e.to_string())?;
     qar::viewer::live::run_directory_open(path.clone(), browser, json).map_err(|e| {
         format!(
@@ -121,14 +84,14 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
     let mut i = 1;
     while i < args.len() {
         let arg = args[i].to_str().ok_or("Arguments must be UTF-8")?;
-        if matches!(arg, "--accept" | "--no-browser") {
+        if arg == "--no-browser" {
             if !flags.insert(arg) {
                 return Err("Repeated option".into());
             }
         } else if arg.starts_with("--") {
             if !matches!(
                 arg,
-                "--name" | "--out" | "--repo-root" | "--branch" | "--format"
+                "--name" | "--out" | "--repo-root" | "--branch" | "--revision" | "--format"
             ) {
                 return Err(HELP.into());
             }
@@ -152,7 +115,6 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
         _ => return Err("Format must be human or json".into()),
     };
     let browser = !flags.remove("--no-browser");
-    let accept = flags.remove("--accept");
     let root_explicit = options.contains_key("--repo-root");
     let root = options.remove("--repo-root").map(PathBuf::from);
     let here = std::env::current_dir().map_err(|e| e.to_string())?;
@@ -162,13 +124,14 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
             let name = options.remove("--name").map(str::to_owned);
             let out = options.remove("--out").map(PathBuf::from);
             let branch = options.remove("--branch");
+            let revision = options.remove("--revision");
             if !options.is_empty() {
                 return Err(HELP.into());
             }
-            start(root, name, out.as_deref(), branch, accept, browser, json)
+            start(root, name, out.as_deref(), branch, revision, browser, json)
         }
         ["list"] => {
-            if !options.is_empty() || accept || !browser {
+            if !options.is_empty() || !browser {
                 return Err("Option does not apply to list".into());
             }
             let list = local_workflow::list(root).map_err(|e| e.to_string())?;
@@ -181,14 +144,14 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
             }
         }
         ["open", path] => {
-            if !options.is_empty() || accept || root_explicit {
+            if !options.is_empty() || root_explicit {
                 return Err("Explicit directory open does not use repository options".into());
             }
             qar::viewer::live::run_directory_open(PathBuf::from(path), browser, json)?;
             Ok(String::new())
         }
         ["open"] => {
-            if !options.is_empty() || accept || json {
+            if !options.is_empty() || json {
                 return Err("Use an explicit directory for JSON open".into());
             }
             let list = local_workflow::list(root).map_err(|e| e.to_string())?;
@@ -205,7 +168,7 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
                 .parse::<usize>()
                 .map_err(|_| "Invalid run choice")?;
             if choice == 0 {
-                start(root, None, None, None, false, browser, false)
+                start(root, None, None, None, None, browser, false)
             } else {
                 let run = list.runs.get(choice - 1).ok_or("Invalid run choice")?;
                 qar::viewer::live::run_directory_open(run.path.clone(), browser, false)?;
