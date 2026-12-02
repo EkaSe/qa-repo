@@ -19,7 +19,7 @@ pub fn pending() -> ApiError {
     failure(
         StatusCode::CONFLICT,
         "remote_source_pending",
-        "Remote settings are configured; remote imports and allocation are not activated yet. Existing saved runs remain usable",
+        "Remote projects require URL-based allocation and fetch-on-creation; legacy local operations and remote imports are unavailable. Existing saved runs remain usable",
     )
 }
 

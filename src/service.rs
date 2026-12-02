@@ -396,11 +396,22 @@ async fn accept_project(
 async fn allocate_ids(
     State(pool): State<PgPool>,
     Path(project): Path<String>,
-    request: Result<Json<allocation::AllocateIds>, JsonRejection>,
+    root: Option<Extension<GitCacheRoot>>,
+    request: Result<Json<allocation::Request>, JsonRejection>,
 ) -> Result<Json<crate::allocation::Allocation>, ApiError> {
-    Ok(Json(
-        allocation::allocate(&pool, identifier(&project)?, body(request)?).await?,
-    ))
+    let id = identifier(&project)?;
+    Ok(Json(match body(request)? {
+        allocation::Request::Local(request) => allocation::allocate(&pool, id, request).await?,
+        allocation::Request::Remote(request) => {
+            allocation::allocate_remote(
+                &pool,
+                id,
+                root.as_ref().and_then(|r| r.0.0.as_deref()),
+                request,
+            )
+            .await?
+        }
+    }))
 }
 async fn create_run(
     State(pool): State<PgPool>,

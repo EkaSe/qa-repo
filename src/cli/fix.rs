@@ -1,7 +1,7 @@
 use qar::{
     AllocationMode,
     allocation::{Allocation, FixSession},
-    service::allocation::AllocateIds,
+    service::allocation::{AllocateIds, AllocateRemoteIds},
 };
 use serde_json::json;
 use std::{collections::HashSet, ffi::OsString, path::PathBuf, time::Duration};
@@ -78,7 +78,7 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
             AllocationMode::Online => {
                 let project = project.ok_or("Online allocation requires --project UUID; register the repository first, or explicitly choose offline mode")?;
                 let base = super::service_client::service_url(service)?;
-                let body = serde_json::to_value(AllocateIds {
+                let local_body = serde_json::to_value(AllocateIds {
                     repository_path: session.root().to_owned(),
                     minimum_exclusive: session.floor(),
                     count: session.count(),
@@ -88,7 +88,15 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
                     tokio::runtime::Runtime::new().map_err(|_| "Cannot start HTTP runtime")?;
                 runtime.block_on(async {
                     let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
-                        .retry(reqwest::retry::never()).timeout(Duration::from_secs(60)).build().map_err(|_| "Cannot create HTTP client")?;
+                        .retry(reqwest::retry::never()).timeout(Duration::from_secs(150)).build().map_err(|_| "Cannot create HTTP client")?;
+                    let project_info = super::service_client::send(&client, &base, reqwest::Method::GET,
+                        &format!("api/projects/{project}"), &serde_json::Value::Null).await?;
+                    let body = if let Some(url) = project_info.pointer("/project/repository_url").and_then(|value| value.as_str()) {
+                        if !qar::checkout_has_remote(session.root(),url).map_err(|_| "Cannot read checkout Git remotes")? {
+                            return Err("No checkout Git remote exactly matches the selected project URL; check --project and Git remote configuration".to_owned());
+                        }
+                        serde_json::to_value(AllocateRemoteIds {repository_url:url.into(),minimum_exclusive:session.floor(),count:session.count()}).map_err(|e|e.to_string())?
+                    } else { local_body };
                     let response = super::service_client::send(&client, &base, reqwest::Method::POST,
                         &format!("api/projects/{project}/ids/allocate"), &body).await
                         .map_err(|e| format!("{e}; numbers may have been consumed. No automatic retry or offline fallback"))?;

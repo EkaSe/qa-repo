@@ -18,6 +18,136 @@ pub struct AllocateIds {
     pub count: u32,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AllocateRemoteIds {
+    pub repository_url: String,
+    pub minimum_exclusive: String,
+    pub count: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum Request {
+    Local(AllocateIds),
+    Remote(AllocateRemoteIds),
+}
+
+pub async fn allocate_remote(
+    pool: &PgPool,
+    project: Uuid,
+    root: Option<&std::path::Path>,
+    request: AllocateRemoteIds,
+) -> Result<Allocation, ApiError> {
+    if !allocation::valid_counter(&request.minimum_exclusive)
+        || !(1..=allocation::MAX_ALLOCATION).contains(&request.count)
+    {
+        return Err(failure(
+            StatusCode::BAD_REQUEST,
+            "invalid_allocation",
+            "Expected a canonical decimal floor and count 1..=100000",
+        ));
+    }
+    let expected = super::catalogs::project(pool, project).await?;
+    if expected.repository_url.as_deref() != Some(&request.repository_url) {
+        return Err(failure(
+            StatusCode::CONFLICT,
+            "repository_mismatch",
+            "Project belongs to a different remote repository",
+        ));
+    }
+    let root = root.ok_or_else(|| {
+        failure(
+            StatusCode::CONFLICT,
+            "cache_not_configured",
+            "Set QAR_GIT_CACHE_DIR before remote allocation",
+        )
+    })?;
+    let cache = super::project_sources::cache_path(root, project)?;
+    let source =
+        crate::remote_git::RemoteSource::new(&request.repository_url, &expected.published_branch)
+            .map_err(|_| {
+            failure(
+                StatusCode::BAD_REQUEST,
+                "invalid_remote_settings",
+                "Project has invalid remote settings",
+            )
+        })?;
+    let seed = tokio::task::spawn_blocking(move || {
+        source.acquire_allocation_seed(&cache, &crate::remote_git::Limits::default())
+    })
+    .await
+    .map_err(|_| {
+        failure(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "worker_failed",
+            "Allocation Git worker failed",
+        )
+    })?
+    .map_err(|error| ApiError {
+        status: if error.code == "cache_busy" {
+            StatusCode::CONFLICT
+        } else {
+            StatusCode::UNPROCESSABLE_ENTITY
+        },
+        code: error.code,
+        message: error.message,
+    })?;
+    reserve_remote(pool, &expected, request, seed).await
+}
+
+/// Trusted acquisition boundary; draft seeds never become accepted catalogs.
+pub async fn reserve_remote(
+    pool: &PgPool,
+    expected: &super::catalogs::Project,
+    request: AllocateRemoteIds,
+    seed: crate::remote_git::AllocationSeed,
+) -> Result<Allocation, ApiError> {
+    if !allocation::valid_counter(&request.minimum_exclusive)
+        || !allocation::valid_counter(&seed.maximum_id)
+        || !(1..=allocation::MAX_ALLOCATION).contains(&request.count)
+    {
+        return Err(failure(
+            StatusCode::BAD_REQUEST,
+            "invalid_allocation",
+            "Invalid allocation request",
+        ));
+    }
+    let mut tx = pool.begin().await.map_err(storage)?;
+    let (url, branch, revision, counter): (Option<String>,String,i64,String) = sqlx::query_as("SELECT repository_url,published_branch,acceptance_revision,allocation_counter FROM projects WHERE id=$1 FOR UPDATE")
+        .bind(expected.id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or_else(missing)?;
+    if url.as_deref() != Some(&request.repository_url)
+        || url != expected.repository_url
+        || branch != expected.published_branch
+        || revision != expected.acceptance_revision
+    {
+        return Err(failure(
+            StatusCode::CONFLICT,
+            "source_changed",
+            "Source settings changed during acquisition; inspect and retry explicitly",
+        ));
+    }
+    let floor = allocation::maximum(
+        &allocation::maximum(&counter, &request.minimum_exclusive),
+        &seed.maximum_id,
+    );
+    let result = Allocation::above(&floor, request.count).map_err(|_| {
+        failure(
+            StatusCode::BAD_REQUEST,
+            "invalid_allocation",
+            "Invalid allocation request",
+        )
+    })?;
+    sqlx::query("UPDATE projects SET allocation_counter=$1 WHERE id=$2")
+        .bind(&result.last)
+        .bind(expected.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(storage)?;
+    tx.commit().await.map_err(storage)?;
+    Ok(result)
+}
+
 fn storage(_: sqlx::Error) -> ApiError {
     failure(
         StatusCode::SERVICE_UNAVAILABLE,
@@ -124,4 +254,27 @@ pub async fn allocate(
         .map_err(storage)?;
     tx.commit().await.map_err(storage)?;
     Ok(allocation)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allocation_wire_forms_are_exclusive_and_strict() {
+        let remote = serde_json::json!({"repository_url":"https://example.invalid/repo.git","minimum_exclusive":"0","count":1});
+        assert!(matches!(
+            serde_json::from_value::<Request>(remote.clone()).unwrap(),
+            Request::Remote(_)
+        ));
+        let mut mixed = remote;
+        mixed["repository_path"] = serde_json::json!("/checkout");
+        assert!(serde_json::from_value::<Request>(mixed).is_err());
+        assert!(
+            serde_json::from_value::<Request>(
+                serde_json::json!({"minimum_exclusive":"0","count":1})
+            )
+            .is_err()
+        );
+    }
 }

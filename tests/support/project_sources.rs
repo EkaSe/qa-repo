@@ -52,6 +52,48 @@ pub async fn check(pool: &PgPool, base: &str, root: &std::path::Path) {
     .unwrap();
     assert_ne!(a.id, case_variant.id);
     assert_ne!(a.id, ssh_variant.id);
+    let allocation_request = || allocation::AllocateRemoteIds {
+        repository_url: url.into(),
+        minimum_exclusive: "1000".into(),
+        count: 2,
+    };
+    let seed = || qar::remote_git::AllocationSeed {
+        commit_id: "a".repeat(40),
+        maximum_id: "2000".into(),
+    };
+    let (left, right) = tokio::join!(
+        allocation::reserve_remote(pool, &a, allocation_request(), seed()),
+        allocation::reserve_remote(pool, &a, allocation_request(), seed())
+    );
+    let left = left.unwrap();
+    let right = right.unwrap();
+    assert_ne!(left.first, right.first);
+    assert!([left.first.as_str(), right.first.as_str()].contains(&"2001"));
+    assert!([left.last.as_str(), right.last.as_str()].contains(&"2004"));
+    let mut mismatch = allocation_request();
+    mismatch.repository_url = "https://example.invalid/other.git".into();
+    assert_eq!(
+        allocation::reserve_remote(pool, &a, mismatch, seed())
+            .await
+            .unwrap_err()
+            .code,
+        "source_changed"
+    );
+    let mut stale = local_runs::project(pool, a.id).await.unwrap();
+    stale.acceptance_revision += 1;
+    assert_eq!(
+        allocation::reserve_remote(pool, &stale, allocation_request(), seed())
+            .await
+            .unwrap_err()
+            .code,
+        "source_changed"
+    );
+    let counter: String = sqlx::query_scalar("SELECT allocation_counter FROM projects WHERE id=$1")
+        .bind(a.id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(counter, "2004");
     let mut different = request(url, None);
     different.published_branch = "other".into();
     assert_eq!(
@@ -414,6 +456,16 @@ pub async fn check(pool: &PgPool, base: &str, root: &std::path::Path) {
         .await
         .unwrap();
     assert_eq!(counter, "0");
+    let response = client.post(format!("{base}/api/projects/{}/ids/allocate",failed.id))
+        .json(&serde_json::json!({"repository_url":"https://127.0.0.1:1/unreachable.git","minimum_exclusive":"0","count":1}))
+        .send().await.unwrap();
+    assert_eq!(response.status(), 422);
+    let counter: String = sqlx::query_scalar("SELECT allocation_counter FROM projects WHERE id=$1")
+        .bind(failed.id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(counter, "0", "Failed acquisition must not reserve numbers");
     qar::service::remote_runs::materialize(pool, &failed, acquired())
         .await
         .unwrap();

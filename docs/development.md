@@ -127,4 +127,6 @@ The opted-in suite must fail if its connection is missing or unavailable. It cre
 
 ## Repository conventions
 
+For online ID allocation against a remote-configured project, start the localhost service with `QAR_GIT_CACHE_DIR` set to an absolute dedicated cache root and Git credentials available to that service account. Register the exact repository URL with `qar project register --remote URL --branch main`, configure the same URL on a checkout Git remote, then run `qar fix --online --project PROJECT_UUID` there. The remote branch may contain placeholders for this bootstrap; assigned IDs must pass draft validation. Review, commit and push the rewritten local Markdown normally. `qar fix --offline` remains an explicit backup with an independent counter; it does not coordinate with the service.
+
 Follow [AGENTS.md](../AGENTS.md). Check in Cargo.lock; keep credentials and machine-local files out of Git. Project Markdown uses UTF-8/LF, which does not authorize normalizing connected repositories' documents.

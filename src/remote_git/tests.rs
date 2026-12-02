@@ -5,6 +5,65 @@ use std::{
     thread,
 };
 
+#[test]
+fn allocation_seeds_allow_placeholders_but_reject_duplicate_ids() {
+    let fixture = fixture(true);
+    let repository = fixture.root.path().join("remote");
+    fs::write(
+        repository.join("cases/a.md"),
+        "- [ ] Existing <!-- test id=900 -->\n- [ ] New <!-- test -->\n",
+    )
+    .unwrap();
+    git(&repository, &["add", "."]);
+    git(&repository, &["commit", "-m", "Draft"]);
+    let cache = fixture.root.path().join("allocation-cache");
+    let seed = fixture
+        .source
+        .acquire_allocation_seed(&cache, &Limits::default())
+        .unwrap();
+    assert_eq!(seed.maximum_id, "900");
+    assert_eq!(seed.commit_id, git(&repository, &["rev-parse", "HEAD"]));
+    assert_eq!(
+        fixture
+            .source
+            .acquire(&cache, None, &Limits::default())
+            .err()
+            .unwrap()
+            .code,
+        "invalid_catalog"
+    );
+    fs::write(
+        repository.join("cases/a.md"),
+        "- [ ] First <!-- test id=900 -->\n- [ ] Duplicate <!-- test id=900 -->\n",
+    )
+    .unwrap();
+    git(&repository, &["add", "."]);
+    git(&repository, &["commit", "-m", "Duplicate"]);
+    assert_eq!(
+        fixture
+            .source
+            .acquire_allocation_seed(&cache, &Limits::default())
+            .err()
+            .unwrap()
+            .code,
+        "invalid_catalog"
+    );
+    fs::write(
+        repository.join("cases/a.md"),
+        "- [ ] Malformed <!-- test id=01 -->\n",
+    )
+    .unwrap();
+    git(&repository, &["add", "."]);
+    git(&repository, &["commit", "-m", "Malformed"]);
+    let error = fixture
+        .source
+        .acquire_allocation_seed(&cache, &Limits::default())
+        .err()
+        .unwrap();
+    assert_eq!(error.code, "invalid_catalog");
+    assert!(error.message.contains("a.md bytes"));
+}
+
 fn git(root: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .arg("-C")

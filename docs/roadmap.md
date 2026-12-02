@@ -4,7 +4,7 @@ This file owns scope and approval status. [Product](product.md) owns behavior; [
 
 ## Implemented and approved
 
-These bullets describe the current executable. Standalone creation implements the source-selection design below; shared creation still uses legacy acceptance.
+These bullets describe the current executable. Standalone creation implements the source-selection design below; remote-configured shared creation uses fresh acquisition, while unassociated legacy local projects retain acceptance.
 
 - Checklist/step extraction, numeric identities/placeholders, diagnostics, source ranges, and minimal in-memory insertion of supplied IDs.
 - Managed loading, global/selected checks with identity context, draft/publish modes, and human/JSON validation CLI (report schema 2).
@@ -21,7 +21,7 @@ These bullets describe the current executable. Standalone creation implements th
 - Online/offline `qar fix`: monotonic counters seeded from working/accepted IDs, repository mode default, minimal guarded replacements, failure gaps, and no automatic publication.
 - The one-time 46-case ID bootstrap, extensible fixtures/catalog, and Windows/Linux CI configuration. Hosted success applies to individual commits, not later changes.
 
-The pilot uses physical Git common-directory identity and local branches as publication authority. Standalone directories work without a service; remote identity/synchronization remains future work. See [development](development.md) to try it.
+Legacy local projects use physical Git common-directory identity and acceptance. Remote projects use exact URL identity, fresh run creation and online allocation; automatic discovery and remote imports remain future work. Standalone directories work without a service. See [development](development.md) to try it.
 
 ## Remaining milestones
 
@@ -69,18 +69,22 @@ Verification gates: invalid/unavailable new heads fail despite a valid cache; ex
 
 ### Remote project settings — approved and implemented
 
-Exact URL registration, optional explicit legacy-project association, service cache-root configuration and UUID-derived cache locations are implemented. Migration 11 preserves existing projects/runs/counters; association seeds unmaterialized accepted IDs and invalidates stale source operations under a row lock. Remote projects use fetch-on-creation; imports and remote online allocation remain pending. Source replacement, branch updates, aliases and automatic checkout discovery are deferred. Contracts live in [CLI](cli.md#remote-project-settings) and [architecture](architecture.md#remote-project-settings).
+Exact URL registration, optional explicit legacy-project association, service cache-root configuration and UUID-derived cache locations are implemented. Migration 11 preserves existing projects/runs/counters; association seeds unmaterialized accepted IDs and invalidates stale source operations under a row lock. Remote projects use fetch-on-creation; remote online allocation is implemented below; imports remain pending. Source replacement, branch updates, aliases and automatic checkout discovery are deferred. Contracts live in [CLI](cli.md#remote-project-settings) and [architecture](architecture.md#remote-project-settings).
 
-Implemented remote shared creation from the configured branch or explicit revision, using complete validation, immutable snapshots, branch provenance, atomic catalog/run insertion and monotonic counter advancement. Keep fetch/validation outside the transaction and recheck source settings under the project lock. Failure creates no run and never falls back to an older catalog. Imports and remote checkout association for online allocation follow separately; retire legacy acceptance only after its consumers are migrated. Existing saved runs remain Git-independent.
+Implemented remote shared creation from the configured branch or explicit revision, using complete validation, immutable snapshots, branch provenance, atomic catalog/run insertion and monotonic counter advancement. Keep fetch/validation outside the transaction and recheck source settings under the project lock. Failure creates no run and never falls back to an older catalog. Remote checkout association and online allocation are implemented below; imports follow separately; retire legacy acceptance only after its consumers are migrated. Existing saved runs remain Git-independent.
+
+### Remote online allocation (implemented)
+
+Explicit project selection and exact configured checkout remote matching replace server-visible checkout paths for remote projects. The service freshly acquires its configured branch with draft validation, allowing placeholders while rejecting malformed/duplicate IDs, and reserves above its persisted counter, assigned remote IDs and the checkout floor. No catalog/run is materialized; publish validation for run creation stays mandatory. Tests cover draft/publish separation, exact URL matching, serialized counters and source-setting conflicts. No schema change, automatic discovery, imports, publication commits or authentication is included.
 
 ### Standalone source cutover — approved and implemented
 
 1. Optional `[local].default_branch` extends config version 1. Local start/run-create share typed source selection, flag exclusion, strict branch names, missing-default errors, and pinning before committed-config validation. No automatic config edits or persistent command overrides.
 2. Local creation replaces acceptance and reports source/hash and excluded edits. Legacy metadata remains for allocation seeds only. Default storage, result/closure rules, and Git-free explicit-directory resume are preserved.
-3. Implemented nullable per-run `source_branch` plus portable v4, including DB upload/export preservation. This narrowly scoped DB/format change prevents new local archives losing provenance when uploaded; shared creation still uses its legacy policy until the later cutover. Existing rows/archives remain unknown; no backfill or migration to a different starting commit.
+3. Implemented nullable per-run `source_branch` plus portable v4, including DB upload/export preservation. This narrowly scoped DB/format change prevents new local archives losing provenance when uploaded; remote-configured shared creation now retains provenance too; unassociated legacy local projects retain acceptance. Existing rows/archives remain unknown; no backfill or migration to a different starting commit.
 4. Verification covers precedence/mutual exclusion; same-name tag versus branch; missing/invalid branch; explicit HEAD without default; differing checkout/committed config; dirty source exclusion; ref movement after pinning; invalid catalogs despite valid caches; v1–3 reading/v4 round trips; provenance after writes/close/upload and retargeting; preserved counters; and Git-free resume after branch/repository removal. Default builds/tests must still need no DB; opt-in DB tests cover the new column/transfer.
 
-The local creation and minimal provenance storage increment is approved. It includes clearing branch provenance on upload retargeting. Shared creation still uses legacy acceptance; no service-connected remote fetch, remote onboarding, source editor, patch engine, upstream merging, or machine-level settings is included. Service branch selection remains independent of the local config table.
+The local creation and minimal provenance storage increment is approved. It includes clearing branch provenance on upload retargeting. Unassociated legacy projects still use acceptance; remote-configured projects use fresh acquisition. Automatic onboarding, source editing, patch generation, upstream merging, and machine-level settings remain deferred. Service branch selection remains independent of the local config table.
 
 **Separate future approvals:** working-document storage/editor and Markdown patch review/download; manual tested-version references/freshness; then explicit upstream three-way integration with conflict review and base advancement. Before editing, discuss invalid draft/save/execution boundaries and missing/duplicate-ID annotation handling. Before merging, define document/generation checks, file lifecycle, cancellation, and closure coordination. Existing runs map to starting = base = working until edits; a future versioned archive must distinguish these, without reinterpreting legacy commit/provenance fields.
 

@@ -1,4 +1,4 @@
-//! Internal remote-acquisition proof; not wired into project registration or run creation.
+//! Bounded remote acquisition for shared creation and allocation seeding.
 //! Credentials belong to the service account's Git helper / OpenSSH agent.
 mod command;
 
@@ -77,6 +77,80 @@ impl RemoteSource {
         revision: Option<&str>,
         limits: &Limits,
     ) -> Result<RemoteCatalog, Error> {
+        let started = Instant::now();
+        let raw = self.acquire_catalog(cache, revision, limits)?;
+        let commit = raw.source.commit_id.clone();
+        let catalog = crate::AcceptedCatalog::from_published(raw.source).map_err(|error| {
+            let mut message =
+                format!("Commit {commit}: {error}; fix publish validation before creating a run");
+            if let crate::AcceptedCatalogError::InvalidCatalog(diagnostics) = &error {
+                for d in diagnostics {
+                    message.push_str(&format!(
+                        "\n{} bytes {}..{}: {:?}",
+                        d.path.display(),
+                        d.source_range.start,
+                        d.source_range.end,
+                        d.kind
+                    ));
+                }
+            }
+            failure("invalid_catalog", &message)
+        })?;
+        if started.elapsed() >= limits.timeout {
+            return Err(failure(
+                "acquisition_timeout",
+                "Acquisition deadline exceeded during validation",
+            ));
+        }
+        Ok(RemoteCatalog {
+            catalog,
+            managed_directory: raw.managed_directory,
+            source_branch: raw.source_branch,
+        })
+    }
+
+    pub fn acquire_allocation_seed(
+        &self,
+        cache: &Path,
+        limits: &Limits,
+    ) -> Result<AllocationSeed, Error> {
+        let started = Instant::now();
+        let mut raw = self.acquire_catalog(cache, None, limits)?;
+        raw.source.catalog.validate(crate::ValidationMode::Draft);
+        if !raw.source.catalog.diagnostics.is_empty() {
+            let mut message = format!(
+                "Commit {} fails draft validation; fix the remote catalog before allocation",
+                raw.source.commit_id
+            );
+            for diagnostic in &raw.source.catalog.diagnostics {
+                message.push_str(&format!(
+                    "\n{} bytes {}..{}: {:?}",
+                    diagnostic.path.display(),
+                    diagnostic.source_range.start,
+                    diagnostic.source_range.end,
+                    diagnostic.kind
+                ));
+            }
+            return Err(failure("invalid_catalog", &message));
+        }
+        if started.elapsed() >= limits.timeout {
+            return Err(failure(
+                "acquisition_timeout",
+                "Acquisition deadline exceeded during validation",
+            ));
+        }
+        Ok(AllocationSeed {
+            commit_id: raw.source.commit_id,
+            maximum_id: crate::allocation::catalog_floor(&raw.source.catalog),
+        })
+    }
+
+    fn acquire_catalog(
+        &self,
+        cache: &Path,
+        revision: Option<&str>,
+        limits: &Limits,
+    ) -> Result<RawCatalog, Error> {
         let selector = Selector::parse(revision, &self.branch)?;
         if limits.timeout.is_zero()
             || limits.max_blob_bytes == 0
@@ -348,28 +422,31 @@ impl RemoteSource {
                 }
             }
         }
-        let catalog = crate::AcceptedCatalog::from_published(crate::GitCatalog { commit_id: commit.clone(), catalog: parse_catalog(sources) })
-            .map_err(|error| {
-                let mut message = format!("Commit {commit}: {error}; run publish validation against the selected commit and fix its IDs/metadata");
-                if let crate::AcceptedCatalogError::InvalidCatalog(diagnostics) = &error {
-                    for diagnostic in diagnostics {
-                        message.push_str(&format!("\n{} bytes {}..{}: {:?}", diagnostic.path.display(), diagnostic.source_range.start, diagnostic.source_range.end, diagnostic.kind));
-                    }
-                }
-                failure("invalid_catalog", &message)
-            })?;
         if Instant::now() >= deadline {
             return Err(failure(
                 "acquisition_timeout",
                 "Acquisition deadline exceeded during validation",
             ));
         }
-        Ok(RemoteCatalog {
-            catalog,
+        Ok(RawCatalog {
+            source: crate::GitCatalog {
+                commit_id: commit,
+                catalog: parse_catalog(sources),
+            },
             managed_directory: managed.to_string_lossy().replace('\\', "/"),
             source_branch,
         })
     }
+}
+
+pub struct AllocationSeed {
+    pub commit_id: String,
+    pub maximum_id: String,
+}
+struct RawCatalog {
+    source: crate::GitCatalog,
+    managed_directory: String,
+    source_branch: Option<String>,
 }
 
 #[derive(Debug)]

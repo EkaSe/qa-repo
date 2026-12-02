@@ -21,8 +21,8 @@ pub use catalog::{
 };
 pub use filesystem::{CatalogReadError, CatalogReadErrorKind, read_catalog, read_selected_catalog};
 pub use git::{
-    GitCatalog, GitReadError, GitReadErrorKind, git_worktree_root, read_configured_git_catalog,
-    read_git_catalog,
+    GitCatalog, GitReadError, GitReadErrorKind, checkout_has_remote, git_worktree_root,
+    read_configured_git_catalog, read_git_catalog,
 };
 pub mod directory;
 mod identity;

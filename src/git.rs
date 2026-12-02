@@ -524,9 +524,64 @@ pub(crate) fn changed_source_paths(
         .collect())
 }
 
+/// Exact configured URL association; no rewrites, fetches or credential access.
+pub fn checkout_has_remote(root: &Path, expected: &str) -> Result<bool, GitReadError> {
+    let root = git_worktree_root(root)?;
+    let git = Git {
+        executable: OsStr::new("git"),
+        root: &root,
+    };
+    let bytes = git.run(
+        &["config", "--local", "--list", "-z"],
+        GitReadErrorKind::CommandFailed,
+    )?;
+    Ok(bytes.split(|b| *b == 0).any(|record| {
+        let Some(split) = record.iter().position(|b| *b == b'\n') else {
+            return false;
+        };
+        let key = String::from_utf8_lossy(&record[..split]).to_ascii_lowercase();
+        key.starts_with("remote.")
+            && key.ends_with(".url")
+            && &record[split + 1..] == expected.as_bytes()
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_association_uses_any_exact_configured_url() {
+        let root = tempfile::tempdir().unwrap();
+        let run = |args: &[&str]| {
+            assert!(
+                Command::new("git")
+                    .arg("-C")
+                    .arg(root.path())
+                    .args(args)
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+            )
+        };
+        run(&["init"]);
+        run(&[
+            "remote",
+            "add",
+            "origin",
+            "https://example.invalid/fork.git",
+        ]);
+        run(&[
+            "remote",
+            "add",
+            "upstream",
+            "https://example.invalid/team.git",
+        ]);
+        assert!(checkout_has_remote(root.path(), "https://example.invalid/team.git").unwrap());
+        assert!(!checkout_has_remote(root.path(), "https://example.invalid/Team.git").unwrap());
+        assert!(!checkout_has_remote(root.path(), "https://example.invalid/team").unwrap());
+    }
 
     #[test]
     fn missing_executable_has_a_specific_error() {
