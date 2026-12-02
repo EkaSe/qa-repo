@@ -16,6 +16,7 @@ use tokio::{
 use uuid::Uuid;
 mod allocation;
 mod live_viewer;
+mod project_sources;
 mod result_lifecycle;
 mod run_import;
 mod run_listing;
@@ -77,11 +78,15 @@ pub async fn check(url: &str) {
     fs::create_dir(root.path().join("cases")).unwrap();
     fs::write(root.path().join("cases/a.md"), "- [ ] New case\n").unwrap();
     commit(root.path());
-    let service =
-        LocalService::start(ServiceConfig::from_values(Some(url), Some("127.0.0.1:0")).unwrap())
-            .await
+    let service = LocalService::start(
+        ServiceConfig::from_values(Some(url), Some("127.0.0.1:0"))
             .unwrap()
-            .with_identity_file(identity_file.clone());
+            .with_git_cache_dir(root.path().join("remote-cache-root"))
+            .unwrap(),
+    )
+    .await
+    .unwrap()
+    .with_identity_file(identity_file.clone());
     let address = service.local_address().unwrap();
     let base = format!("http://{address}");
     let (stop, stopped) = oneshot::channel();
@@ -416,6 +421,7 @@ pub async fn check(url: &str) {
     run_listing::check(&pool, &base, project, other_project.id, other_run.id).await;
     run_import::check(&pool, &base).await;
     live_viewer::check(&pool, &base, project, other_project.id).await;
+    project_sources::check(&pool, &base, root.path()).await;
     drop(other);
     stop.send(()).unwrap();
     timeout(Duration::from_secs(5), task)

@@ -25,7 +25,7 @@ pub const INDEX_VERSION: i32 = 1;
 pub struct ApiError {
     pub status: StatusCode,
     pub code: &'static str,
-    pub message: &'static str,
+    pub message: String,
 }
 
 impl IntoResponse for ApiError {
@@ -42,7 +42,7 @@ pub(crate) fn failure(status: StatusCode, code: &'static str, message: &'static 
     ApiError {
         status,
         code,
-        message,
+        message: message.into(),
     }
 }
 pub(crate) fn storage(_: sqlx::Error) -> ApiError {
@@ -84,8 +84,9 @@ fn invalid_catalog(_: crate::AcceptedCatalogError) -> ApiError {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Project {
     pub id: Uuid,
-    pub repository_key: String,
-    pub repository_path: String,
+    pub repository_key: Option<String>,
+    pub repository_path: Option<String>,
+    pub repository_url: Option<String>,
     pub published_branch: String,
     pub accepted_commit: Option<String>,
     pub acceptance_revision: i64,
@@ -343,6 +344,7 @@ pub async fn register(pool: &PgPool, request: RegisterProject) -> Result<Project
         .await
         .map_err(storage)?;
     let project = project(pool, id).await?;
+    super::project_sources::local_path(&project)?;
     if project.published_branch != request.published_branch {
         return Err(failure(
             StatusCode::CONFLICT,
@@ -354,7 +356,16 @@ pub async fn register(pool: &PgPool, request: RegisterProject) -> Result<Project
 }
 
 pub async fn project(pool: &PgPool, id: Uuid) -> Result<Project, ApiError> {
-    let row: Option<(Uuid,String,String,String,Option<String>,i64)> = sqlx::query_as("SELECT id, repository_key, repository_path, published_branch, accepted_commit, acceptance_revision FROM projects WHERE id=$1")
+    type ProjectRow = (
+        Uuid,
+        Option<String>,
+        Option<String>,
+        String,
+        Option<String>,
+        i64,
+        Option<String>,
+    );
+    let row: Option<ProjectRow> = sqlx::query_as("SELECT id, repository_key, repository_path, published_branch, accepted_commit, acceptance_revision, repository_url FROM projects WHERE id=$1")
         .bind(id).fetch_optional(pool).await.map_err(storage)?;
     let (
         id,
@@ -363,11 +374,13 @@ pub async fn project(pool: &PgPool, id: Uuid) -> Result<Project, ApiError> {
         published_branch,
         accepted_commit,
         acceptance_revision,
+        repository_url,
     ) = row.ok_or_else(missing)?;
     Ok(Project {
         id,
         repository_key,
         repository_path,
+        repository_url,
         published_branch,
         accepted_commit,
         acceptance_revision,
@@ -398,10 +411,10 @@ pub(crate) fn load(path: &Path, revision: &str) -> Result<(AcceptedCatalog, Stri
 
 pub async fn accept(pool: &PgPool, id: Uuid) -> Result<Project, ApiError> {
     let current = project(pool, id).await?;
-    let path = PathBuf::from(&current.repository_path);
+    let path = PathBuf::from(super::project_sources::local_path(&current)?);
     let branch = format!("refs/heads/{}", current.published_branch);
     let (catalog, _) = blocking(move || load(&path, &branch)).await?;
-    let changed = sqlx::query("UPDATE projects SET accepted_commit=$1, acceptance_revision=acceptance_revision+1 WHERE id=$2 AND acceptance_revision=$3 AND acceptance_revision < 9223372036854775807")
+    let changed = sqlx::query("UPDATE projects SET accepted_commit=$1, acceptance_revision=acceptance_revision+1 WHERE id=$2 AND acceptance_revision=$3 AND acceptance_revision < 9223372036854775807 AND repository_url IS NULL")
         .bind(catalog.commit_id()).bind(id).bind(current.acceptance_revision).execute(pool).await.map_err(storage)?;
     if changed.rows_affected() != 1 {
         return Err(conflict());
@@ -423,6 +436,7 @@ async fn catalog_id(pool: &PgPool, project: Uuid, commit: &str) -> Result<Option
 
 pub async fn create_run(pool: &PgPool, id: Uuid) -> Result<StoredRun, ApiError> {
     let current = project(pool, id).await?;
+    super::project_sources::local_path(&current)?;
     let commit = current.accepted_commit.clone().ok_or_else(|| {
         failure(
             StatusCode::CONFLICT,
@@ -433,7 +447,7 @@ pub async fn create_run(pool: &PgPool, id: Uuid) -> Result<StoredRun, ApiError> 
     let existing = catalog_id(pool, id, &commit).await?;
     // No Git access is needed if this exact accepted catalog is already stored.
     let loaded = if existing.is_none() {
-        let path = PathBuf::from(&current.repository_path);
+        let path = PathBuf::from(super::project_sources::local_path(&current)?);
         let revision = commit.clone();
         Some(blocking(move || load(&path, &revision)).await?)
     } else {

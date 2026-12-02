@@ -44,7 +44,25 @@ Mutation requests require `application/json`; unknown fields are rejected. Run r
 
 Application errors use `{code,message}`: 400 invalid JSON/UUID, 404 unknown or cross-project run, 409 settings/acceptance conflicts or missing accepted state, 422 Git/catalog rejection, 503 storage failure. Framework routing/body-size failures may use their own response format; OpenAPI generation remains deferred. Browser Origin headers are rejected for the pilot API; there is no authenticated/public service or browser client.
 
-### Results and closure
+## Remote project settings
+
+```text
+qar project register --remote https://host/team/repo.git --branch main
+qar project register --remote git@host:team/repo.git --branch main --project EXISTING_PROJECT_UUID
+qar project show PROJECT_UUID
+```
+
+Set an absolute QAR_GIT_CACHE_DIR on the service first. POST /api/projects/remote takes {repository_url, published_branch, project_id?} and returns project metadata. Remote projects have a repository_url; repository_key/path are null for new remote registrations and retained as legacy metadata for explicit associations. Exact URL strings are unique; registration repeats converge only when the branch also matches. URL aliases and branch/source replacement are unsupported. --remote and --repo-root are mutually exclusive; --project applies only to remote registration. No Git access or checkout is required for new registration, and no cache is created yet.
+
+Use --project explicitly for an existing pilot project; registration never guesses which legacy checkout represents the URL. Association preserves UUID/history and seeds its counter before disabling legacy Git-based operations. Errors include invalid_remote_settings, cache_not_configured, invalid_cache_root, settings_conflict, remote_already_registered, source_changed and remote_source_pending. Remote imports/allocation remain blocked; saved-run operations remain usable. GET project reports published_commit: null and published_state: remote_configured without fetching Git. Any accepted_commit on an associated project is retained legacy metadata, not validation of the remote. Configuration does not prove access or catalog validity; creation acquires and validates its own source. See [migration invariants](architecture.md#remote-project-settings).
+
+## Remote shared creation
+
+qar run create PROJECT_ID [--revision REV] uses the service-configured remote. POST /api/projects/{project}/runs accepts {} or {"revision":"..."}; unknown fields are rejected. Default creation freshly observes/fetches the configured branch; explicit revisions use the remote adapter's named-ref/full-ID contract. A local checkout's unpublished branch is unavailable to the service.
+
+Complete acquisition/validation occurs before the transaction. The project lock rechecks source settings, verifies cached bytes/index/configuration or inserts a new catalog, advances the counter above validated IDs, and inserts the run with optional branch provenance atomically. No acceptance or older-valid fallback applies to remote creation. Failures create no run; cache_busy requires an explicit retry and lost successful responses remain ambiguous. Existing runs resume/read/export without Git. Remote imports and online allocation remain deferred. Unassociated legacy local projects still use acceptance and reject creation --revision until their migration.
+
+## Results and closure
 
 All statuses are lowercase `passed`, `failed`, `skipped`, `blocked`, or `not_run`; absence also means not run. Reset uses `overwrite --status not_run` with the observed revision. The browser retains comment/details; CLI/API callers must supply the details to retain, as with any overwrite. Reset retains the row and increments its revision, including across export/import. `record` requires absence; it never overwrites. `overwrite` requires an existing result and a positive `--expected-revision` (signed 64-bit). Both accept `--details-file PATH`, a UTF-8 file containing any single JSON value. No details file, or JSON null, clears replacement details. This is a single-result command, not batch import. Revisions are per run/case, starting at 1; every successful overwrite increments once and retains no old result.
 

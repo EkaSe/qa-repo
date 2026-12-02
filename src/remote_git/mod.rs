@@ -348,9 +348,9 @@ impl RemoteSource {
                 }
             }
         }
-        let catalog = crate::AcceptedCatalog::from_published(crate::GitCatalog { commit_id: commit, catalog: parse_catalog(sources) })
+        let catalog = crate::AcceptedCatalog::from_published(crate::GitCatalog { commit_id: commit.clone(), catalog: parse_catalog(sources) })
             .map_err(|error| {
-                let mut message = format!("{error}; run publish validation against the selected commit and fix its IDs/metadata");
+                let mut message = format!("Commit {commit}: {error}; run publish validation against the selected commit and fix its IDs/metadata");
                 if let crate::AcceptedCatalogError::InvalidCatalog(diagnostics) = &error {
                     for diagnostic in diagnostics {
                         message.push_str(&format!("\n{} bytes {}..{}: {:?}", diagnostic.path.display(), diagnostic.source_range.start, diagnostic.source_range.end, diagnostic.kind));

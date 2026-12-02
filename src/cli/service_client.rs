@@ -6,9 +6,10 @@ use uuid::Uuid;
 
 pub const HELP: &str = "Local pilot commands:
   qar project register --repo-root PATH --branch main [--service URL] [--format human|json]
+  qar project register --remote URL --branch main [--project UUID] [--service URL] [--format human|json]
   qar project show PROJECT_ID [--service URL] [--format human|json]
   qar project accept PROJECT_ID [--service URL] [--format human|json]
-  qar run create PROJECT_ID [--service URL] [--format human|json]
+  qar run create PROJECT_ID [--revision REV] [--service URL] [--format human|json]
   qar run show PROJECT_ID RUN_ID [--service URL] [--format human|json]
   qar run list PROJECT_ID [--limit 20] [--before RUN_ID] [--service URL] [--format human|json]
   qar run export PROJECT_ID RUN_ID --out DIR [--confirm-replace DESTINATION_FINGERPRINT]
@@ -44,6 +45,8 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
     let mut positional = Vec::new();
     let mut root = None;
     let mut branch = None;
+    let mut remote = None;
+    let mut project_id = None;
     let mut service = None;
     let mut format = "human";
     let mut status = None;
@@ -67,6 +70,8 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
             match arg {
                 "--repo-root" => root = Some(value),
                 "--branch" => branch = Some(value),
+                "--remote" => remote = Some(value),
+                "--project" => project_id = Some(value),
                 "--service" => service = Some(value),
                 "--format" => format = value,
                 "--status" => status = Some(value),
@@ -92,16 +97,35 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
         |value: &str| Uuid::parse_str(value).map_err(|_| "Expected a project/run UUID".to_owned());
     let (method, path, body, creating) = match positional.as_slice() {
         ["project", "register"] => {
-            let root = root.ok_or("Registration requires --repo-root")?;
-            let branch = branch.ok_or("Registration requires --branch")?;
-            let absolute =
-                std::fs::canonicalize(root).map_err(|_| "Cannot resolve repository path")?;
-            (
-                Method::POST,
-                "api/projects".into(),
-                json!({"repository_path":absolute,"published_branch":branch}),
-                None,
-            )
+            if let Some(remote) = remote {
+                if root.is_some() {
+                    return Err("Supply --remote or --repo-root, not both".into());
+                }
+                let branch = branch.ok_or("Remote registration requires --branch")?;
+                qar::remote_git::RemoteSource::new(remote, branch).map_err(
+                    |_| "Expected a credential-free HTTPS/OpenSSH URL and relative branch name",
+                )?;
+                (
+                    Method::POST,
+                    "api/projects/remote".into(),
+                    json!({"repository_url":remote,"published_branch":branch,"project_id":project_id.map(id).transpose()?}),
+                    None,
+                )
+            } else {
+                if project_id.is_some() {
+                    return Err("--project requires --remote registration".into());
+                }
+                let root = root.ok_or("Registration requires --repo-root or --remote")?;
+                let branch = branch.ok_or("Registration requires --branch")?;
+                let absolute =
+                    std::fs::canonicalize(root).map_err(|_| "Cannot resolve repository path")?;
+                (
+                    Method::POST,
+                    "api/projects".into(),
+                    json!({"repository_path":absolute,"published_branch":branch}),
+                    None,
+                )
+            }
         }
         ["project", "show", project] => (
             Method::GET,
@@ -120,7 +144,7 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
             (
                 Method::POST,
                 format!("api/projects/{project}/runs"),
-                json!({}),
+                json!({"revision":revision}),
                 Some(project),
             )
         }
@@ -238,8 +262,10 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
         }
         _ => return Err(HELP.into()),
     };
-    if positional.as_slice() != ["project", "register"] && (root.is_some() || branch.is_some()) {
-        return Err("--repo-root and --branch apply only to project register".into());
+    if positional.as_slice() != ["project", "register"]
+        && (root.is_some() || branch.is_some() || remote.is_some() || project_id.is_some())
+    {
+        return Err("Source options apply only to project register".into());
     }
     if positional.first() != Some(&"result")
         && (status.is_some() || details_file.is_some() || expected_revision.is_some())
@@ -251,8 +277,8 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
         return Err("--limit and --before apply only to run list".into());
     }
     let importing = matches!(positional.as_slice(), ["run", "import", _, _]);
-    if revision.is_some() && !importing {
-        return Err("--revision applies only to run import".into());
+    if revision.is_some() && !importing && !matches!(positional.as_slice(), ["run", "create", _]) {
+        return Err("--revision applies only to run create/import".into());
     }
     let viewing = matches!(positional.as_slice(), ["run", "view", _, _]);
     if viewing && confirmed.is_some() {
@@ -353,6 +379,7 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
         if let Some(project) = request.creating {
             let state = send(&client,&request.base,Method::GET,&format!("api/projects/{project}"),&json!({})).await?;
             match state["published_state"].as_str() {
+                Some("remote_configured") | Some("remote_pending") => (),
                 Some("differs") => eprintln!("Published branch differs from accepted state; this run will use the stored accepted commit."),
                 Some("unavailable") => eprintln!("Published branch cannot be inspected; creation uses stored accepted state if its snapshot is available."),
                 _ => (),
@@ -421,6 +448,59 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn remote_registration_is_explicit_and_rejects_credentials_and_conflicting_flags() {
+        let args = |values: &[&str]| values.iter().map(OsString::from).collect::<Vec<_>>();
+        let selected = parse(&args(&[
+            "project",
+            "register",
+            "--remote",
+            "https://example.invalid/Team/repo.git",
+            "--branch",
+            "main",
+            "--project",
+            "00000000-0000-4000-8000-000000000001",
+        ]))
+        .unwrap();
+        assert_eq!(selected.path, "api/projects/remote");
+        assert_eq!(
+            selected.body["repository_url"],
+            "https://example.invalid/Team/repo.git"
+        );
+        assert_eq!(
+            selected.body["project_id"],
+            "00000000-0000-4000-8000-000000000001"
+        );
+        for tail in [
+            vec![
+                "--remote",
+                "https://example.invalid/repo",
+                "--repo-root",
+                ".",
+            ],
+            vec!["--project", "00000000-0000-4000-8000-000000000001"],
+            vec!["--remote", "https://private-token@example.invalid/repo"],
+        ] {
+            let mut values = vec!["project", "register", "--branch", "main"];
+            values.extend(tail);
+            let error = match parse(&args(&values)) {
+                Err(error) => error,
+                Ok(_) => panic!("Invalid source options accepted"),
+            };
+            assert!(!error.contains("private-token"));
+        }
+        assert!(
+            parse(&args(&[
+                "project",
+                "show",
+                "00000000-0000-4000-8000-000000000001",
+                "--remote",
+                "https://example.invalid/repo"
+            ]))
+            .is_err()
+        );
+    }
+
     #[test]
     fn database_import_rejects_replacement_before_reading_an_archive() {
         let args: Vec<_> = [

@@ -3,6 +3,8 @@
 pub mod allocation;
 pub mod catalogs;
 pub mod imports;
+pub mod project_sources;
+pub mod remote_runs;
 pub mod results;
 
 use std::{
@@ -44,6 +46,7 @@ const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
 pub struct ServiceConfig {
     connection: PgConnectOptions,
     listen: SocketAddr,
+    git_cache_dir: Option<std::path::PathBuf>,
 }
 
 impl fmt::Debug for ServiceConfig {
@@ -63,7 +66,11 @@ impl ServiceConfig {
             Err(env::VarError::NotPresent) => None,
             Err(_) => return Err(ServiceError::InvalidListenAddress),
         };
-        Self::from_values(Some(&database), listen.as_deref())
+        let config = Self::from_values(Some(&database), listen.as_deref())?;
+        match env::var_os("QAR_GIT_CACHE_DIR") {
+            Some(path) => config.with_git_cache_dir(path.into()),
+            None => Ok(config),
+        }
     }
 
     /// Useful for callers/tests without mutating process-global environment.
@@ -85,7 +92,19 @@ impl ServiceConfig {
             .map_err(|_| ServiceError::InvalidDatabaseUrl)?
             .application_name("qar")
             .disable_statement_logging();
-        Ok(Self { connection, listen })
+        Ok(Self {
+            connection,
+            listen,
+            git_cache_dir: None,
+        })
+    }
+
+    pub fn with_git_cache_dir(mut self, path: std::path::PathBuf) -> Result<Self, ServiceError> {
+        if !path.is_absolute() {
+            return Err(ServiceError::InvalidCacheDirectory);
+        }
+        self.git_cache_dir = Some(path);
+        Ok(self)
     }
 
     pub fn listen_address(&self) -> SocketAddr {
@@ -100,6 +119,7 @@ pub enum ServiceError {
     InvalidDatabaseUrl,
     InvalidListenAddress,
     NonLoopbackAddress,
+    InvalidCacheDirectory,
     RuntimeFailed,
     BindFailed,
     DatabaseUnavailable,
@@ -116,6 +136,7 @@ impl ServiceError {
             Self::InvalidDatabaseUrl => "invalid_database_url",
             Self::InvalidListenAddress => "invalid_listen_address",
             Self::NonLoopbackAddress => "non_loopback_address",
+            Self::InvalidCacheDirectory => "invalid_cache_directory",
             Self::RuntimeFailed => "runtime_failed",
             Self::BindFailed => "bind_failed",
             Self::DatabaseUnavailable => "database_unavailable",
@@ -134,6 +155,7 @@ impl fmt::Display for ServiceError {
             Self::InvalidDatabaseUrl => "DATABASE_URL must be a valid PostgreSQL connection URL",
             Self::InvalidListenAddress => "QAR_LISTEN_ADDR must be a numeric loopback IP:port",
             Self::NonLoopbackAddress => "This service supports loopback addresses only",
+            Self::InvalidCacheDirectory => "QAR_GIT_CACHE_DIR must be an absolute service-owned cache directory",
             Self::RuntimeFailed => "Cannot start the asynchronous runtime",
             Self::BindFailed => "Cannot bind the configured localhost address; check whether its port is already in use",
             Self::DatabaseUnavailable => "Cannot connect to PostgreSQL within 5 seconds; check the service, database, credentials, and connection settings",
@@ -220,6 +242,13 @@ pub fn migrator() -> Migrator {
             include_str!("../migrations/0010_run_source_branch.sql").into_sql_str(),
             false,
         ),
+        Migration::new(
+            11,
+            "remote project settings".into(),
+            MigrationType::Simple,
+            include_str!("../migrations/0011_remote_project_settings.sql").into_sql_str(),
+            false,
+        ),
     ])
 }
 
@@ -252,6 +281,7 @@ fn router(pool: PgPool) -> Router {
         .merge(
             Router::new()
                 .route("/api/projects", post(register_project))
+                .route("/api/projects/remote", post(register_remote_project))
                 .route("/api/projects/{project}", get(get_project))
                 .route("/api/projects/{project}/accept", post(accept_project))
                 .route("/api/projects/{project}/ids/allocate", post(allocate_ids))
@@ -292,7 +322,7 @@ fn body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, ApiError> {
     body.map(|Json(value)| value).map_err(|_| ApiError {
         status: StatusCode::BAD_REQUEST,
         code: "invalid_json",
-        message: "Expected a valid JSON request with the documented fields",
+        message: "Expected a valid JSON request with the documented fields".into(),
     })
 }
 
@@ -300,7 +330,7 @@ fn identifier(value: &str) -> Result<Uuid, ApiError> {
     Uuid::parse_str(value).map_err(|_| ApiError {
         status: StatusCode::BAD_REQUEST,
         code: "invalid_id",
-        message: "Expected a project/run UUID",
+        message: "Expected a project/run UUID".into(),
     })
 }
 
@@ -314,12 +344,29 @@ async fn register_project(
 ) -> Result<Json<Project>, ApiError> {
     Ok(Json(local_runs::register(&pool, body(request)?).await?))
 }
+#[derive(Clone)]
+struct GitCacheRoot(Option<std::path::PathBuf>);
+async fn register_remote_project(
+    State(pool): State<PgPool>,
+    root: Option<Extension<GitCacheRoot>>,
+    request: Result<Json<project_sources::RegisterRemoteProject>, JsonRejection>,
+) -> Result<Json<Project>, ApiError> {
+    let root = root.as_ref().and_then(|Extension(root)| root.0.as_deref());
+    Ok(Json(
+        project_sources::register(&pool, root, body(request)?).await?,
+    ))
+}
 async fn get_project(
     State(pool): State<PgPool>,
     Path(project): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let project = local_runs::project(&pool, identifier(&project)?).await?;
-    let path = std::path::PathBuf::from(&project.repository_path);
+    if project.repository_url.is_some() {
+        return Ok(Json(
+            json!({"project":project,"published_commit":null,"published_state":"remote_configured"}),
+        ));
+    }
+    let path = std::path::PathBuf::from(project_sources::local_path(&project)?);
     let branch = project.published_branch.clone();
     let published =
         tokio::task::spawn_blocking(move || crate::git::local_branch_commit(&path, &branch).ok())
@@ -358,13 +405,31 @@ async fn allocate_ids(
 async fn create_run(
     State(pool): State<PgPool>,
     Path(project): Path<String>,
-    request: Result<Json<Empty>, JsonRejection>,
+    root: Option<Extension<GitCacheRoot>>,
+    request: Result<Json<remote_runs::CreateRun>, JsonRejection>,
 ) -> Result<(StatusCode, Json<StoredRun>), ApiError> {
-    body(request)?;
-    Ok((
-        StatusCode::CREATED,
-        Json(local_runs::create_run(&pool, identifier(&project)?).await?),
-    ))
+    let request = body(request)?;
+    let id = identifier(&project)?;
+    let project = local_runs::project(&pool, id).await?;
+    let saved = if project.repository_url.is_some() {
+        remote_runs::create(
+            &pool,
+            project,
+            root.as_ref().and_then(|Extension(root)| root.0.as_deref()),
+            request,
+        )
+        .await?
+    } else {
+        if request.revision.is_some() {
+            return Err(local_runs::failure(
+                StatusCode::BAD_REQUEST,
+                "unsupported_source",
+                "Explicit shared revisions require a remote-configured project",
+            ));
+        }
+        local_runs::create_run(&pool, id).await?
+    };
+    Ok((StatusCode::CREATED, Json(saved)))
 }
 async fn get_run(
     State(pool): State<PgPool>,
@@ -385,12 +450,12 @@ async fn export_run(
         .map_err(|_| ApiError {
             status: StatusCode::INTERNAL_SERVER_ERROR,
             code: "worker_failed",
-            message: "Archive conversion worker failed",
+            message: "Archive conversion worker failed".into(),
         })?
         .map_err(|_| ApiError {
             status: StatusCode::INTERNAL_SERVER_ERROR,
             code: "invalid_snapshot",
-            message: "Stored run cannot be converted to a validated portable archive",
+            message: "Stored run cannot be converted to a validated portable archive".into(),
         })?;
     Ok(Json(bundle))
 }
@@ -423,7 +488,7 @@ async fn list_runs(
     let Query(options) = query.map_err(|_| ApiError {
         status: StatusCode::BAD_REQUEST,
         code: "invalid_pagination",
-        message: "Expected limit=1..100 and an optional before run UUID",
+        message: "Expected limit=1..100 and an optional before run UUID".into(),
     })?;
     Ok(Json(
         local_runs::list_runs(&pool, identifier(&project)?, options).await?,
@@ -506,6 +571,7 @@ pub struct LocalService {
     listener: TcpListener,
     pool: PgPool,
     identity_file: Option<std::path::PathBuf>,
+    git_cache_dir: Option<std::path::PathBuf>,
 }
 
 impl LocalService {
@@ -519,6 +585,7 @@ impl LocalService {
             listener,
             pool,
             identity_file: None,
+            git_cache_dir: config.git_cache_dir,
         })
     }
 
@@ -550,7 +617,8 @@ impl LocalService {
                 self.identity_file.clone(),
                 events.clone(),
             ))
-            .layer(Extension(IdentityFile(self.identity_file.clone())));
+            .layer(Extension(IdentityFile(self.identity_file.clone())))
+            .layer(Extension(GitCacheRoot(self.git_cache_dir.clone())));
         let server = axum::serve(self.listener, app)
             .with_graceful_shutdown(async move {
                 let result = shutdown.await;
@@ -699,7 +767,7 @@ mod tests {
             (None, "{}", StatusCode::BAD_REQUEST),
             (
                 Some("application/json"),
-                "{\"revision\":\"HEAD\"}",
+                "{\"unknown_source_field\":\"HEAD\"}",
                 StatusCode::BAD_REQUEST,
             ),
         ] {

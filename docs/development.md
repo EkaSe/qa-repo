@@ -93,6 +93,8 @@ $env:QAR_LISTEN_ADDR = '127.0.0.1:8080'
 cargo run --locked -- serve
 ```
 
+For remote project configuration, optionally set QAR_GIT_CACHE_DIR to an absolute dedicated cache root before starting the service (for example $env:QAR_GIT_CACHE_DIR = Join-Path $env:LOCALAPPDATA 'qar\git-cache'). Linux can use an absolute user-owned directory outside checkouts. The setting reserves root/project-UUID locations; registration creates no directory or clone. Without it, legacy local projects work, but remote registration returns cache_not_configured. Configure a remote with qar project register --remote URL --branch main; add --project UUID to associate an existing pilot project and retain its history/counter. Create a shared run with qar run create PROJECT_UUID, optionally --revision REV. Creation fetches/validates the remote and requires no acceptance step. Remote imports/online allocation remain deferred; existing saved runs are still usable.
+
 In another terminal, use `Invoke-RestMethod http://127.0.0.1:8080/health/live` and `/health/ready`. Ctrl+C drains requests and closes the pool; startup fails clearly when PostgreSQL is unavailable. Keep actual credentials out of Git/shell history; `.env.example` lists variable names only as documentation, and `.env` is not automatically loaded. Avoid putting real passwords in copied terminal transcripts.
 
 With the service running, create/read a local run from this repository in another shell:

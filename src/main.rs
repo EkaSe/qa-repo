@@ -32,6 +32,7 @@ Without --repo-root, discover the nearest checkout root; otherwise use the curre
 Defaults: --mode draft --format human
 init creates missing configuration/directories and runs draft validation; it does not publish.
 serve uses DATABASE_URL and QAR_LISTEN_ADDR (default 127.0.0.1:8080); loopback only.
+QAR_GIT_CACHE_DIR configures an absolute service-owned root for remote project caches.
 Exit codes: 0 valid, 1 validation errors, 2 usage/load/output errors.
 --file paths are managed-relative; the full catalog is still read for identity context.
 --revision reads a local Git commit without checkout; cannot be combined with --file.

@@ -48,13 +48,14 @@ async fn prepare(
     request: ImportRequest,
 ) -> Result<Prepared, ApiError> {
     let current = local_runs::project(pool, project).await?;
+    let path = super::project_sources::local_path(&current)?.to_owned();
     tokio::task::spawn_blocking(move || {
         let mut archive = request.archive;
         archive.validate().map_err(|_| invalid())?;
         let revision = request.revision.as_deref().unwrap_or(&archive.manifest.commit_id);
         // Resolve exactly once in the registered repository; no fetch, checkout,
         // working-file fallback, or accepted-branch requirement.
-        let (catalog, managed) = local_runs::load(std::path::Path::new(&current.repository_path), revision)?;
+        let (catalog, managed) = local_runs::load(std::path::Path::new(&path), revision)?;
         let verified = Bundle::from_accepted(&catalog, &managed).map_err(|_| invalid())?;
         let mut documents = archive.manifest.documents.clone();
         let mut cases = archive.manifest.cases.clone();
@@ -116,11 +117,15 @@ pub async fn import(
     let m = &archive.manifest;
     let mut tx = pool.begin().await.map_err(storage)?;
     // Serialize catalog materialization with other operations on this project.
-    sqlx::query("SELECT id FROM projects WHERE id=$1 FOR UPDATE")
-        .bind(project)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(storage)?;
+    let remote: Option<String> =
+        sqlx::query_scalar("SELECT repository_url FROM projects WHERE id=$1 FOR UPDATE")
+            .bind(project)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(storage)?;
+    if remote.is_some() {
+        return Err(super::project_sources::pending());
+    }
     let existing: Option<Uuid> = sqlx::query_scalar(
         "SELECT id FROM catalogs WHERE project_id=$1 AND commit_id=$2 AND index_version=$3",
     )

@@ -41,9 +41,14 @@ pub async fn allocate(
         ));
     }
     let mut tx = pool.begin().await.map_err(storage)?;
-    let (key, path, accepted, persisted): (String, String, Option<String>, String) = sqlx::query_as(
-        "SELECT repository_key,repository_path,accepted_commit,allocation_counter FROM projects WHERE id=$1 FOR UPDATE")
+    let (key, path, accepted, persisted, remote): (Option<String>, Option<String>, Option<String>, String, Option<String>) = sqlx::query_as(
+        "SELECT repository_key,repository_path,accepted_commit,allocation_counter,repository_url FROM projects WHERE id=$1 FOR UPDATE")
         .bind(project).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or_else(missing)?;
+    if remote.is_some() {
+        return Err(super::project_sources::pending());
+    }
+    let key = key.ok_or_else(super::project_sources::pending)?;
+    let path = path.ok_or_else(super::project_sources::pending)?;
     let floor = tokio::task::spawn_blocking(move || {
         let common =
             crate::git::local_repository(&request.repository_path, "qar-allocation-discovery")
