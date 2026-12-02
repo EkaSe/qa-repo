@@ -1,3 +1,5 @@
+#[path = "remote_import.rs"]
+mod remote_import;
 use qar::{
     ResultStatus,
     local_runs::{self, RegisterProject},
@@ -296,6 +298,7 @@ pub async fn check(pool: &PgPool, base: &str, root: &std::path::Path) {
         qar::run_import::preview(
             pool,
             legacy.id,
+            None,
             qar::run_import::ImportRequest {
                 archive,
                 revision: None
@@ -304,7 +307,7 @@ pub async fn check(pool: &PgPool, base: &str, root: &std::path::Path) {
         .await
         .unwrap_err()
         .code,
-        "remote_source_pending"
+        "cache_not_configured"
     );
     assert_eq!(
         local_runs::create_run(pool, legacy.id)
@@ -397,6 +400,7 @@ pub async fn check(pool: &PgPool, base: &str, root: &std::path::Path) {
         qar::service::remote_runs::materialize(pool, &a, acquired()),
         qar::service::remote_runs::materialize(pool, &a, acquired())
     );
+    remote_import::check(pool, a.id, &source).await;
     let one = one.unwrap();
     let two = two.unwrap();
     assert_ne!(one.id, two.id);
@@ -466,6 +470,17 @@ pub async fn check(pool: &PgPool, base: &str, root: &std::path::Path) {
         .await
         .unwrap();
     assert_eq!(counter, "0", "Failed acquisition must not reserve numbers");
+    let archive = qar::portable::Bundle::from_accepted(&source, "cases").unwrap();
+    let response = client
+        .post(format!(
+            "{base}/api/projects/{}/runs/import/preview",
+            failed.id
+        ))
+        .json(&serde_json::json!({"archive":archive}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 422);
     qar::service::remote_runs::materialize(pool, &failed, acquired())
         .await
         .unwrap();

@@ -375,7 +375,7 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
         .build()
         .map_err(|_| "Cannot create client runtime")?;
     runtime.block_on(async {
-        let client = Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).retry(reqwest::retry::never()).timeout(Duration::from_secs(60)).build().map_err(|_| "Cannot create HTTP client")?;
+        let client = Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).retry(reqwest::retry::never()).timeout(Duration::from_secs(150)).build().map_err(|_| "Cannot create HTTP client")?;
         if let Some(project) = request.creating {
             let state = send(&client,&request.base,Method::GET,&format!("api/projects/{project}"),&json!({})).await?;
             match state["published_state"].as_str() {

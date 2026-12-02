@@ -40,58 +40,101 @@ struct Prepared {
     archive: Bundle,
     catalog: AcceptedCatalog,
     managed: String,
+    expected: local_runs::Project,
 }
 
 async fn prepare(
     pool: &PgPool,
     project: Uuid,
+    root: Option<&std::path::Path>,
     request: ImportRequest,
 ) -> Result<Prepared, ApiError> {
-    let current = local_runs::project(pool, project).await?;
-    let path = super::project_sources::local_path(&current)?.to_owned();
-    tokio::task::spawn_blocking(move || {
-        let mut archive = request.archive;
-        archive.validate().map_err(|_| invalid())?;
-        let revision = request.revision.as_deref().unwrap_or(&archive.manifest.commit_id);
-        // Resolve exactly once in the registered repository; no fetch, checkout,
-        // working-file fallback, or accepted-branch requirement.
-        let (catalog, managed) = local_runs::load(std::path::Path::new(&path), revision)?;
-        let verified = Bundle::from_accepted(&catalog, &managed).map_err(|_| invalid())?;
-        let mut documents = archive.manifest.documents.clone();
-        let mut cases = archive.manifest.cases.clone();
-        documents.sort_by(|a,b| a.path.cmp(&b.path));
-        cases.sort_by(|a,b| a.id.cmp(&b.id));
-        if archive.manifest.managed_directory != managed
-            || documents != verified.manifest.documents
-            || cases != verified.manifest.cases
-            || archive.sources != verified.sources {
-            return Err(failure(StatusCode::UNPROCESSABLE_ENTITY, "source_mismatch", "Archive must exactly match the selected commit's complete managed catalog; run-specific changes are not supported"));
+    request.archive.validate().map_err(|_| invalid())?;
+    let expected = local_runs::project(pool, project).await?;
+    let revision = request
+        .revision
+        .clone()
+        .unwrap_or_else(|| request.archive.manifest.commit_id.clone());
+    let (catalog, managed) = if expected.repository_url.is_some() {
+        let acquired = super::remote_runs::acquire(&expected, root, Some(revision)).await?;
+        (acquired.catalog, acquired.managed_directory)
+    } else {
+        let path = super::project_sources::local_path(&expected)?.to_owned();
+        tokio::task::spawn_blocking(move || {
+            local_runs::load(std::path::Path::new(&path), &revision)
+        })
+        .await
+        .map_err(|_| {
+            failure(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "worker_failed",
+                "Import verification worker failed",
+            )
+        })??
+    };
+    verify(expected, request.archive, catalog, managed)
+}
+
+fn verify(
+    expected: local_runs::Project,
+    mut archive: Bundle,
+    catalog: AcceptedCatalog,
+    managed: String,
+) -> Result<Prepared, ApiError> {
+    archive.validate().map_err(|_| invalid())?;
+    let verified = Bundle::from_accepted(&catalog, &managed).map_err(|_| invalid())?;
+    let mut documents = archive.manifest.documents.clone();
+    let mut cases = archive.manifest.cases.clone();
+    documents.sort_by(|a, b| a.path.cmp(&b.path));
+    cases.sort_by(|a, b| a.id.cmp(&b.id));
+    if archive.manifest.managed_directory != managed
+        || documents != verified.manifest.documents
+        || cases != verified.manifest.cases
+        || archive.sources != verified.sources
+    {
+        return Err(failure(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "source_mismatch",
+            "Archive must exactly match the selected commit's complete managed catalog; run-specific changes are not supported",
+        ));
+    }
+    if archive.manifest.commit_id != catalog.commit_id() {
+        if archive.manifest.origin_commit_id.is_none() {
+            archive.manifest.origin_commit_id = Some(archive.manifest.commit_id.clone());
         }
-        if archive.manifest.commit_id != catalog.commit_id() {
-            if archive.manifest.origin_commit_id.is_none() {
-                archive.manifest.origin_commit_id = Some(archive.manifest.commit_id.clone());
-            }
-            archive.manifest.commit_id = catalog.commit_id().into();
-            archive.manifest.source_branch = None;
-        }
-        // PostgreSQL stores microseconds. Canonicalize before fingerprinting and
-        // storage, so a subsequent export has the same normalized timestamps.
-        let normalize = |value: &str| -> Result<String, ApiError> {
-            Ok(chrono::DateTime::parse_from_rfc3339(value).map_err(|_| invalid())?
-                .with_timezone(&chrono::Utc).to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
-        };
-        archive.manifest.created_at = normalize(&archive.manifest.created_at)?;
-        archive.manifest.closed_at = archive.manifest.closed_at.as_deref().map(normalize).transpose()?;
-        Ok(Prepared {archive, catalog, managed})
-    }).await.map_err(|_| failure(StatusCode::INTERNAL_SERVER_ERROR, "worker_failed", "Import verification worker failed"))?
+        archive.manifest.commit_id = catalog.commit_id().into();
+        archive.manifest.source_branch = None;
+    }
+    // PostgreSQL stores microseconds. Canonicalize before fingerprinting and
+    // storage, so a subsequent export has the same normalized timestamps.
+    let normalize = |value: &str| -> Result<String, ApiError> {
+        Ok(chrono::DateTime::parse_from_rfc3339(value)
+            .map_err(|_| invalid())?
+            .with_timezone(&chrono::Utc)
+            .to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
+    };
+    archive.manifest.created_at = normalize(&archive.manifest.created_at)?;
+    archive.manifest.closed_at = archive
+        .manifest
+        .closed_at
+        .as_deref()
+        .map(normalize)
+        .transpose()?;
+    Ok(Prepared {
+        archive,
+        catalog,
+        managed,
+        expected,
+    })
 }
 
 pub async fn preview(
     pool: &PgPool,
     project: Uuid,
+    root: Option<&std::path::Path>,
     request: ImportRequest,
 ) -> Result<ImportPreview, ApiError> {
-    let prepared = prepare(pool, project, request).await?;
+    let prepared = prepare(pool, project, root, request).await?;
     let archive = prepared.archive;
     let incoming_fingerprint = archive.fingerprint().map_err(|_| invalid())?;
     Ok(ImportPreview {
@@ -104,41 +147,68 @@ pub async fn preview(
 pub async fn import(
     pool: &PgPool,
     project: Uuid,
+    root: Option<&std::path::Path>,
     request: ImportRequest,
 ) -> Result<ImportOutcome, ApiError> {
+    let prepared = prepare(pool, project, root, request).await?;
+    persist(pool, prepared).await
+}
+
+/// Trusted acquisition boundary, shared with isolated storage tests.
+pub async fn import_acquired(
+    pool: &PgPool,
+    expected: local_runs::Project,
+    archive: Bundle,
+    acquired: crate::remote_git::RemoteCatalog,
+) -> Result<ImportOutcome, ApiError> {
+    persist(
+        pool,
+        verify(
+            expected,
+            archive,
+            acquired.catalog,
+            acquired.managed_directory,
+        )?,
+    )
+    .await
+}
+
+async fn persist(pool: &PgPool, prepared: Prepared) -> Result<ImportOutcome, ApiError> {
     let Prepared {
         mut archive,
         catalog,
         managed,
-    } = prepare(pool, project, request).await?;
+        expected,
+    } = prepared;
+    let project = expected.id;
     let source_run_id = archive.manifest.id;
     archive.manifest.id = Uuid::new_v4();
     let fingerprint = archive.fingerprint().map_err(|_| invalid())?;
     let m = &archive.manifest;
     let mut tx = pool.begin().await.map_err(storage)?;
-    // Serialize catalog materialization with other operations on this project.
-    let remote: Option<String> =
-        sqlx::query_scalar("SELECT repository_url FROM projects WHERE id=$1 FOR UPDATE")
-            .bind(project)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(storage)?;
-    if remote.is_some() {
-        return Err(super::project_sources::pending());
+    let (url,path,branch,revision,counter): (Option<String>,Option<String>,String,i64,String) = sqlx::query_as("SELECT repository_url,repository_path,published_branch,acceptance_revision,allocation_counter FROM projects WHERE id=$1 FOR UPDATE")
+        .bind(project).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or_else(local_runs::missing)?;
+    if url != expected.repository_url
+        || path != expected.repository_path
+        || branch != expected.published_branch
+        || revision != expected.acceptance_revision
+    {
+        return Err(failure(
+            StatusCode::CONFLICT,
+            "source_changed",
+            "Source settings changed during import; inspect and retry explicitly",
+        ));
     }
-    let existing: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM catalogs WHERE project_id=$1 AND commit_id=$2 AND index_version=$3",
-    )
-    .bind(project)
-    .bind(&m.commit_id)
-    .bind(local_runs::INDEX_VERSION)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(storage)?;
-    let source = match existing {
-        Some(id) => id,
-        None => local_runs::insert_catalog(&mut tx, project, &catalog, &managed).await?,
-    };
+    let source = local_runs::store_verified_catalog(&mut tx, project, &catalog, &managed).await?;
+    let floor = catalog.cases().iter().fold(counter, |floor, case| {
+        crate::allocation::maximum(&floor, case.id())
+    });
+    sqlx::query("UPDATE projects SET allocation_counter=$1 WHERE id=$2")
+        .bind(floor)
+        .bind(project)
+        .execute(&mut *tx)
+        .await
+        .map_err(storage)?;
     sqlx::query("INSERT INTO runs (id,project_id,starting_catalog_id,created_at,closed_at,origin_commit_id,name,source_branch) VALUES ($1,$2,$3,$4::timestamptz,$5::timestamptz,$6,$7,$8)")
         .bind(m.id).bind(project).bind(source).bind(&m.created_at).bind(&m.closed_at).bind(&m.origin_commit_id).bind(&m.name).bind(&m.source_branch).execute(&mut *tx).await.map_err(storage)?;
     for result in &m.results {

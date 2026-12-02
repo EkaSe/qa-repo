@@ -723,3 +723,72 @@ impl TryFrom<&StoredRun> for crate::portable::Bundle {
         Ok(bundle)
     }
 }
+
+pub(crate) async fn store_verified_catalog(
+    tx: &mut Transaction<'_, Postgres>,
+    project: Uuid,
+    source: &AcceptedCatalog,
+    managed_directory: &str,
+) -> Result<Uuid, ApiError> {
+    let bundle =
+        crate::portable::Bundle::from_accepted(source, managed_directory).map_err(|_| {
+            failure(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_catalog",
+                "Invalid source snapshot",
+            )
+        })?;
+    let existing: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM catalogs WHERE project_id=$1 AND commit_id=$2 AND index_version=$3",
+    )
+    .bind(project)
+    .bind(source.commit_id())
+    .bind(INDEX_VERSION)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(storage)?;
+    let catalog = if let Some(id) = existing {
+        let documents: Vec<(String, Vec<u8>)> = sqlx::query_as("SELECT d.path,v.source_bytes FROM catalog_documents d JOIN document_versions v ON v.id=d.document_version_id WHERE d.catalog_id=$1 ORDER BY d.path COLLATE \"C\"")
+            .bind(id).fetch_all(&mut **tx).await.map_err(storage)?;
+        let cases: Vec<(String,String,i64,i64)> = sqlx::query_as("SELECT case_id,document_path,source_start,source_end FROM catalog_cases WHERE catalog_id=$1 ORDER BY case_id COLLATE \"C\"")
+            .bind(id).fetch_all(&mut **tx).await.map_err(storage)?;
+        let mut wanted: Vec<_> = bundle
+            .manifest
+            .documents
+            .iter()
+            .map(|d| (d.path.clone(), bundle.sources[&d.hash].as_bytes().to_vec()))
+            .collect();
+        wanted.sort();
+        let mut wanted_cases: Vec<_> = bundle
+            .manifest
+            .cases
+            .iter()
+            .map(|c| {
+                (
+                    c.id.clone(),
+                    c.document_path.clone(),
+                    c.source_start as i64,
+                    c.source_end as i64,
+                )
+            })
+            .collect();
+        wanted_cases.sort();
+        let managed: String =
+            sqlx::query_scalar("SELECT managed_directory FROM catalogs WHERE id=$1")
+                .bind(id)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(storage)?;
+        if documents != wanted || cases != wanted_cases || managed != managed_directory {
+            return Err(failure(
+                StatusCode::CONFLICT,
+                "snapshot_mismatch",
+                "Stored catalog differs from the validated Git snapshot; no run created",
+            ));
+        }
+        id
+    } else {
+        insert_catalog(tx, project, source, managed_directory).await?
+    };
+    Ok(catalog)
+}

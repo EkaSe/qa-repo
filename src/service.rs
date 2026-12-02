@@ -474,20 +474,34 @@ async fn export_run(
 async fn preview_import(
     State(pool): State<PgPool>,
     Path(project): Path<String>,
+    root: Option<Extension<GitCacheRoot>>,
     request: Result<Json<imports::ImportRequest>, JsonRejection>,
 ) -> Result<Json<imports::ImportPreview>, ApiError> {
     Ok(Json(
-        imports::preview(&pool, identifier(&project)?, body(request)?).await?,
+        imports::preview(
+            &pool,
+            identifier(&project)?,
+            root.as_ref().and_then(|r| r.0.0.as_deref()),
+            body(request)?,
+        )
+        .await?,
     ))
 }
 
 async fn import_run(
     State(pool): State<PgPool>,
     Path(project): Path<String>,
+    root: Option<Extension<GitCacheRoot>>,
     request: Result<Json<imports::ImportRequest>, JsonRejection>,
 ) -> Result<Json<imports::ImportOutcome>, ApiError> {
     Ok(Json(
-        imports::import(&pool, identifier(&project)?, body(request)?).await?,
+        imports::import(
+            &pool,
+            identifier(&project)?,
+            root.as_ref().and_then(|r| r.0.0.as_deref()),
+            body(request)?,
+        )
+        .await?,
     ))
 }
 

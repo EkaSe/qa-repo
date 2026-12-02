@@ -77,7 +77,7 @@ pub async fn check(pool: &PgPool, base: &str) {
     .await
     .unwrap();
     assert!(project.accepted_commit.is_none());
-    let first = run_import::import(pool, project.id, request(&archive, None))
+    let first = run_import::import(pool, project.id, None, request(&archive, None))
         .await
         .unwrap();
     assert_ne!(first.id, archive.manifest.id);
@@ -115,7 +115,7 @@ pub async fn check(pool: &PgPool, base: &str) {
         original_fingerprint
     );
     assert_eq!(first.fingerprint, original_fingerprint);
-    let again = run_import::import(pool, project.id, request(&archive, None))
+    let again = run_import::import(pool, project.id, None, request(&archive, None))
         .await
         .unwrap();
     assert_ne!(again.id, first.id);
@@ -177,13 +177,13 @@ pub async fn check(pool: &PgPool, base: &str) {
     advanced.manifest.format_version = 4;
     advanced.manifest.source_branch = Some("main".into());
     assert_eq!(
-        run_import::import(pool, project.id, request(&advanced, None))
+        run_import::import(pool, project.id, None, request(&advanced, None))
             .await
             .unwrap_err()
             .code,
         "source_mismatch"
     );
-    let preview = run_import::preview(pool, project.id, request(&advanced, Some("edits")))
+    let preview = run_import::preview(pool, project.id, None, request(&advanced, Some("edits")))
         .await
         .unwrap();
     assert_eq!(preview.commit_id, b);
@@ -191,6 +191,7 @@ pub async fn check(pool: &PgPool, base: &str) {
     let created = run_import::import(
         pool,
         project.id,
+        None,
         request(&advanced, Some(&preview.commit_id)),
     )
     .await
@@ -226,7 +227,7 @@ pub async fn check(pool: &PgPool, base: &str) {
         .await
         .unwrap();
     sqlx::query("ALTER TABLE run_results ADD CONSTRAINT reject_import_fixture CHECK (status <> 'blocked') NOT VALID").execute(pool).await.unwrap();
-    let rejected = run_import::import(pool, project.id, request(&incoming, None))
+    let rejected = run_import::import(pool, project.id, None, request(&incoming, None))
         .await
         .unwrap_err();
     sqlx::query("ALTER TABLE run_results DROP CONSTRAINT reject_import_fixture")
@@ -248,7 +249,7 @@ pub async fn check(pool: &PgPool, base: &str) {
     // Closure and uploads do not operate on the same run, even with the same source ID.
     let (closing, copying) = tokio::join!(
         persistent_results::close(pool, project.id, first.id),
-        run_import::import(pool, project.id, request(&archive, None))
+        run_import::import(pool, project.id, None, request(&archive, None))
     );
     let closed = closing.unwrap();
     let copied = copying.unwrap();
@@ -262,7 +263,7 @@ pub async fn check(pool: &PgPool, base: &str) {
     );
     let closed_archive = Bundle::try_from(&closed).unwrap();
     let closed_fingerprint = closed_archive.fingerprint().unwrap();
-    let closed_copy = run_import::import(pool, project.id, request(&closed_archive, None))
+    let closed_copy = run_import::import(pool, project.id, None, request(&closed_archive, None))
         .await
         .unwrap();
     assert_ne!(closed_copy.id, closed.id);
@@ -280,14 +281,14 @@ pub async fn check(pool: &PgPool, base: &str) {
 
     // Concurrent uploads never become replacement attempts.
     let (one, two) = tokio::join!(
-        run_import::import(pool, project.id, request(&archive, None)),
-        run_import::import(pool, project.id, request(&archive, None))
+        run_import::import(pool, project.id, None, request(&archive, None)),
+        run_import::import(pool, project.id, None, request(&archive, None))
     );
     assert_ne!(one.unwrap().id, two.unwrap().id);
     fs::write(root.join("cases/context.md"), "- [ ] Missing ID\n").unwrap();
     let invalid = super::commit(root);
     assert_eq!(
-        run_import::import(pool, project.id, request(&archive, Some(&invalid)))
+        run_import::import(pool, project.id, None, request(&archive, Some(&invalid)))
             .await
             .unwrap_err()
             .code,
@@ -296,7 +297,7 @@ pub async fn check(pool: &PgPool, base: &str) {
     let mut unknown = archive.clone();
     unknown.manifest.results[0].case_id = "999".into();
     assert_eq!(
-        run_import::import(pool, project.id, request(&unknown, None))
+        run_import::import(pool, project.id, None, request(&unknown, None))
             .await
             .unwrap_err()
             .code,
@@ -304,7 +305,7 @@ pub async fn check(pool: &PgPool, base: &str) {
     );
     let missing = Uuid::new_v4();
     assert_eq!(
-        run_import::import(pool, missing, request(&archive, None))
+        run_import::import(pool, missing, None, request(&archive, None))
             .await
             .unwrap_err()
             .code,

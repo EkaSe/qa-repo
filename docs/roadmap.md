@@ -69,9 +69,9 @@ Verification gates: invalid/unavailable new heads fail despite a valid cache; ex
 
 ### Remote project settings — approved and implemented
 
-Exact URL registration, optional explicit legacy-project association, service cache-root configuration and UUID-derived cache locations are implemented. Migration 11 preserves existing projects/runs/counters; association seeds unmaterialized accepted IDs and invalidates stale source operations under a row lock. Remote projects use fetch-on-creation; remote online allocation is implemented below; imports remain pending. Source replacement, branch updates, aliases and automatic checkout discovery are deferred. Contracts live in [CLI](cli.md#remote-project-settings) and [architecture](architecture.md#remote-project-settings).
+Exact URL registration, optional explicit legacy-project association, service cache-root configuration and UUID-derived cache locations are implemented. Migration 11 preserves existing projects/runs/counters; association seeds unmaterialized accepted IDs and invalidates stale source operations under a row lock. Remote projects use fetch-on-creation; remote online allocation is implemented below; remote uploads are implemented below. Source replacement, branch updates, aliases and automatic checkout discovery are deferred. Contracts live in [CLI](cli.md#remote-project-settings) and [architecture](architecture.md#remote-project-settings).
 
-Implemented remote shared creation from the configured branch or explicit revision, using complete validation, immutable snapshots, branch provenance, atomic catalog/run insertion and monotonic counter advancement. Keep fetch/validation outside the transaction and recheck source settings under the project lock. Failure creates no run and never falls back to an older catalog. Remote checkout association and online allocation are implemented below; imports follow separately; retire legacy acceptance only after its consumers are migrated. Existing saved runs remain Git-independent.
+Implemented remote shared creation from the configured branch or explicit revision, using complete validation, immutable snapshots, branch provenance, atomic catalog/run insertion and monotonic counter advancement. Keep fetch/validation outside the transaction and recheck source settings under the project lock. Failure creates no run and never falls back to an older catalog. Remote checkout association and online allocation are implemented below; remote uploads are implemented below; retire legacy acceptance only after its consumers are migrated. Existing saved runs remain Git-independent.
 
 ### Remote online allocation (implemented)
 
@@ -97,3 +97,5 @@ The local creation and minimal provenance storage increment is approved. It incl
 - Reopening, attempts/audit logs, automated timeout reconciliation/idempotency, retention/deletion/GC.
 - Portability, hostile/concurrent filesystem access, resource limits, Git batching/cancellation, and revision-bound identity caches.
 - Lowest priority: run filters by file/directory/ID (combination rules, unknown selectors, and membership); separately versioned suites remain deferred.
+
+Remote run uploads are implemented: preview pins a publish-valid remote commit, exact source/index comparison rejects run-specific edits, and each upload creates a fresh run under the project lock. Open/closed state, results, attribution and provenance are preserved. Legacy acceptance cleanup follows separately.
