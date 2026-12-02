@@ -1,4 +1,4 @@
-//! Exact remote registration. This does not acquire Git objects or activate creation.
+//! Exact remote registration; associations preserve project history and ID seeds.
 use super::catalogs::{self, ApiError, Project, failure, missing, storage};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,7 @@ pub fn pending() -> ApiError {
     failure(
         StatusCode::CONFLICT,
         "remote_source_pending",
-        "Remote projects require URL-based allocation and fetch-on-creation; legacy local operations and remote imports are unavailable. Existing saved runs remain usable",
+        "Remote projects require URL-based allocation and fetch-on-creation; local-path operations are unavailable. Existing saved runs remain usable",
     )
 }
 
@@ -95,8 +95,8 @@ pub async fn register(
     }
     // A never-materialized accepted catalog can contain IDs absent from the DB.
     let cached: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM catalogs WHERE project_id=$1 AND commit_id=$2 AND index_version=$3)")
-        .bind(id).bind(&before.accepted_commit).bind(catalogs::INDEX_VERSION).fetch_one(pool).await.map_err(storage)?;
-    let seed = if let Some(commit) = before.accepted_commit.clone().filter(|_| !cached) {
+        .bind(id).bind(&before.allocation_seed_commit).bind(catalogs::INDEX_VERSION).fetch_one(pool).await.map_err(storage)?;
+    let seed = if let Some(commit) = before.allocation_seed_commit.clone().filter(|_| !cached) {
         let path = local_path(&before)?.to_owned();
         tokio::task::spawn_blocking(move || {
             let (source, _) = catalogs::load(Path::new(&path), &commit)?;
@@ -117,7 +117,7 @@ pub async fn register(
     };
     let mut tx = pool.begin().await.map_err(storage)?;
     type Row = (Option<String>, String, Option<String>, i64, String);
-    let (url, branch, accepted, revision, counter): Row = sqlx::query_as("SELECT repository_url,published_branch,accepted_commit,acceptance_revision,allocation_counter FROM projects WHERE id=$1 FOR UPDATE")
+    let (url, branch, accepted, revision, counter): Row = sqlx::query_as("SELECT repository_url,published_branch,allocation_seed_commit,source_revision,allocation_counter FROM projects WHERE id=$1 FOR UPDATE")
         .bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or_else(missing)?;
     if let Some(url) = url {
         if url != request.repository_url || branch != request.published_branch {
@@ -130,14 +130,14 @@ pub async fn register(
         tx.commit().await.map_err(storage)?;
         return catalogs::project(pool, id).await;
     }
-    if revision != before.acceptance_revision
-        || accepted != before.accepted_commit
+    if revision != before.source_revision
+        || accepted != before.allocation_seed_commit
         || revision == i64::MAX
     {
         return Err(failure(
             StatusCode::CONFLICT,
             "source_changed",
-            "Legacy acceptance changed or exhausted its revision; inspect and retry explicitly",
+            "Legacy allocation seed changed or source revision exhausted; inspect and retry explicitly",
         ));
     }
     let known: Option<String> = sqlx::query_scalar("SELECT cc.case_id FROM catalog_cases cc JOIN catalogs c ON c.id=cc.catalog_id WHERE c.project_id=$1 ORDER BY length(cc.case_id) DESC,cc.case_id COLLATE \"C\" DESC LIMIT 1")
@@ -146,7 +146,7 @@ pub async fn register(
         &crate::allocation::maximum(&counter, &seed),
         known.as_deref().unwrap_or("0"),
     );
-    sqlx::query("UPDATE projects SET repository_url=$1,published_branch=$2,allocation_counter=$3,acceptance_revision=acceptance_revision+1 WHERE id=$4")
+    sqlx::query("UPDATE projects SET repository_url=$1,published_branch=$2,allocation_counter=$3,allocation_seed_commit=NULL,source_revision=source_revision+1 WHERE id=$4")
         .bind(&request.repository_url).bind(&request.published_branch).bind(floor).bind(id).execute(&mut *tx).await.map_err(|error| {
             if error.as_database_error().is_some_and(|error| error.code().as_deref() == Some("23505")) {
                 failure(StatusCode::CONFLICT, "remote_already_registered", "This exact URL belongs to another project; use that project instead of merging identities")

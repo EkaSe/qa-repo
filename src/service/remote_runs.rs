@@ -30,12 +30,12 @@ pub async fn materialize(
     acquired: RemoteCatalog,
 ) -> Result<StoredRun, ApiError> {
     let mut tx = pool.begin().await.map_err(storage)?;
-    let (url, branch, revision, counter): (Option<String>,String,i64,String) = sqlx::query_as("SELECT repository_url,published_branch,acceptance_revision,allocation_counter FROM projects WHERE id=$1 FOR UPDATE")
+    let (url, path, branch, revision, counter): (Option<String>,Option<String>,String,i64,String) = sqlx::query_as("SELECT repository_url,repository_path,published_branch,source_revision,allocation_counter FROM projects WHERE id=$1 FOR UPDATE")
         .bind(expected.id).fetch_one(&mut *tx).await.map_err(storage)?;
-    if url.is_none()
-        || url != expected.repository_url
+    if url != expected.repository_url
+        || path != expected.repository_path
         || branch != expected.published_branch
-        || revision != expected.acceptance_revision
+        || revision != expected.source_revision
     {
         return Err(failure(
             StatusCode::CONFLICT,

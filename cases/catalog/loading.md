@@ -18,7 +18,7 @@ Use `qar::read_catalog` with a temporary repository root and a relative managed-
   - [ ] Verify a catalog duplicate diagnostic references the later occurrence and the earlier path/range.
   - [ ] Add malformed metadata in another file and verify document diagnostics are also returned.
 
-  Expected: candidates remain available for inspection, but diagnostics block acceptance.
+  Expected: candidates remain available for inspection, but diagnostics block run creation.
 
 ## Read failures and links
 

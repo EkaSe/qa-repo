@@ -186,12 +186,12 @@ async fn persist(pool: &PgPool, prepared: Prepared) -> Result<ImportOutcome, Api
     let fingerprint = archive.fingerprint().map_err(|_| invalid())?;
     let m = &archive.manifest;
     let mut tx = pool.begin().await.map_err(storage)?;
-    let (url,path,branch,revision,counter): (Option<String>,Option<String>,String,i64,String) = sqlx::query_as("SELECT repository_url,repository_path,published_branch,acceptance_revision,allocation_counter FROM projects WHERE id=$1 FOR UPDATE")
+    let (url,path,branch,revision,counter): (Option<String>,Option<String>,String,i64,String) = sqlx::query_as("SELECT repository_url,repository_path,published_branch,source_revision,allocation_counter FROM projects WHERE id=$1 FOR UPDATE")
         .bind(project).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or_else(local_runs::missing)?;
     if url != expected.repository_url
         || path != expected.repository_path
         || branch != expected.published_branch
-        || revision != expected.acceptance_revision
+        || revision != expected.source_revision
     {
         return Err(failure(
             StatusCode::CONFLICT,

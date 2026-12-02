@@ -1,7 +1,7 @@
 //! Git-friendly portable run directories. A single atomic manifest replacement
 //! publishes state; immutable blobs are staged first. Locks are advisory.
 use crate::{
-    AcceptedCatalog, ResultStatus,
+    ResultStatus,
     portable::{self, Bundle, Error, Manifest, error},
 };
 use serde::{Deserialize, Serialize};
@@ -384,77 +384,18 @@ pub fn close(path: &Path) -> Result<Bundle, Error> {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct LocalAcceptance {
+pub(crate) struct LegacyAllocationSeed {
     pub version: u32,
     pub branch: String,
     pub commit_id: String,
 }
 
-pub fn accept(root: &Path, branch: &str) -> Result<LocalAcceptance, Error> {
-    accept_inner(root, branch, None, false)
-}
-
-pub fn accept_expected(
-    root: &Path,
-    branch: &str,
-    expected: &str,
-) -> Result<LocalAcceptance, Error> {
-    accept_inner(root, branch, Some(expected), false)
-}
-
-pub fn accept_initial(root: &Path, branch: &str, expected: &str) -> Result<LocalAcceptance, Error> {
-    accept_inner(root, branch, Some(expected), true)
-}
-
-fn accept_inner(
-    root: &Path,
-    branch: &str,
-    expected: Option<&str>,
-    initial: bool,
-) -> Result<LocalAcceptance, Error> {
-    let common = crate::git::local_repository(root, branch)
-        .map_err(|cause| error("git_read_failed", cause.to_string()))?;
-    let _held = lock(&common.join("qar-local.lock"))?;
-    if initial && let Some(saved) = read_acceptance(&common)? {
-        if saved.branch == branch && Some(saved.commit_id.as_str()) == expected {
-            return Ok(saved);
-        }
-        return Err(error(
-            "destination_changed",
-            "Local acceptance changed during setup; inspect and confirm again",
-        ));
-    }
-    let (source, _) =
-        crate::git::read_configured_git_snapshot(&common, None, &format!("refs/heads/{branch}"))
-            .map_err(|cause| error("git_read_failed", cause.to_string()))?;
-    let accepted = AcceptedCatalog::from_published(source)
-        .map_err(|cause| error("invalid_catalog", cause.to_string()))?;
-    if expected.is_some_and(|hash| hash != accepted.commit_id()) {
-        return Err(error(
-            "destination_changed",
-            "Published branch moved since review; inspect and confirm again",
-        ));
-    }
-    let result = LocalAcceptance {
-        version: 1,
-        branch: branch.into(),
-        commit_id: accepted.commit_id().into(),
-    };
-    atomic_file(
-        &common,
-        "qar-local.json",
-        &serde_json::to_vec_pretty(&result)
-            .map_err(|cause| portable::invalid(cause.to_string()))?,
-    )?;
-    Ok(result)
-}
-
-fn read_acceptance(common: &Path) -> Result<Option<LocalAcceptance>, Error> {
+fn read_legacy_seed(common: &Path) -> Result<Option<LegacyAllocationSeed>, Error> {
     let path = common.join("qar-local.json");
     if !regular_if_present(&path)? {
         return Ok(None);
     }
-    let accepted: LocalAcceptance = serde_json::from_slice(&fs::read(path).map_err(io_error)?)
+    let accepted: LegacyAllocationSeed = serde_json::from_slice(&fs::read(path).map_err(io_error)?)
         .map_err(|cause| portable::invalid(cause.to_string()))?;
     if accepted.version != 1
         || !matches!(accepted.commit_id.len(), 40 | 64)
@@ -464,19 +405,19 @@ fn read_acceptance(common: &Path) -> Result<Option<LocalAcceptance>, Error> {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     {
         return Err(portable::invalid(
-            "Local acceptance requires version 1 and a full lowercase commit hash",
+            "Legacy allocation seed requires version 1 and a full lowercase commit hash",
         ));
     }
     Ok(Some(accepted))
 }
 
-pub fn acceptance(root: &Path) -> Result<Option<LocalAcceptance>, Error> {
+pub(crate) fn legacy_allocation_seed(root: &Path) -> Result<Option<LegacyAllocationSeed>, Error> {
     let checkout =
         crate::git_worktree_root(root).map_err(|e| error("git_read_failed", e.to_string()))?;
     let common = crate::git::local_repository(&checkout, "qar-local-discovery")
         .map_err(|e| error("git_read_failed", e.to_string()))?;
     let _held = lock(&common.join("qar-local.lock"))?;
-    read_acceptance(&common)
+    read_legacy_seed(&common)
 }
 
 pub fn create(root: &Path) -> Result<Bundle, Error> {

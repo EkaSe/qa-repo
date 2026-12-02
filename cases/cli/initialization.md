@@ -17,5 +17,5 @@ Use a temporary Git checkout; never modify this live repository to manufacture i
 
 - [ ] Distinguish local setup from publication readiness <!-- test id=12 -->
   - [ ] Initialize a checkout with unassigned cases and verify draft validation succeeds without adding IDs
-  - [ ] Verify setup does not connect a service or establish an accepted catalog
+  - [ ] Verify setup does not connect a service or create a run
   - [ ] Introduce invalid metadata in the temporary catalog and verify diagnostics while config remains in place

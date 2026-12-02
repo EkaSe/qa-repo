@@ -114,12 +114,12 @@ pub async fn reserve_remote(
         ));
     }
     let mut tx = pool.begin().await.map_err(storage)?;
-    let (url, branch, revision, counter): (Option<String>,String,i64,String) = sqlx::query_as("SELECT repository_url,published_branch,acceptance_revision,allocation_counter FROM projects WHERE id=$1 FOR UPDATE")
+    let (url, branch, revision, counter): (Option<String>,String,i64,String) = sqlx::query_as("SELECT repository_url,published_branch,source_revision,allocation_counter FROM projects WHERE id=$1 FOR UPDATE")
         .bind(expected.id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or_else(missing)?;
     if url.as_deref() != Some(&request.repository_url)
         || url != expected.repository_url
         || branch != expected.published_branch
-        || revision != expected.acceptance_revision
+        || revision != expected.source_revision
     {
         return Err(failure(
             StatusCode::CONFLICT,
@@ -171,8 +171,8 @@ pub async fn allocate(
         ));
     }
     let mut tx = pool.begin().await.map_err(storage)?;
-    let (key, path, accepted, persisted, remote): (Option<String>, Option<String>, Option<String>, String, Option<String>) = sqlx::query_as(
-        "SELECT repository_key,repository_path,accepted_commit,allocation_counter,repository_url FROM projects WHERE id=$1 FOR UPDATE")
+    let (key, path, accepted, persisted, remote, branch): (Option<String>, Option<String>, Option<String>, String, Option<String>, String) = sqlx::query_as(
+        "SELECT repository_key,repository_path,allocation_seed_commit,allocation_counter,repository_url,published_branch FROM projects WHERE id=$1 FOR UPDATE")
         .bind(project).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or_else(missing)?;
     if remote.is_some() {
         return Err(super::project_sources::pending());
@@ -216,19 +216,31 @@ pub async fn allocate(
                         failure(
                             StatusCode::UNPROCESSABLE_ENTITY,
                             "git_read_failed",
-                            "Cannot read the accepted catalog for counter seeding",
+                            "Cannot read the legacy allocation seed; recover its Git objects before allocating",
                         )
                     })?;
             source.catalog.validate(ValidationMode::Publish);
             if !source.catalog.diagnostics.is_empty() {
                 return Err(failure(
                     StatusCode::UNPROCESSABLE_ENTITY,
-                    "invalid_accepted_catalog",
-                    "Accepted catalog fails publish validation",
+                    "invalid_legacy_seed",
+                    "Legacy allocation seed fails validation",
                 ));
             }
             floor = allocation::maximum(&floor, &allocation::catalog_floor(&source.catalog));
         }
+        let mut source = crate::read_configured_git_catalog(
+            std::path::Path::new(&path), None, &format!("refs/heads/{branch}"),
+        ).map_err(|_| {
+            failure(StatusCode::UNPROCESSABLE_ENTITY, "git_read_failed",
+                "Cannot read configured local branch for allocation; commit qar.toml and check branch availability")
+        })?;
+        source.catalog.validate(ValidationMode::Draft);
+        if !source.catalog.diagnostics.is_empty() {
+            return Err(failure(StatusCode::UNPROCESSABLE_ENTITY, "invalid_catalog",
+                "Configured branch fails draft validation; fix malformed/duplicate IDs"));
+        }
+        floor = allocation::maximum(&floor, &allocation::catalog_floor(&source.catalog));
         Ok(floor)
     })
     .await
@@ -246,12 +258,14 @@ pub async fn allocate(
             "Invalid allocation request",
         )
     })?;
-    sqlx::query("UPDATE projects SET allocation_counter=$1 WHERE id=$2")
-        .bind(&allocation.last)
-        .bind(project)
-        .execute(&mut *tx)
-        .await
-        .map_err(storage)?;
+    sqlx::query(
+        "UPDATE projects SET allocation_counter=$1,allocation_seed_commit=NULL WHERE id=$2",
+    )
+    .bind(&allocation.last)
+    .bind(project)
+    .execute(&mut *tx)
+    .await
+    .map_err(storage)?;
     tx.commit().await.map_err(storage)?;
     Ok(allocation)
 }

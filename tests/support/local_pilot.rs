@@ -142,18 +142,7 @@ pub async fn check(url: &str) {
             .await
             .unwrap_err()
             .code,
-        "no_accepted_catalog"
-    );
-    assert_eq!(
-        local_runs::accept(&pool, project).await.unwrap_err().code,
         "invalid_catalog"
-    );
-    assert!(
-        local_runs::project(&pool, project)
-            .await
-            .unwrap()
-            .accepted_commit
-            .is_none()
     );
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM catalogs")
         .fetch_one(&pool)
@@ -169,11 +158,6 @@ pub async fn check(url: &str) {
     )
     .unwrap();
     let accepted = commit(root.path());
-    let accepted_project = local_runs::accept(&pool, project).await.unwrap();
-    assert_eq!(
-        accepted_project.accepted_commit.as_deref(),
-        Some(accepted.as_str())
-    );
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM document_versions")
         .fetch_one(&pool)
         .await
@@ -232,7 +216,6 @@ pub async fn check(url: &str) {
     )
     .unwrap();
     commit(root.path());
-    local_runs::accept(&pool, project).await.unwrap();
     assert_eq!(
         local_runs::create_run(&pool, project)
             .await
@@ -263,7 +246,6 @@ pub async fn check(url: &str) {
     )
     .unwrap();
     let renamed = commit(root.path());
-    local_runs::accept(&pool, project).await.unwrap();
     let three = local_runs::create_run(&pool, project).await.unwrap();
     assert_eq!(three.commit_id, renamed);
     assert_ne!(three.starting_catalog_id, one.starting_catalog_id);
@@ -290,7 +272,7 @@ pub async fn check(url: &str) {
         count, 2,
         "A rename reuses exact bytes, including context-only documents"
     );
-    // Rejecting a newer invalid branch keeps the old accepted catalog eligible.
+    // An invalid newer head fails despite a valid stored snapshot.
     fs::write(
         root.path().join("cases/renamed.md"),
         "- [ ] Invalid new draft\n",
@@ -298,18 +280,12 @@ pub async fn check(url: &str) {
     .unwrap();
     commit(root.path());
     assert_eq!(
-        local_runs::accept(&pool, project).await.unwrap_err().code,
+        local_runs::create_run(&pool, project)
+            .await
+            .unwrap_err()
+            .code,
         "invalid_catalog"
     );
-    assert_eq!(
-        local_runs::project(&pool, project)
-            .await
-            .unwrap()
-            .accepted_commit
-            .as_deref(),
-        Some(renamed.as_str())
-    );
-
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
     let state: Value = client
         .get(format!("{base}/api/projects/{project}"))
@@ -319,7 +295,15 @@ pub async fn check(url: &str) {
         .json()
         .await
         .unwrap();
-    assert_eq!(state["published_state"], "differs");
+    let removed = client
+        .post(format!("{base}/api/projects/{project}/accept"))
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(removed.status(), 404);
+    assert!(state.get("published_state").is_none());
+    assert!(state["project"].get("accepted_commit").is_none());
     let response = client
         .post(format!("{base}/api/projects/{project}/runs"))
         .header("Origin", "http://example.invalid")
@@ -336,11 +320,12 @@ pub async fn check(url: &str) {
     assert_eq!(response.status(), 400);
     let response = client
         .post(format!("{base}/api/projects/{project}/runs"))
-        .json(&json!({"revision":"HEAD"}))
+        .json(&json!({"revision":renamed}))
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), 400);
+    assert_eq!(response.status(), 201);
+    git(root.path(), &["update-ref", "refs/heads/main", &renamed]);
     let cli_base = base.clone();
     let id = project.to_string();
     let created = tokio::task::spawn_blocking(move || cli_json(&cli_base, &["run", "create", &id]))
@@ -370,7 +355,6 @@ pub async fn check(url: &str) {
     )
     .await
     .unwrap();
-    local_runs::accept(&pool, other_project.id).await.unwrap();
     let other_run = local_runs::create_run(&pool, other_project.id)
         .await
         .unwrap();
@@ -453,8 +437,13 @@ pub async fn check(url: &str) {
     assert_eq!(saved["results"].as_array().unwrap().len(), 2);
     assert_eq!(saved["results"][0]["revision"], 5);
     assert_eq!(saved["results"][0]["execution_version"], "unknown");
-    let cached = local_runs::create_run(&pool, project).await.unwrap();
-    assert_eq!(cached.starting_catalog_id, three.starting_catalog_id);
+    assert_eq!(
+        local_runs::create_run(&pool, project)
+            .await
+            .unwrap_err()
+            .code,
+        "git_read_failed"
+    );
     stop.send(()).unwrap();
     timeout(Duration::from_secs(5), task)
         .await

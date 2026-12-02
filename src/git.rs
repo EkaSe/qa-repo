@@ -294,16 +294,6 @@ pub(crate) fn local_repository(start: &Path, branch: &str) -> Result<PathBuf, Gi
     })
 }
 
-pub(crate) fn local_branch_commit(root: &Path, branch: &str) -> Result<String, GitReadError> {
-    resolve_commit(
-        &Git {
-            executable: OsStr::new("git"),
-            root,
-        },
-        &format!("refs/heads/{branch}"),
-    )
-}
-
 /// Resolve a working checkout root using Git's own worktree discovery.
 pub fn git_worktree_root(start: &Path) -> Result<PathBuf, GitReadError> {
     let git = Git {

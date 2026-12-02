@@ -220,9 +220,24 @@ fn accepted_catalog_and_counter_seed_above_deleted_or_manual_ids() {
     git(root, &["add", "."]);
     git(root, &["commit", "-m", "Fixture"]);
     let branch = git(root, &["symbolic-ref", "--short", "HEAD"]);
-    qar::directory::accept(root, &branch).unwrap();
+    let commit = git(root, &["rev-parse", "HEAD"]);
+    fs::write(
+        root.join(".git/qar-local.json"),
+        serde_json::to_vec(&serde_json::json!({"version":1,"branch":branch,"commit_id":commit}))
+            .unwrap(),
+    )
+    .unwrap();
     fs::write(root.join("cases/a.md"), "- [ ] New\n").unwrap();
     assert_eq!(fix(root).allocation.unwrap().first, "91");
+    // Once reconciled, an unavailable legacy object must not be reread.
+    fs::write(
+        root.join(".git/qar-local.json"),
+        serde_json::to_vec(
+            &serde_json::json!({"version":1,"branch":branch,"commit_id":"a".repeat(40)}),
+        )
+        .unwrap(),
+    )
+    .unwrap();
     fs::write(
         root.join("cases/a.md"),
         "- [ ] Manual <!-- test id=100 -->\n- [ ] New\n",

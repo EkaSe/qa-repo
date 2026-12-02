@@ -76,7 +76,6 @@ pub async fn check(pool: &PgPool, base: &str) {
     )
     .await
     .unwrap();
-    assert!(project.accepted_commit.is_none());
     let first = run_import::import(pool, project.id, None, request(&archive, None))
         .await
         .unwrap();
@@ -206,13 +205,6 @@ pub async fn check(pool: &PgPool, base: &str) {
     assert_eq!(
         fingerprint(pool, project.id, first.id).await,
         original_fingerprint
-    );
-    assert!(
-        local_runs::project(pool, project.id)
-            .await
-            .unwrap()
-            .accepted_commit
-            .is_none()
     );
 
     // A failed result insertion rolls back the new run, leaving old runs intact.

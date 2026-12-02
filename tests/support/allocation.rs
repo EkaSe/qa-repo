@@ -32,7 +32,6 @@ pub async fn check(pool: &PgPool, base: &str) {
     )
     .await
     .unwrap();
-    local_runs::accept(pool, project.id).await.unwrap();
     // The current working file no longer contains 90: seed from the accepted commit.
     fs::write(root.path().join("cases/a.md"), "- [ ] New\n").unwrap();
     let request = || AllocateIds {
@@ -63,6 +62,20 @@ pub async fn check(pool: &PgPool, base: &str) {
     // Existing fixtures do not need catalog materialization or acceptance to allocate.
     let other = tempfile::tempdir().unwrap();
     git(other.path(), &["init"]);
+    git(other.path(), &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    git(other.path(), &["config", "user.name", "Test"]);
+    git(
+        other.path(),
+        &["config", "user.email", "test@example.invalid"],
+    );
+    fs::create_dir(other.path().join("cases")).unwrap();
+    fs::write(
+        other.path().join("qar.toml"),
+        "version=1\nmanaged_directory='cases'\n",
+    )
+    .unwrap();
+    fs::write(other.path().join("cases/a.md"), "- [ ] New\n").unwrap();
+    commit(other.path());
     let other_project = local_runs::register(
         pool,
         RegisterProject {

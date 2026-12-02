@@ -4,7 +4,7 @@ Use native Rust/Cargo and Git on PATH. Windows/PowerShell and Linux are supporte
 
 ## Try it
 
-Standalone creation now resolves and validates its branch/revision at creation without acceptance. The shared PostgreSQL creation pilot still uses legacy acceptance until its separate fetch-on-creation cutover. Existing saved runs/archives remain readable.
+Standalone creation now resolves and validates its branch/revision at creation without acceptance. Shared PostgreSQL creation fetches/resolves/validates remote source or validates a configured local source on each creation. Existing saved runs/archives remain readable.
 
 Start with the [README quick start](../README.md#try-it-now); use the [CLI reference](cli.md) for options and output contracts. `cargo doc --no-deps --open` opens the library API; start with `AcceptedCatalog`, `Run`, and `RunError`.
 
@@ -50,7 +50,7 @@ cargo run --locked -- local run export runs/my-run --out exports/my-run
 
 Commit case IDs/source changes before creation; current worktree drafts are excluded. Saved directories can be executed/read without the original repository. Manually add an export to Git if desired; qar never commits/pushes it. Keep archives outside `cases/`. Generated `.gitignore` excludes locks/temp files. Test with `cargo test --locked --test portable_directory`; see [transfer contracts](cli.md#standalone-runs-and-export).
 
-With the service running and a registered project, upload an open or closed run using `qar run import PROJECT_ID runs/my-run`. Its source must match the recorded commit in the service's registered repository. Add `--revision COMMIT` to verify against another valid commit instead; the entire managed catalog must match, and project acceptance is unchanged. Each upload creates a fresh database run; use the returned UUID to open it. Repeated uploads create additional copies, without merging or replacing any existing run.
+With the service running and a registered project, upload an open or closed run using `qar run import PROJECT_ID runs/my-run`. Its source must match the recorded commit in the service's registered repository. Add `--revision COMMIT` to verify against another valid commit instead; the entire managed catalog must match, without changing project source settings. Each upload creates a fresh database run; use the returned UUID to open it. Repeated uploads create additional copies, without merging or replacing any existing run.
 
 To view a local run, use `qar local run view runs/my-run --out run.html`; for a service run, use `qar run view PROJECT_ID RUN_ID --out run.html`. Open the entry file and keep its generated sibling `qar-view-UUID/` folder alongside it. Choose files in the sidebar; only the selected document page loads. Regenerate under a new filename for updated results. The demo needs no database: `cargo run --locked --example viewer_demo` writes `target/viewer-demo.html` plus companion pages (supply a different output argument if it exists). Focused checks: `cargo test --locked --test viewer`; optional framework-free control checks: `node tests/viewer_ui.cjs`.
 
@@ -93,7 +93,7 @@ $env:QAR_LISTEN_ADDR = '127.0.0.1:8080'
 cargo run --locked -- serve
 ```
 
-For remote project configuration, optionally set QAR_GIT_CACHE_DIR to an absolute dedicated cache root before starting the service (for example $env:QAR_GIT_CACHE_DIR = Join-Path $env:LOCALAPPDATA 'qar\git-cache'). Linux can use an absolute user-owned directory outside checkouts. The setting reserves root/project-UUID locations; registration creates no directory or clone. Without it, legacy local projects work, but remote registration returns cache_not_configured. Configure a remote with qar project register --remote URL --branch main; add --project UUID to associate an existing pilot project and retain its history/counter. Create a shared run with qar run create PROJECT_UUID, optionally --revision REV. Creation fetches/validates the remote and requires no acceptance step. Remote uploads and online allocation use the same cache and credentials; existing saved runs remain usable. Use qar run import PROJECT_UUID ARCHIVE_DIR to upload a standalone archive matching an available publish-valid remote commit.
+For remote project configuration, optionally set QAR_GIT_CACHE_DIR to an absolute dedicated cache root before starting the service (for example $env:QAR_GIT_CACHE_DIR = Join-Path $env:LOCALAPPDATA 'qar\git-cache'). Linux can use an absolute user-owned directory outside checkouts. The setting reserves root/project-UUID locations; registration creates no directory or clone. Without it, local service projects work, but remote registration returns cache_not_configured. Configure a remote with qar project register --remote URL --branch main; add --project UUID to associate an existing pilot project and retain its history/counter. Create a shared run with qar run create PROJECT_UUID, optionally --revision REV. Creation fetches/validates the remote and requires no acceptance step. Remote uploads and online allocation use the same cache and credentials; existing saved runs remain usable. Use qar run import PROJECT_UUID ARCHIVE_DIR to upload a standalone archive matching an available publish-valid remote commit.
 
 In another terminal, use `Invoke-RestMethod http://127.0.0.1:8080/health/live` and `/health/ready`. Ctrl+C drains requests and closes the pool; startup fails clearly when PostgreSQL is unavailable. Keep actual credentials out of Git/shell history; `.env.example` lists variable names only as documentation, and `.env` is not automatically loaded. Avoid putting real passwords in copied terminal transcripts.
 
@@ -101,7 +101,6 @@ With the service running, create/read a local run from this repository in anothe
 
 ```powershell
 $project = (cargo run --quiet --locked -- project register --repo-root . --branch main --format json | ConvertFrom-Json).id
-cargo run --quiet --locked -- project accept $project --format json
 $run = (cargo run --quiet --locked -- run create $project --format json | ConvertFrom-Json).id
 cargo run --quiet --locked -- run show $project $run
 cargo run --quiet --locked -- result record $project $run 1 --status passed
@@ -110,7 +109,7 @@ cargo run --quiet --locked -- run show $project $run --format json
 cargo run --quiet --locked -- run close $project $run
 ```
 
-Acceptance reads committed `main`, so commit catalog changes first. The example uses this repository's case ID 1; use `run show` IDs for other catalogs. Set `QAR_SERVICE_URL` or pass `--service` for another loopback port. Result/closure semantics and errors are in the [HTTP/CLI reference](cli.md#results-and-closure).
+Creation reads and validates committed `main`, so commit catalog changes first. The example uses this repository's case ID 1; use `run show` IDs for other catalogs. Set `QAR_SERVICE_URL` or pass `--service` for another loopback port. Result/closure semantics and errors are in the [HTTP/CLI reference](cli.md#results-and-closure).
 
 For details, save one JSON value to a UTF-8 file, for example `{"comment":"Observed error","defect":"BUG-7"}`, then pass `--details-file PATH`. After an ambiguous mutation failure, inspect `run show` before retrying.
 

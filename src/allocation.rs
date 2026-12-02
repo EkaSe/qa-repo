@@ -104,6 +104,8 @@ fn regular(path: &Path) -> Result<fs::Metadata, Error> {
 struct Counter {
     version: u32,
     last_id: String,
+    #[serde(default)]
+    legacy_seed_reconciled: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -224,6 +226,7 @@ impl FixSession {
         self.check_sources()?;
         let path = self.common.join("qar-allocation.json");
         let mut floor = self.floor();
+        let mut reconciled = false;
         match fs::symlink_metadata(&path) {
             Ok(_) => {
                 regular(&path)?;
@@ -234,34 +237,39 @@ impl FixSession {
                             "Offline allocation counter is invalid; do not reset it blindly",
                         )
                     })?;
-                if counter.version != 1 || !valid_counter(&counter.last_id) {
+                if !matches!(counter.version, 1 | 2)
+                    || (counter.version == 2 && !counter.legacy_seed_reconciled)
+                    || !valid_counter(&counter.last_id)
+                {
                     return Err(error(
                         "invalid_counter",
                         "Unsupported or invalid offline allocation counter",
                     ));
                 }
+                reconciled = counter.legacy_seed_reconciled;
                 floor = maximum(&floor, &counter.last_id);
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
             Err(e) => return Err(io_error(e)),
         }
-        if let Some(accepted) = directory::acceptance(&self.root)? {
+        if !reconciled && let Some(accepted) = directory::legacy_allocation_seed(&self.root)? {
             let mut source =
                 crate::read_configured_git_catalog(&self.root, None, &accepted.commit_id)
                     .map_err(|e| error("git_read_failed", e.to_string()))?;
             source.catalog.validate(ValidationMode::Publish);
             if !source.catalog.diagnostics.is_empty() {
                 return Err(error(
-                    "invalid_accepted_catalog",
-                    "Saved accepted commit no longer passes publish validation",
+                    "invalid_legacy_seed",
+                    "Legacy counter seed fails validation; preserve it and inspect before allocation",
                 ));
             }
             floor = maximum(&floor, &catalog_floor(&source.catalog));
         }
         let allocation = Allocation::above(&floor, self.count)?;
         let counter = Counter {
-            version: 1,
+            version: 2,
             last_id: allocation.last.clone(),
+            legacy_seed_reconciled: true,
         };
         let bytes = serde_json::to_vec_pretty(&counter)
             .map_err(|e| error("invalid_counter", e.to_string()))?;

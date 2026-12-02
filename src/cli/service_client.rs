@@ -8,7 +8,6 @@ pub const HELP: &str = "Local pilot commands:
   qar project register --repo-root PATH --branch main [--service URL] [--format human|json]
   qar project register --remote URL --branch main [--project UUID] [--service URL] [--format human|json]
   qar project show PROJECT_ID [--service URL] [--format human|json]
-  qar project accept PROJECT_ID [--service URL] [--format human|json]
   qar run create PROJECT_ID [--revision REV] [--service URL] [--format human|json]
   qar run show PROJECT_ID RUN_ID [--service URL] [--format human|json]
   qar run list PROJECT_ID [--limit 20] [--before RUN_ID] [--service URL] [--format human|json]
@@ -22,7 +21,7 @@ Result/close commands also accept --service and --format. Details files contain 
 Results are ID-only: execution version is unknown. Overwrite replaces all details; omission clears them.
 Service defaults to QAR_SERVICE_URL, then http://127.0.0.1:8080.
 Only numeric loopback HTTP addresses are supported in this pilot.
-Accept reads the configured local published branch; it does not fetch or push.
+Run creation validates its selected committed source; no acceptance step is needed.
 Mutation delivery failures are ambiguous: inspect state before retrying run creation.";
 
 struct Request {
@@ -31,7 +30,6 @@ struct Request {
     method: Method,
     body: Value,
     json: bool,
-    creating: Option<Uuid>,
     export: Option<(std::path::PathBuf, Option<String>)>,
     importing: bool,
     viewing: bool,
@@ -95,7 +93,7 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
     let base = service_url(service)?;
     let id =
         |value: &str| Uuid::parse_str(value).map_err(|_| "Expected a project/run UUID".to_owned());
-    let (method, path, body, creating) = match positional.as_slice() {
+    let (method, path, body) = match positional.as_slice() {
         ["project", "register"] => {
             if let Some(remote) = remote {
                 if root.is_some() {
@@ -109,7 +107,6 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
                     Method::POST,
                     "api/projects/remote".into(),
                     json!({"repository_url":remote,"published_branch":branch,"project_id":project_id.map(id).transpose()?}),
-                    None,
                 )
             } else {
                 if project_id.is_some() {
@@ -123,7 +120,6 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
                     Method::POST,
                     "api/projects".into(),
                     json!({"repository_path":absolute,"published_branch":branch}),
-                    None,
                 )
             }
         }
@@ -131,13 +127,6 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
             Method::GET,
             format!("api/projects/{}", id(project)?),
             json!({}),
-            None,
-        ),
-        ["project", "accept", project] => (
-            Method::POST,
-            format!("api/projects/{}/accept", id(project)?),
-            json!({}),
-            None,
         ),
         ["run", "create", project] => {
             let project = id(project)?;
@@ -145,14 +134,12 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
                 Method::POST,
                 format!("api/projects/{project}/runs"),
                 json!({"revision":revision}),
-                Some(project),
             )
         }
         ["run", "show", project, run] => (
             Method::GET,
             format!("api/projects/{}/runs/{}", id(project)?, id(run)?),
             json!({}),
-            None,
         ),
         ["run", "list", project] => {
             let options = qar::local_runs::RunListOptions {
@@ -170,13 +157,12 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
             if let Some(before) = options.before {
                 path.push_str(&format!("&before={before}"));
             }
-            (Method::GET, path, json!({}), None)
+            (Method::GET, path, json!({}))
         }
         ["run", "close", project, run] => (
             Method::POST,
             format!("api/projects/{}/runs/{}/close", id(project)?, id(run)?),
             json!({}),
-            None,
         ),
         ["run", operation, project, run] if matches!(*operation, "export" | "view") => {
             if *operation == "view" && out.is_none() {
@@ -184,7 +170,6 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
                     Method::GET,
                     format!("ui/{}/{}/state", id(project)?, id(run)?),
                     json!({}),
-                    None,
                 )
             } else {
                 if out.is_none() {
@@ -194,7 +179,6 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
                     Method::GET,
                     format!("api/projects/{}/runs/{}/archive", id(project)?, id(run)?),
                     json!({}),
-                    None,
                 )
             }
         }
@@ -208,7 +192,6 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
                 Method::POST,
                 format!("api/projects/{}/runs/import", id(project)?),
                 json!({"archive":archive,"revision":revision}),
-                None,
             )
         }
         ["result", operation, project, run, case]
@@ -257,7 +240,6 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
                     id(run)?
                 ),
                 body,
-                None,
             )
         }
         _ => return Err(HELP.into()),
@@ -303,7 +285,6 @@ fn parse(args: &[OsString]) -> Result<Request, String> {
         method,
         body,
         json: format == "json",
-        creating,
         export,
         importing,
         viewing,
@@ -376,15 +357,6 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
         .map_err(|_| "Cannot create client runtime")?;
     runtime.block_on(async {
         let client = Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).retry(reqwest::retry::never()).timeout(Duration::from_secs(150)).build().map_err(|_| "Cannot create HTTP client")?;
-        if let Some(project) = request.creating {
-            let state = send(&client,&request.base,Method::GET,&format!("api/projects/{project}"),&json!({})).await?;
-            match state["published_state"].as_str() {
-                Some("remote_configured") | Some("remote_pending") => (),
-                Some("differs") => eprintln!("Published branch differs from accepted state; this run will use the stored accepted commit."),
-                Some("unavailable") => eprintln!("Published branch cannot be inspected; creation uses stored accepted state if its snapshot is available."),
-                _ => (),
-            }
-        }
         let mut body = request.body;
         if request.importing {
             let preview = send(&client,&request.base,Method::POST,&format!("{}/preview",request.path),&body).await?;
@@ -447,6 +419,12 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn acceptance_command_is_removed() {
+        let args = ["project", "accept", "00000000-0000-0000-0000-000000000001"]
+            .map(std::ffi::OsString::from);
+        assert!(super::parse(&args).is_err());
+    }
     use super::*;
     #[test]
     fn remote_registration_is_explicit_and_rejects_credentials_and_conflicting_flags() {

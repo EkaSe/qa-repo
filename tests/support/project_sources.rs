@@ -30,9 +30,7 @@ pub async fn check(pool: &PgPool, base: &str, root: &std::path::Path) {
     let a = a.unwrap();
     let b = b.unwrap();
     assert_eq!(a.id, b.id);
-    assert!(
-        a.repository_path.is_none() && a.repository_key.is_none() && a.accepted_commit.is_none()
-    );
+    assert!(a.repository_path.is_none() && a.repository_key.is_none());
     assert_eq!(a.repository_url.as_deref(), Some(url));
     assert!(
         !cache.exists(),
@@ -82,7 +80,7 @@ pub async fn check(pool: &PgPool, base: &str, root: &std::path::Path) {
         "source_changed"
     );
     let mut stale = local_runs::project(pool, a.id).await.unwrap();
-    stale.acceptance_revision += 1;
+    stale.source_revision += 1;
     assert_eq!(
         allocation::reserve_remote(pool, &stale, allocation_request(), seed())
             .await
@@ -104,10 +102,6 @@ pub async fn check(pool: &PgPool, base: &str, root: &std::path::Path) {
             .unwrap_err()
             .code,
         "settings_conflict"
-    );
-    assert_eq!(
-        local_runs::accept(pool, a.id).await.unwrap_err().code,
-        "remote_source_pending"
     );
     assert_eq!(
         local_runs::create_run(pool, a.id).await.unwrap_err().code,
@@ -137,7 +131,8 @@ pub async fn check(pool: &PgPool, base: &str, root: &std::path::Path) {
         .json()
         .await
         .unwrap();
-    assert_eq!(shown["published_state"], "remote_configured");
+    assert!(shown.get("published_state").is_none());
+    assert!(shown["project"].get("accepted_commit").is_none());
     assert!(shown["published_commit"].is_null());
     let invalid = client.post(format!("{base}/api/projects/remote")).json(&serde_json::json!({"repository_url":"https://secret@example.invalid/repo","published_branch":"main"})).send().await.unwrap();
     assert_eq!(invalid.status(), 400);
@@ -193,7 +188,6 @@ pub async fn check(pool: &PgPool, base: &str, root: &std::path::Path) {
     )
     .await
     .unwrap();
-    local_runs::accept(pool, legacy.id).await.unwrap();
     let saved = local_runs::create_run(pool, legacy.id).await.unwrap();
     let archive = qar::portable::Bundle::try_from(&saved).unwrap();
     // The newer accepted commit has never been materialized; it must seed from Git.
@@ -204,7 +198,16 @@ pub async fn check(pool: &PgPool, base: &str, root: &std::path::Path) {
     )
     .unwrap();
     super::commit(&repository);
-    let accepted = local_runs::accept(pool, legacy.id).await.unwrap();
+    let seed_commit = qar::read_configured_git_catalog(&repository, None, "HEAD")
+        .unwrap()
+        .commit_id;
+    sqlx::query("UPDATE projects SET allocation_seed_commit=$1 WHERE id=$2")
+        .bind(seed_commit)
+        .bind(legacy.id)
+        .execute(pool)
+        .await
+        .unwrap();
+    let accepted = local_runs::project(pool, legacy.id).await.unwrap();
     fs::rename(repository.join(".git"), repository.join("git-hidden")).unwrap();
     assert_eq!(
         project_sources::register(
@@ -235,8 +238,14 @@ pub async fn check(pool: &PgPool, base: &str, root: &std::path::Path) {
     assert_eq!(bound.id, legacy.id);
     assert_eq!(bound.repository_key, legacy.repository_key);
     assert_eq!(bound.repository_path, legacy.repository_path);
-    assert_eq!(bound.accepted_commit, accepted.accepted_commit);
-    assert_eq!(bound.acceptance_revision, accepted.acceptance_revision + 1);
+    let pending: Option<String> =
+        sqlx::query_scalar("SELECT allocation_seed_commit FROM projects WHERE id=$1")
+            .bind(legacy.id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert!(pending.is_none());
+    assert_eq!(bound.source_revision, accepted.source_revision + 1);
     let counter: String = sqlx::query_scalar("SELECT allocation_counter FROM projects WHERE id=$1")
         .bind(legacy.id)
         .fetch_one(pool)
@@ -337,7 +346,6 @@ pub async fn check(pool: &PgPool, base: &str, root: &std::path::Path) {
     )
     .await
     .unwrap();
-    local_runs::accept(pool, cached_project.id).await.unwrap();
     let cached_run = local_runs::create_run(pool, cached_project.id)
         .await
         .unwrap();

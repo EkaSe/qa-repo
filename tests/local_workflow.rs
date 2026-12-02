@@ -132,7 +132,7 @@ fn source_precedence_strict_branches_and_committed_configuration() {
 #[test]
 fn missing_default_never_uses_head_or_legacy_acceptance_and_invalid_heads_fail() {
     let root = repo();
-    directory::accept(root.path(), "main").unwrap(); // Legacy counter seed only.
+    fs::write(root.path().join(".git/qar-local.json"),serde_json::to_vec(&serde_json::json!({"version":1,"branch":"main","commit_id":git(root.path(),&["rev-parse","HEAD"])})).unwrap()).unwrap();
     fs::write(
         root.path().join("qar.toml"),
         "version=1\nmanaged_directory='cases'\n",
@@ -167,7 +167,7 @@ fn missing_default_never_uses_head_or_legacy_acceptance_and_invalid_heads_fail()
 #[test]
 fn new_runs_pin_current_branch_preserve_names_and_append_targeted_ignore() {
     let root = repo();
-    let accepted = directory::accept(root.path(), "main").unwrap();
+    let original_commit = git(root.path(), &["rev-parse", "HEAD"]);
     let before = fs::read(root.path().join(".gitignore")).unwrap();
     let (one, original) =
         local_workflow::create(root.path(), None, Some("Smoke 🦀".into())).unwrap();
@@ -196,7 +196,7 @@ fn new_runs_pin_current_branch_preserve_names_and_append_targeted_ignore() {
     git(root.path(), &["commit", "-m", "New published head"]);
     let (two, next) = local_workflow::create(root.path(), None, Some("Smoke 🦀".into())).unwrap();
     assert_ne!(one, two);
-    assert_ne!(next.manifest.commit_id, accepted.commit_id);
+    assert_ne!(next.manifest.commit_id, original_commit);
     assert_ne!(next.sources, original.sources);
     assert_eq!(directory::read(&one).unwrap(), original);
     assert_eq!(fs::read(root.path().join(".gitignore")).unwrap(), ignore);
@@ -227,7 +227,6 @@ fn new_runs_pin_current_branch_preserve_names_and_append_targeted_ignore() {
 #[test]
 fn listing_reads_only_manifests_reports_bad_runs_and_counts_reset_as_not_run() {
     let root = repo();
-    directory::accept(root.path(), "main").unwrap();
     let (one, bundle) = local_workflow::create(root.path(), None, Some("First".into())).unwrap();
     directory::write_result(&one, "1", ResultStatus::Passed, None, None).unwrap();
     directory::close(&one).unwrap();
@@ -252,38 +251,6 @@ fn listing_reads_only_manifests_reports_bad_runs_and_counts_reset_as_not_run() {
     assert_eq!(list.runs[1].name.as_deref(), Some("First"));
     assert_eq!(list.runs[1].completed, 1);
     assert_eq!(list.runs[1].state, qar::RunState::Closed);
-}
-
-#[test]
-fn accepting_after_review_rejects_a_moved_branch_and_preserves_previous_acceptance() {
-    let root = repo();
-    let reviewed = local_workflow::review_branch(root.path(), "main").unwrap();
-    let initial = directory::accept_expected(root.path(), "main", reviewed.commit_id()).unwrap();
-    fs::write(root.path().join("cases/context.md"), "Context changed\n").unwrap();
-    git(root.path(), &["add", "."]);
-    git(root.path(), &["commit", "-m", "New commit"]);
-    assert_eq!(
-        directory::accept_expected(root.path(), "main", reviewed.commit_id())
-            .unwrap_err()
-            .code,
-        "destination_changed"
-    );
-    assert_eq!(
-        directory::acceptance(root.path())
-            .unwrap()
-            .unwrap()
-            .commit_id,
-        initial.commit_id
-    );
-    assert!(local_workflow::review_branch(root.path(), "main^").is_err());
-    directory::accept(root.path(), "main").unwrap();
-    assert_eq!(
-        directory::accept_initial(root.path(), "main", reviewed.commit_id())
-            .unwrap_err()
-            .code,
-        "destination_changed"
-    );
-    assert!(!root.path().join(".qar/runs").exists());
 }
 
 struct Running(Child);
@@ -347,7 +314,7 @@ async fn one_command_start_always_creates_and_explicit_open_resumes_without_git(
         &["local", "start", "--no-browser", "--format", "json"],
     );
     assert_eq!(rejected.status.code(), Some(2));
-    assert!(directory::acceptance(root.path()).unwrap().is_none());
+    assert!(!root.path().join(".git/qar-local.json").exists());
     let args = [
         "local",
         "start",

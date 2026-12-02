@@ -17,15 +17,6 @@ pub fn checkout(start: &Path) -> Result<PathBuf, Error> {
         .map_err(|e| portable::error("local_io", e.to_string()))
 }
 
-pub fn review_branch(root: &Path, branch: &str) -> Result<crate::AcceptedCatalog, Error> {
-    let common = crate::git::local_repository(root, branch)
-        .map_err(|e| portable::error("git_read_failed", e.to_string()))?;
-    let source = crate::read_configured_git_catalog(&common, None, &format!("refs/heads/{branch}"))
-        .map_err(|e| portable::error("git_read_failed", e.to_string()))?;
-    crate::AcceptedCatalog::from_published(source)
-        .map_err(|e| portable::error("invalid_catalog", e.to_string()))
-}
-
 fn outside_catalog(root: &Path, output: &Path, managed: &str) -> Result<(), Error> {
     let absolute = if output.is_absolute() {
         output.to_owned()

@@ -249,6 +249,13 @@ pub fn migrator() -> Migrator {
             include_str!("../migrations/0011_remote_project_settings.sql").into_sql_str(),
             false,
         ),
+        Migration::new(
+            12,
+            "creation source cleanup".into(),
+            MigrationType::Simple,
+            include_str!("../migrations/0012_creation_source_cleanup.sql").into_sql_str(),
+            false,
+        ),
     ])
 }
 
@@ -283,7 +290,6 @@ fn router(pool: PgPool) -> Router {
                 .route("/api/projects", post(register_project))
                 .route("/api/projects/remote", post(register_remote_project))
                 .route("/api/projects/{project}", get(get_project))
-                .route("/api/projects/{project}/accept", post(accept_project))
                 .route("/api/projects/{project}/ids/allocate", post(allocate_ids))
                 .route(
                     "/api/projects/{project}/runs",
@@ -361,37 +367,7 @@ async fn get_project(
     Path(project): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let project = local_runs::project(&pool, identifier(&project)?).await?;
-    if project.repository_url.is_some() {
-        return Ok(Json(
-            json!({"project":project,"published_commit":null,"published_state":"remote_configured"}),
-        ));
-    }
-    let path = std::path::PathBuf::from(project_sources::local_path(&project)?);
-    let branch = project.published_branch.clone();
-    let published =
-        tokio::task::spawn_blocking(move || crate::git::local_branch_commit(&path, &branch).ok())
-            .await
-            .ok()
-            .flatten();
-    let state = match (&project.accepted_commit, &published) {
-        (None, _) => "not_accepted",
-        (Some(a), Some(b)) if a == b => "matches",
-        (Some(_), Some(_)) => "differs",
-        _ => "unavailable",
-    };
-    Ok(Json(
-        json!({"project":project,"published_commit":published,"published_state":state}),
-    ))
-}
-async fn accept_project(
-    State(pool): State<PgPool>,
-    Path(project): Path<String>,
-    request: Result<Json<Empty>, JsonRejection>,
-) -> Result<Json<Project>, ApiError> {
-    body(request)?;
-    Ok(Json(
-        local_runs::accept(&pool, identifier(&project)?).await?,
-    ))
+    Ok(Json(json!({"project":project})))
 }
 async fn allocate_ids(
     State(pool): State<PgPool>,
@@ -431,14 +407,7 @@ async fn create_run(
         )
         .await?
     } else {
-        if request.revision.is_some() {
-            return Err(local_runs::failure(
-                StatusCode::BAD_REQUEST,
-                "unsupported_source",
-                "Explicit shared revisions require a remote-configured project",
-            ));
-        }
-        local_runs::create_run(&pool, id).await?
+        local_runs::create_run_from_revision(&pool, id, request.revision).await?
     };
     Ok((StatusCode::CREATED, Json(saved)))
 }

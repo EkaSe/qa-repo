@@ -1,6 +1,6 @@
 # In-memory runs and results
 
-These checks exercise the Rust library, not a CLI/server run feature. Use an accepted-catalog fixture with assigned IDs, as in `tests/runs.rs`. Do not assign identities to this live catalog. The trusted caller identifies the current accepted published commit; this model does not establish branch eligibility or persist accepted state.
+These checks exercise the Rust library, not a CLI/server run feature. Use an accepted-catalog fixture with assigned IDs, as in `tests/runs.rs`. Do not assign identities to this live catalog. The trusted caller supplies one publish-validated commit; this model does not select source or determine branch eligibility.
 
 For a terminal demonstration, run `cargo run --locked --example run_model`. It uses synthetic data, prints snapshots/results/conflicts, and discards its run on exit. It does not read or publish this catalog.
 
