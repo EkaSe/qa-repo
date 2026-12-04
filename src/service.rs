@@ -1,6 +1,7 @@
 //! Localhost HTTP/PostgreSQL service and local pilot project/run endpoints.
 
 pub mod allocation;
+pub mod auth;
 pub mod catalogs;
 pub mod imports;
 pub mod project_sources;
@@ -20,12 +21,11 @@ use self::results::{self as persistent_results, OverwriteResult, RecordResult, S
 use axum::{
     Extension, Json, Router,
     extract::{
-        Path, Query, Request, State,
+        Path, Query, State,
         rejection::{JsonRejection, QueryRejection},
     },
     http::StatusCode,
-    middleware::{self, Next},
-    response::{IntoResponse, Response},
+    middleware,
     routing::{get, post},
 };
 use serde_json::{Value, json};
@@ -47,6 +47,7 @@ pub struct ServiceConfig {
     connection: PgConnectOptions,
     listen: SocketAddr,
     git_cache_dir: Option<std::path::PathBuf>,
+    auth_mode: auth::AuthMode,
 }
 
 impl fmt::Debug for ServiceConfig {
@@ -66,7 +67,12 @@ impl ServiceConfig {
             Err(env::VarError::NotPresent) => None,
             Err(_) => return Err(ServiceError::InvalidListenAddress),
         };
-        let config = Self::from_values(Some(&database), listen.as_deref())?;
+        let mut config = Self::from_values(Some(&database), listen.as_deref())?;
+        config.auth_mode = match env::var("QAR_AUTH_MODE").as_deref() {
+            Ok("local") | Err(env::VarError::NotPresent) => auth::AuthMode::Local,
+            Ok("token") => auth::AuthMode::Token,
+            _ => return Err(ServiceError::InvalidAuthMode),
+        };
         match env::var_os("QAR_GIT_CACHE_DIR") {
             Some(path) => config.with_git_cache_dir(path.into()),
             None => Ok(config),
@@ -96,6 +102,7 @@ impl ServiceConfig {
             connection,
             listen,
             git_cache_dir: None,
+            auth_mode: auth::AuthMode::Local,
         })
     }
 
@@ -105,6 +112,11 @@ impl ServiceConfig {
         }
         self.git_cache_dir = Some(path);
         Ok(self)
+    }
+
+    pub fn with_token_auth(mut self) -> Self {
+        self.auth_mode = auth::AuthMode::Token;
+        self
     }
 
     pub fn listen_address(&self) -> SocketAddr {
@@ -120,6 +132,7 @@ pub enum ServiceError {
     InvalidListenAddress,
     NonLoopbackAddress,
     InvalidCacheDirectory,
+    InvalidAuthMode,
     RuntimeFailed,
     BindFailed,
     DatabaseUnavailable,
@@ -137,6 +150,7 @@ impl ServiceError {
             Self::InvalidListenAddress => "invalid_listen_address",
             Self::NonLoopbackAddress => "non_loopback_address",
             Self::InvalidCacheDirectory => "invalid_cache_directory",
+            Self::InvalidAuthMode => "invalid_auth_mode",
             Self::RuntimeFailed => "runtime_failed",
             Self::BindFailed => "bind_failed",
             Self::DatabaseUnavailable => "database_unavailable",
@@ -156,6 +170,7 @@ impl fmt::Display for ServiceError {
             Self::InvalidListenAddress => "QAR_LISTEN_ADDR must be a numeric loopback IP:port",
             Self::NonLoopbackAddress => "This service supports loopback addresses only",
             Self::InvalidCacheDirectory => "QAR_GIT_CACHE_DIR must be an absolute service-owned cache directory",
+            Self::InvalidAuthMode => "QAR_AUTH_MODE must be local or token",
             Self::RuntimeFailed => "Cannot start the asynchronous runtime",
             Self::BindFailed => "Cannot bind the configured localhost address; check whether its port is already in use",
             Self::DatabaseUnavailable => "Cannot connect to PostgreSQL within 5 seconds; check the service, database, credentials, and connection settings",
@@ -256,6 +271,13 @@ pub fn migrator() -> Migrator {
             include_str!("../migrations/0012_creation_source_cleanup.sql").into_sql_str(),
             false,
         ),
+        Migration::new(
+            13,
+            "service actors".into(),
+            MigrationType::Simple,
+            include_str!("../migrations/0013_service_actors.sql").into_sql_str(),
+            false,
+        ),
     ])
 }
 
@@ -310,18 +332,9 @@ fn router(pool: PgPool) -> Router {
                     post(record_result).put(overwrite_result),
                 )
                 .route("/api/projects/{project}/runs/{run}/close", post(close_run))
-                .route_layer(middleware::from_fn(local_api)),
+                .route_layer(middleware::from_fn_with_state(pool.clone(), auth::guard)),
         )
         .with_state(pool)
-}
-
-// This pilot has no browser client or authentication. Reject browser-origin
-// requests; every mutation also requires JSON to avoid simple cross-site forms.
-async fn local_api(request: Request, next: Next) -> Response {
-    if request.headers().contains_key("origin") {
-        return (StatusCode::FORBIDDEN, Json(json!({"code":"browser_origin_rejected","message":"The local pilot API accepts CLI clients only"}))).into_response();
-    }
-    next.run(request).await
 }
 
 fn body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, ApiError> {
@@ -461,14 +474,16 @@ async fn import_run(
     State(pool): State<PgPool>,
     Path(project): Path<String>,
     root: Option<Extension<GitCacheRoot>>,
+    actor: Option<Extension<auth::Actor>>,
     request: Result<Json<imports::ImportRequest>, JsonRejection>,
 ) -> Result<Json<imports::ImportOutcome>, ApiError> {
     Ok(Json(
-        imports::import(
+        imports::import_attributed(
             &pool,
             identifier(&project)?,
             root.as_ref().and_then(|r| r.0.0.as_deref()),
             body(request)?,
+            actor.as_ref().map(|a| a.0.attribution()).transpose()?,
         )
         .await?,
     ))
@@ -515,9 +530,20 @@ pub(crate) fn local_attribution(
         .map_err(persistent_results::identity_error)
 }
 
+fn request_attribution(
+    actor: Option<&auth::Actor>,
+    path: Option<&std::path::Path>,
+) -> Result<Option<crate::local_identity::Attribution>, ApiError> {
+    match actor {
+        Some(actor) => actor.attribution().map(Some),
+        None => local_attribution(path),
+    }
+}
+
 async fn record_result(
     State(pool): State<PgPool>,
     identity: Option<Extension<IdentityFile>>,
+    actor: Option<Extension<auth::Actor>>,
     Path((project, run, case)): Path<(String, String, String)>,
     request: Result<Json<RecordResult>, JsonRejection>,
 ) -> Result<(StatusCode, Json<StoredResult>), ApiError> {
@@ -527,7 +553,10 @@ async fn record_result(
         identifier(&run)?,
         &case,
         body(request)?,
-        local_attribution(identity.as_ref().and_then(|i| i.0.0.as_deref()))?,
+        request_attribution(
+            actor.as_ref().map(|a| &a.0),
+            identity.as_ref().and_then(|i| i.0.0.as_deref()),
+        )?,
     )
     .await?;
     Ok((StatusCode::CREATED, Json(result)))
@@ -535,6 +564,7 @@ async fn record_result(
 async fn overwrite_result(
     State(pool): State<PgPool>,
     identity: Option<Extension<IdentityFile>>,
+    actor: Option<Extension<auth::Actor>>,
     Path((project, run, case)): Path<(String, String, String)>,
     request: Result<Json<OverwriteResult>, JsonRejection>,
 ) -> Result<Json<StoredResult>, ApiError> {
@@ -545,7 +575,10 @@ async fn overwrite_result(
             identifier(&run)?,
             &case,
             body(request)?,
-            local_attribution(identity.as_ref().and_then(|i| i.0.0.as_deref()))?,
+            request_attribution(
+                actor.as_ref().map(|a| &a.0),
+                identity.as_ref().and_then(|i| i.0.0.as_deref()),
+            )?,
         )
         .await?,
     ))
@@ -562,6 +595,7 @@ async fn close_run(
 }
 
 pub struct LocalService {
+    auth_mode: auth::AuthMode,
     listener: TcpListener,
     pool: PgPool,
     identity_file: Option<std::path::PathBuf>,
@@ -580,6 +614,7 @@ impl LocalService {
             pool,
             identity_file: None,
             git_cache_dir: config.git_cache_dir,
+            auth_mode: config.auth_mode,
         })
     }
 
@@ -602,21 +637,31 @@ impl LocalService {
         shutdown: impl Future<Output = Result<(), ServiceError>> + Send + 'static,
     ) -> Result<(), ServiceError> {
         let (sent, mut received) = oneshot::channel();
-        let events = crate::live_events::Feed::postgres(&self.pool);
+        let events = if self.auth_mode == auth::AuthMode::Local {
+            Some(crate::live_events::Feed::postgres(&self.pool))
+        } else {
+            None
+        };
         let stopping = events.clone();
-        let app = router(self.pool.clone())
-            .merge(crate::viewer::live::service_router(
+        let mut app = router(self.pool.clone());
+        if let Some(events) = &events {
+            app = app.merge(crate::viewer::live::service_router(
                 self.pool.clone(),
                 self.local_address()?,
                 self.identity_file.clone(),
                 events.clone(),
-            ))
+            ));
+        }
+        let app = app
             .layer(Extension(IdentityFile(self.identity_file.clone())))
-            .layer(Extension(GitCacheRoot(self.git_cache_dir.clone())));
+            .layer(Extension(GitCacheRoot(self.git_cache_dir.clone())))
+            .layer(Extension(self.auth_mode));
         let server = axum::serve(self.listener, app)
             .with_graceful_shutdown(async move {
                 let result = shutdown.await;
-                stopping.shutdown();
+                if let Some(stopping) = stopping {
+                    stopping.shutdown();
+                }
                 let _ = sent.send(result);
             })
             .into_future();
@@ -633,7 +678,9 @@ impl LocalService {
                 signal.unwrap_or(Err(ServiceError::SignalFailed)).and(drained)
             }
         };
-        events.shutdown();
+        if let Some(events) = events {
+            events.shutdown();
+        }
         let closed = timeout(CONNECT_TIMEOUT, self.pool.close())
             .await
             .map_err(|_| ServiceError::ShutdownTimedOut);
@@ -674,6 +721,13 @@ pub fn run_from_env() -> Result<(), ServiceError> {
     // subprocess. Bound runtime teardown rather than wait forever for it.
     runtime.shutdown_timeout(CONNECT_TIMEOUT);
     result
+}
+
+/// Administrator tools use database credentials, not project bearer tokens.
+pub async fn admin_pool_from_env() -> Result<(PgPool, Option<std::path::PathBuf>), ServiceError> {
+    let config = ServiceConfig::from_env()?;
+    let pool = connect_and_migrate(&config).await?;
+    Ok((pool, config.git_cache_dir))
 }
 
 #[cfg(test)]

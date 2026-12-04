@@ -8,10 +8,11 @@
 - Managed catalog discovery, complete/selected validation with identity context, draft/publish modes and human/JSON CLI reports.
 - Offline initialization and strict version-1 qar.toml, with optional local branch/allocation defaults.
 - Immutable catalog/document snapshots, PostgreSQL service, embedded migrations, health checks and bounded shutdown.
-- Standalone Git-friendly runs, local start/list/open, branch/revision selection, and portable v1–4 reading/export.
+- Standalone Git-friendly runs, local start/list/open, branch/revision selection, and portable v1–5 reading/export.
 - ID-only results, last-writer attribution, revision-checked replacement, reset and closed-run immutability.
 - Shared local/browser rendering, selected-document loading, interactive statuses/comments, offline HTML exports and bounded WebSocket invalidations for CLI/browser writes.
 - Project-scoped database run listing with pagination and status aggregates.
+- Explicit token-mode CLI/API authentication with stable actors, project-scoped revocable tokens, private client credentials, automatic attribution and separate authenticated uploader metadata; local browser use remains login-free.
 - Exact remote URL registration/explicit association, private Git credentials through installed Git, bare partial caches and bounded acquisition without full fallback.
 - Remote and local-service creation validate source at creation; no acceptance step or older-valid fallback. Saved runs resume without Git.
 - Create-only uploads from open or closed standalone archives, verified against an available publish-valid project commit. Results, attribution and provenance survive; run-specific source edits cannot be uploaded.
@@ -30,7 +31,7 @@ The localhost pilot accepts current timeouts/processing limits and monitored cac
 
 | Deliverable | Decisions and verification still needed |
 | --- | --- |
-| Service access and onboarding | Authenticated actors/tokens, service discovery, exact remote aliases and local associations; preserve project isolation |
+| Service onboarding and browser access | Browser sign-in, service discovery, remote aliases and local associations; preserve project isolation |
 | Working-document edits and Markdown patches | Optimistic saves, invalid draft execution, annotation attachment for missing/duplicate IDs, file lifecycle and closure races |
 | Tested-version tracking | Manual row-text normalization, stale-result detection and deleted-row retention; ID-only automation stays unknown |
 | Explicit upstream integration | Three-way merge, explicit conflicts, concurrent edits/closure guards and patch-base advancement |
@@ -44,7 +45,7 @@ Source editing, tested-version tracking, upstream merging and automatic onboardi
 
 - Richer Markdown/long-case boundaries and navigation.
 - Historical ID reuse policy, coordination across independent allocation modes/clones, and reservation administration; no smart restoration.
-- Shared-service authentication and importer identity verification; local authorship remains self-declared.
+- Browser authentication, provider login, token expiry/finer roles and credential-vault integration; local authorship remains self-declared.
 - Source deletion versus run membership removal, run-specific drafts and deleted-case freshness.
 - Git-free import verification, artifact replacement generation guards and recent case history across runs. Overwrite history is not required.
 - Reopening, attempts/audit logs, timeout reconciliation, retention/deletion/GC, hostile filesystem races and validation-cache versioning.

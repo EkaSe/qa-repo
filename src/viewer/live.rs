@@ -475,7 +475,12 @@ async fn pg_document(
     tx.commit().await.map_err(storage)?;
     let bundle = Bundle {
         manifest: Manifest {
-            format_version: if source_branch.is_some() {
+            format_version: if results
+                .iter()
+                .any(|r| r.attribution.as_ref().is_some_and(|a| a.requires_v5()))
+            {
+                5
+            } else if source_branch.is_some() {
                 4
             } else if name.is_some() {
                 3

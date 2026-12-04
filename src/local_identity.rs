@@ -43,6 +43,8 @@ impl UserIdentity {
 #[serde(rename_all = "snake_case")]
 pub enum AttributionSource {
     SelfDeclared,
+    ServiceAuthenticated,
+    Imported,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +53,8 @@ pub struct Attribution {
     pub writer: UserIdentity,
     pub updated_at: String,
     pub source: AttributionSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor_id: Option<uuid::Uuid>,
 }
 impl Attribution {
     pub fn new(writer: UserIdentity) -> Result<Self, Error> {
@@ -59,9 +63,19 @@ impl Attribution {
             writer,
             updated_at: crate::portable::now(),
             source: AttributionSource::SelfDeclared,
+            actor_id: None,
         })
     }
+    pub(crate) fn requires_v5(&self) -> bool {
+        self.source != AttributionSource::SelfDeclared || self.actor_id.is_some()
+    }
+
     pub fn validate(&self) -> Result<(), Error> {
+        if (self.source == AttributionSource::ServiceAuthenticated && self.actor_id.is_none())
+            || (self.source == AttributionSource::SelfDeclared && self.actor_id.is_some())
+        {
+            return Err(error("invalid_attribution", "Actor ID/source disagree"));
+        }
         self.writer.validate()?;
         crate::portable::timestamp(&self.updated_at)
     }

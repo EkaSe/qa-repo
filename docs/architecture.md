@@ -57,7 +57,7 @@ Local registration keys the canonical Git common directory, so linked worktrees 
 
 ## Persistent schema
 
-Migrations 2–12 define seven application tables. Catalog/document/index rows are append-only through the API; administrative SQL is outside that guarantee. Creation has no accepted-head authority.
+Migrations 2–13 define nine application tables. Catalog/document/index rows are append-only through the API; administrative SQL is outside that guarantee. Creation has no accepted-head authority.
 
 | Table | Columns and constraints |
 | --- | --- |
@@ -67,6 +67,8 @@ Migrations 2–12 define seven application tables. Catalog/document/index rows a
 | `catalog_documents` | `project_id`, `catalog_id`, unique catalog-relative `path`, `document_version_id` |
 | `catalog_cases` | `catalog_id`, unique catalog `case_id` string, `document_path`, inclusive `source_start`/exclusive `source_end` byte offsets |
 | `runs` | UUID `id`, `project_id`, `starting_catalog_id`, UTC-aware `created_at`, nullable UTC-aware `closed_at`, optional `origin_commit_id` provenance when import verifies against another commit, nullable `name` display label (migration 8), nullable `source_branch` descriptive provenance (migration 10) |
+| `actors` | Service actor UUID and immutable provisioning identity; see [authentication](#service-actors-and-credentials) |
+| `access_tokens` | Project/actor scope, token digest and revocation metadata; see [authentication](#service-actors-and-credentials) |
 | `run_results` | Primary key `(run_id, case_id)`, derived `catalog_id`, five-value `status`, nullable JSON `details`, positive bigint `revision`, nullable JSON `attribution` (migration 7) |
 
 Composite foreign keys prevent cross-project catalogs/documents and bind results to their run's starting cases. This membership constraint must evolve before editable runs add cases.
@@ -168,7 +170,7 @@ Service/client commands create Tokio runtimes; init/validation stay synchronous.
 
 Bounds: five connections, five-second connect, two-second acquire/readiness probe, 15-second migrations, ten-second request drain, five-second pool close, and five-second runtime teardown. Ctrl+C works on Windows/Unix; Unix also handles SIGTERM. Cancelling HTTP cannot cancel an already-running blocking Git subprocess.
 
-CLI clients use numeric-loopback HTTP without proxies/redirects/TLS or automatic retries. Existing `/api` routes still reject browser Origin headers. Dedicated `/ui` routes enforce the exact numeric Host/origin, reject cross-site requests, and require JSON plus a per-process token for writes. Responses use no-store, nosniff, and same-origin frame ancestry. The trusted parent brokers writes for the sandboxed Markdown frame; messages are bound to its exact window and request IDs are unique per document. CSP permits only generated scripts and same-origin parent fetches. This is request protection, not authentication: never expose the unauthenticated service publicly. Remote origin/authentication and Git credential policies remain separate.
+CLI clients use numeric-loopback HTTP without proxies/redirects/TLS or automatic retries. Existing `/api` routes still reject browser Origin headers. Dedicated `/ui` routes enforce the exact numeric Host/origin, reject cross-site requests, and require JSON plus a per-process token for writes. Responses use no-store, nosniff, and same-origin frame ancestry. The trusted parent brokers writes for the sandboxed Markdown frame; messages are bound to its exact window and request IDs are unique per document. CSP permits only generated scripts and same-origin parent fetches. Local viewer tokens provide request protection, not user authentication. Explicit token-mode CLI authentication is described below; neither mode authorizes public deployment. Git credentials remain separate.
 
 Interactive saves reuse the existing revision/closure operations. Status shortcuts and comment blur save against the observed revision; unchanged values cause no write. Blur into a status/discard control defers to that action, and the busy guard coalesces blur/focusout events. Conflicts preserve drafts and require reading the latest result before another replacement; no automatic retry occurs after ambiguous delivery. Comment editing preserves other object fields and leaves opaque details unchanged. Unsaved drafts block file changes/refresh. UI submissions remain ID-only. Database uploads never reset existing run revisions; local artifact replacement still requires a workspace reload. Local viewer shutdown drains for at most ten seconds; both servers bind loopback only.
 
@@ -193,3 +195,13 @@ Source replacement preflights insertions before allocating, checks the full cata
 Brokers, microservices, Kubernetes, and custom Git hosting are outside the implemented stack. Native Windows does not require Docker/WSL.
 
 Remote uploads acquire the archive commit or explicit remote revision before opening a transaction. The common verified-catalog writer compares persisted bytes/index/configuration before reuse. Source settings are rechecked under the project lock; catalog, monotonic counter, new run and imported annotations commit together. Preview is read-only and the CLI pins its resolved hash for import. Acquisition failure never falls back to a stored snapshot.
+
+## Service actors and credentials
+
+Explicit QAR_AUTH_MODE=local (default) retains configured identity and login-free browser use. Token mode protects all matched project API routes, including reads, before handlers run. Project-scoped tokens allow reads, allocation, run creation/import, result writes and closure within one project; they cannot register projects or provision actors/tokens. Health endpoints remain unauthenticated. The browser router/event listener is absent in token mode until browser authentication is designed. Both modes still bind numeric loopback only; tokens do not authorize public deployment. Supplying Authorization in local mode fails explicitly.
+
+Migration 13 adds actors (UUID id, name, email, kind) and access_tokens (UUID id, project_id/actor_id foreign keys, unique 32-byte token_hash, created_at, nullable revoked_at). Email is not unique and grants no access. Each token uses two random UUIDv4 values and is stored only as SHA-256; no password hashing dependency is needed for these high-entropy secrets. Revocation is checked for every request without a token cache; already authorized in-flight work may finish. Admin provisioning uses database credentials, not an HTTP admin token. No token expiry, role matrix or provider login is included.
+
+Attribution snapshots add actor_id and service_authenticated/imported sources in portable v5; v1–4 remain readable and legacy results remain unchanged. HTTP writes derive the writer from credentials, preserving run-row locks/revision/closure rules. Comment edits and resets attribute the whole latest annotation to the last writer. Uploads downgrade service-authenticated claims to imported claims, preserving original identity/timestamp/claimed actor ID. runs.imported_by is nullable JSON containing the verified uploader snapshot and request timestamp; it is server-only provenance, excluded from portable archives. Neither actor attribution nor uploader identity establishes executed wording.
+
+Client credentials live separately in credentials.json beside the user config, keyed by normalized origin and project UUID. QAR_TOKEN overrides saved credentials. File writes use exclusive creation, Unix 0600 from creation, safe parent inspection, and atomic replacement for configuration; Windows inherits the private profile directory ACL. Files are plaintext protected by the OS account, not encrypted or held in a credential vault. Persistent credential writes inside Git worktrees are rejected. Tokens never appear in command metadata, diagnostics, URLs or server responses. Proxying, redirects, automatic retries, browser sign-in and remote network deployment remain excluded.

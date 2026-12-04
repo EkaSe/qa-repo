@@ -176,7 +176,7 @@ impl Manifest {
     /// Check the index without reading document bodies. Full publish/source
     /// validation remains the responsibility of Bundle::validate.
     pub(crate) fn validate_metadata(&self) -> Result<(), Error> {
-        if !matches!(self.format_version, 1..=4)
+        if !matches!(self.format_version, 1..=5)
             || self.index_version != 1
             || !path(&self.managed_directory)
         {
@@ -238,6 +238,9 @@ impl Manifest {
                     return Err(invalid("Attribution requires archive version 2"));
                 }
                 attribution.validate()?;
+                if attribution.requires_v5() && self.format_version < 5 {
+                    return Err(invalid("Service attribution requires archive version 5"));
+                }
             }
             if !ids.contains(result.case_id.as_str())
                 || !results.insert(result.case_id.as_str())
@@ -318,7 +321,7 @@ impl Bundle {
     pub fn validate(&self) -> Result<(), Error> {
         self.manifest.validate_metadata()?;
         let m = &self.manifest;
-        if !matches!(m.format_version, 1..=4) || m.index_version != 1 {
+        if !matches!(m.format_version, 1..=5) || m.index_version != 1 {
             return Err(invalid("Unsupported archive/index version"));
         }
         if !path(&m.managed_directory) {
@@ -424,7 +427,13 @@ impl Bundle {
     pub fn fingerprint(&self) -> Result<String, Error> {
         self.validate()?;
         let mut manifest = self.manifest.clone();
-        manifest.format_version = if manifest.source_branch.is_some() {
+        manifest.format_version = if manifest
+            .results
+            .iter()
+            .any(|r| r.attribution.as_ref().is_some_and(|a| a.requires_v5()))
+        {
+            5
+        } else if manifest.source_branch.is_some() {
             4
         } else if manifest.name.is_some() {
             3
@@ -487,7 +496,12 @@ impl Bundle {
             attribution,
         };
         if value.attribution.is_some() {
-            self.manifest.format_version = self.manifest.format_version.max(2);
+            let version = if value.attribution.as_ref().is_some_and(|a| a.requires_v5()) {
+                5
+            } else {
+                2
+            };
+            self.manifest.format_version = self.manifest.format_version.max(version);
         }
         self.manifest.results.retain(|result| result.case_id != id);
         self.manifest.results.push(value.clone());

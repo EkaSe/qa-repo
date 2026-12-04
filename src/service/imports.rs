@@ -82,6 +82,13 @@ fn verify(
     managed: String,
 ) -> Result<Prepared, ApiError> {
     archive.validate().map_err(|_| invalid())?;
+    for result in &mut archive.manifest.results {
+        if let Some(author) = &mut result.attribution
+            && author.source == crate::local_identity::AttributionSource::ServiceAuthenticated
+        {
+            author.source = crate::local_identity::AttributionSource::Imported;
+        }
+    }
     let verified = Bundle::from_accepted(&catalog, &managed).map_err(|_| invalid())?;
     let mut documents = archive.manifest.documents.clone();
     let mut cases = archive.manifest.cases.clone();
@@ -150,8 +157,24 @@ pub async fn import(
     root: Option<&std::path::Path>,
     request: ImportRequest,
 ) -> Result<ImportOutcome, ApiError> {
+    import_attributed(pool, project, root, request, None).await
+}
+
+pub async fn import_attributed(
+    pool: &PgPool,
+    project: Uuid,
+    root: Option<&std::path::Path>,
+    request: ImportRequest,
+    imported_by: Option<crate::local_identity::Attribution>,
+) -> Result<ImportOutcome, ApiError> {
+    if let Some(author) = &imported_by {
+        author.validate().map_err(|_| invalid())?;
+        if author.source != crate::local_identity::AttributionSource::ServiceAuthenticated {
+            return Err(invalid());
+        }
+    }
     let prepared = prepare(pool, project, root, request).await?;
-    persist(pool, prepared).await
+    persist(pool, prepared, imported_by).await
 }
 
 /// Trusted acquisition boundary, shared with isolated storage tests.
@@ -169,11 +192,16 @@ pub async fn import_acquired(
             acquired.catalog,
             acquired.managed_directory,
         )?,
+        None,
     )
     .await
 }
 
-async fn persist(pool: &PgPool, prepared: Prepared) -> Result<ImportOutcome, ApiError> {
+async fn persist(
+    pool: &PgPool,
+    prepared: Prepared,
+    imported_by: Option<crate::local_identity::Attribution>,
+) -> Result<ImportOutcome, ApiError> {
     let Prepared {
         mut archive,
         catalog,
@@ -209,8 +237,8 @@ async fn persist(pool: &PgPool, prepared: Prepared) -> Result<ImportOutcome, Api
         .execute(&mut *tx)
         .await
         .map_err(storage)?;
-    sqlx::query("INSERT INTO runs (id,project_id,starting_catalog_id,created_at,closed_at,origin_commit_id,name,source_branch) VALUES ($1,$2,$3,$4::timestamptz,$5::timestamptz,$6,$7,$8)")
-        .bind(m.id).bind(project).bind(source).bind(&m.created_at).bind(&m.closed_at).bind(&m.origin_commit_id).bind(&m.name).bind(&m.source_branch).execute(&mut *tx).await.map_err(storage)?;
+    sqlx::query("INSERT INTO runs (id,project_id,starting_catalog_id,created_at,closed_at,origin_commit_id,name,source_branch,imported_by) VALUES ($1,$2,$3,$4::timestamptz,$5::timestamptz,$6,$7,$8,$9::json)")
+        .bind(m.id).bind(project).bind(source).bind(&m.created_at).bind(&m.closed_at).bind(&m.origin_commit_id).bind(&m.name).bind(&m.source_branch).bind(imported_by.as_ref().map(serde_json::to_string).transpose().map_err(|_|invalid())?).execute(&mut *tx).await.map_err(storage)?;
     for result in &m.results {
         sqlx::query("INSERT INTO run_results (run_id,catalog_id,case_id,status,details,revision,attribution) VALUES ($1,$2,$3,$4,$5::json,$6,$7::json)")
             .bind(m.id).bind(source).bind(&result.case_id).bind(result.status.as_str())

@@ -116,7 +116,7 @@ fn portable_index_hash_membership_versions_and_claims_are_validated() {
     corrupt.manifest.documents[0].path = "../escape.md".into();
     assert!(corrupt.validate().is_err());
     let mut corrupt = valid.clone();
-    corrupt.manifest.format_version = 5;
+    corrupt.manifest.format_version = 6;
     assert!(corrupt.validate().is_err());
     let mut corrupt = valid.clone();
     corrupt

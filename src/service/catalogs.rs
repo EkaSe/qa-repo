@@ -115,6 +115,8 @@ pub struct StoredRun {
     pub name: Option<String>,
     pub project_id: Uuid,
     pub starting_catalog_id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_by: Option<crate::local_identity::Attribution>,
     pub commit_id: String,
     pub origin_commit_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -551,9 +553,9 @@ pub(crate) async fn read_run_tx(
         })
         .collect();
     let results = super::results::read_results(tx, run).await?;
-    let (origin_commit_id, name, source_branch): (Option<String>, Option<String>, Option<String>) =
+    let (origin_commit_id, name, source_branch, importer): (Option<String>, Option<String>, Option<String>,Option<String>) =
         sqlx::query_as(
-            "SELECT origin_commit_id,name,source_branch FROM runs WHERE id=$1 AND project_id=$2",
+            "SELECT origin_commit_id,name,source_branch,imported_by::text FROM runs WHERE id=$1 AND project_id=$2",
         )
         .bind(run)
         .bind(project)
@@ -570,6 +572,10 @@ pub(crate) async fn read_run_tx(
         name,
         project_id: project,
         starting_catalog_id: catalog,
+        imported_by: importer
+            .map(|s| serde_json::from_str(&s))
+            .transpose()
+            .map_err(|_| storage_corrupt_importer())?,
         commit_id,
         origin_commit_id,
         source_branch,
@@ -631,7 +637,12 @@ impl TryFrom<&StoredRun> for crate::portable::Bundle {
         results.sort_by(|a, b| a.case_id.cmp(&b.case_id));
         let bundle = Self {
             manifest: Manifest {
-                format_version: if run.source_branch.is_some() {
+                format_version: if results
+                    .iter()
+                    .any(|r| r.attribution.as_ref().is_some_and(|a| a.requires_v5()))
+                {
+                    5
+                } else if run.source_branch.is_some() {
                     4
                 } else if run.name.is_some() {
                     3
@@ -731,4 +742,12 @@ pub(crate) async fn store_verified_catalog(
         insert_catalog(tx, project, source, managed_directory).await?
     };
     Ok(catalog)
+}
+
+fn storage_corrupt_importer() -> ApiError {
+    failure(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "corrupt_importer",
+        "Stored importer metadata is invalid",
+    )
 }

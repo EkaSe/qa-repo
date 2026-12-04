@@ -324,7 +324,16 @@ pub(super) async fn send(
     body: &Value,
 ) -> Result<Value, String> {
     let url = base.join(path).map_err(|_| "Cannot form service URL")?;
+    let project = path
+        .strip_prefix("api/projects/")
+        .and_then(|p| p.split('/').next())
+        .and_then(|p| p.parse::<Uuid>().ok());
     let mut request = client.request(method.clone(), url);
+    if let Some(secret) =
+        qar::credentials::for_request(base.as_str(), project).map_err(|e| e.to_string())?
+    {
+        request = request.bearer_auth(secret);
+    }
     if method == Method::POST || method == Method::PUT {
         request = request.json(body);
     }

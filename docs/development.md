@@ -129,3 +129,21 @@ The opted-in suite must fail if its connection is missing or unavailable. It cre
 For online ID allocation against a remote-configured project, start the localhost service with `QAR_GIT_CACHE_DIR` set to an absolute dedicated cache root and Git credentials available to that service account. Register the exact repository URL with `qar project register --remote URL --branch main`, configure the same URL on a checkout Git remote, then run `qar fix --online --project PROJECT_UUID` there. The remote branch may contain placeholders for this bootstrap; assigned IDs must pass draft validation. Review, commit and push the rewritten local Markdown normally. `qar fix --offline` remains an explicit backup with an independent counter; it does not coordinate with the service.
 
 Follow [AGENTS.md](../AGENTS.md). Check in Cargo.lock; keep credentials and machine-local files out of Git. Project Markdown uses UTF-8/LF, which does not authorize normalizing connected repositories' documents.
+
+## Token-mode CLI and agents
+
+Local-only execution/browser use needs no login. Provision a project and actor with the DB administrator account, then issue a token to a new absolute file outside any checkout:
+
+```powershell
+$project = (qar admin project register --repo-root C:\path\to\repo --branch main | ConvertFrom-Json).id
+$actor = (qar admin actor create --name 'QA agent' --email 'qa-agent@example.invalid' --kind agent | ConvertFrom-Json).id
+$secretFile = Join-Path $env:LOCALAPPDATA 'qar\agent-token'
+$issued = qar admin token issue --actor $actor --project $project --out $secretFile | ConvertFrom-Json
+qar config credential --project $project --from-file $secretFile
+$env:QAR_AUTH_MODE = 'token'
+qar serve
+```
+
+Use run/result commands in another terminal with the same user profile; no per-run executor selection is required. CI/agents may supply QAR_TOKEN through their secret environment. Never commit the delivery file or credentials.json. Unix files are owner-only; on Windows keep the directory private to the user account. Store the returned token UUID for qar admin token revoke --id UUID. Remove the delivery file after configuring its credential. Browser sign-in/non-loopback hosting are excluded; local browser workflows continue with QAR_AUTH_MODE=local and no token.
+
+Use qar config credential --project UUID --remove to clear a saved credential when returning that service/project to local mode. Clear QAR_TOKEN separately if it is set. Token-mode users can still generate read-only HTML snapshots with qar run view --out; the interactive service browser requires the future sign-in increment.

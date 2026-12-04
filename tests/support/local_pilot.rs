@@ -1,3 +1,5 @@
+#[path = "authentication.rs"]
+mod authentication;
 use qar::{
     local_runs::{self, RegisterProject},
     service::{LocalService, ServiceConfig, ServiceError},
@@ -450,5 +452,6 @@ pub async fn check(url: &str) {
         .unwrap()
         .unwrap()
         .unwrap();
+    authentication::check(&pool, url).await;
     pool.close().await;
 }

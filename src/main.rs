@@ -20,12 +20,13 @@ Usage: qar validate [--repo-root PATH] [--managed-dir PATH] [--revision REV] [--
        qar init [--repo-root PATH] [--managed-dir PATH] [--format human|json]
        qar fix [--repo-root PATH] [--offline | --online] [--project UUID] [--service URL]
        qar serve
-       qar project register|show|accept ...
+       qar project register|show ...
        qar run create|show|list|export|import|view ...
        qar result record|overwrite ...
        qar run close ...
        qar local start|list|open|run|result ...
-       qar config identity ...
+       qar config identity|credential ...
+       qar admin actor|token|project ...
 
 Managed directory: explicit --managed-dir, then root qar.toml, then cases/.
 Without --repo-root, discover the nearest checkout root; otherwise use the current directory.
@@ -53,6 +54,15 @@ struct Options {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if args.first().is_some_and(|s| s == "admin")
+        || (args.first().is_some_and(|s| s == "config")
+            && args.get(1).is_some_and(|s| s == "credential"))
+    {
+        return match cli::admin::run(&args) {
+            Ok(output) => emit(output.as_bytes(), false, 0),
+            Err(error) => emit(format!("error: {error}\n").as_bytes(), true, 2),
+        };
+    }
     if args.first().is_some_and(|s| s == "fix") {
         return match cli::fix::run(&args) {
             Ok(output) => emit(output.as_bytes(), false, 0),

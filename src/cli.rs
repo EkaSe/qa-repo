@@ -6,3 +6,5 @@ mod local_lifecycle;
 pub(crate) mod service_client;
 mod transfer;
 mod view;
+
+pub(crate) mod admin;
