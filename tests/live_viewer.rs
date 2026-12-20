@@ -91,7 +91,13 @@ async fn local_cli_updates_two_viewers_without_loading_other_documents() {
         std::process::Command::new(env!("CARGO_BIN_EXE_qar"))
             .args(["local", "result", "record"])
             .arg(run_path)
-            .args(["2", "--status", "failed"])
+            .args([
+                "2",
+                "--status",
+                "failed",
+                "--execution-source",
+                "automation",
+            ])
             .env("QAR_CONFIG_FILE", identity)
             .output()
             .unwrap()
@@ -142,6 +148,11 @@ async fn local_cli_updates_two_viewers_without_loading_other_documents() {
         .unwrap();
     assert_eq!(metadata["results"].as_array().unwrap().len(), 1);
     assert_eq!(metadata["results"][0]["case_id"], "2");
+    assert_eq!(metadata["results"][0]["execution_source"], "automation");
+    assert_eq!(
+        metadata["results"][0]["attribution"]["writer"]["kind"],
+        "agent"
+    );
     a.close(None).await.unwrap();
     let mut reconnected = live_socket::connect(&url, &origin, &secret).await;
     // Closing validates full archives; restore sources before the normal CLI operation.
@@ -332,6 +343,7 @@ async fn local_viewer_loads_selected_sources_and_preserves_revision_closure_and_
     let first: Value = first.json().await.unwrap();
     assert_eq!(first["revision"], 1);
     assert_eq!(first["execution_version"], "unknown");
+    assert_eq!(first["execution_source"], "manual");
     assert_eq!(first["attribution"]["writer"]["name"], "Local tester");
     assert_eq!(first["attribution"]["source"], "self_declared");
     assert_eq!(send(payload.clone()).await.unwrap().status(), 409);
@@ -393,6 +405,7 @@ async fn local_viewer_loads_selected_sources_and_preserves_revision_closure_and_
     assert_eq!(reset["status"], "not_run");
     assert_eq!(reset["revision"], 3);
     assert_eq!(reset["details"]["comment"], "Observed");
+    assert!(reset.get("execution_source").is_none());
     assert_eq!(
         send(json!({"status":"passed","expected_revision":2}))
             .await
@@ -414,9 +427,39 @@ async fn local_viewer_loads_selected_sources_and_preserves_revision_closure_and_
     assert_eq!(saved.manifest.results[0].revision, 3);
     assert_eq!(saved.manifest.results[0].status, qar::ResultStatus::NotRun);
     assert_eq!(std::fs::read(&missing).unwrap(), bytes);
+    directory::write_result_with_source(
+        &dir,
+        "1",
+        qar::ResultStatus::Failed,
+        None,
+        Some(3),
+        None,
+        Some(qar::portable::ExecutionSource::Automation),
+    )
+    .unwrap();
+    let comment: Value =
+        send(json!({"status":"failed","expected_revision":4,"details":{"comment":"Reviewed"}}))
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+    assert_eq!(comment["execution_source"], "automation");
+    assert_eq!(comment["attribution"]["writer"]["name"], "Local tester");
+    let changed: Value = send(json!({"status":"passed","expected_revision":5}))
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(changed["execution_source"], "manual");
     let closed = directory::close(&dir).unwrap();
     assert_eq!(
-        send(json!({"status":"not_run","expected_revision":3,"details":{"comment":"Observed"}}))
+        send(json!({"status":"not_run","expected_revision":6,"details":{"comment":"Observed"}}))
             .await
             .unwrap()
             .status(),

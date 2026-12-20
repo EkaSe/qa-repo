@@ -4,11 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
-use axum::{
-    Json,
-    http::StatusCode,
-    response::{IntoResponse, Response},
-};
+pub use crate::http_error::ApiError;
+pub(crate) use crate::http_error::{failure, missing};
+use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Postgres, Transaction};
@@ -21,42 +19,11 @@ use crate::{
 
 pub const INDEX_VERSION: i32 = 1;
 
-#[derive(Debug)]
-pub struct ApiError {
-    pub status: StatusCode,
-    pub code: &'static str,
-    pub message: String,
-}
-
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        (
-            self.status,
-            Json(serde_json::json!({"code":self.code,"message":self.message})),
-        )
-            .into_response()
-    }
-}
-
-pub(crate) fn failure(status: StatusCode, code: &'static str, message: &'static str) -> ApiError {
-    ApiError {
-        status,
-        code,
-        message: message.into(),
-    }
-}
 pub(crate) fn storage(_: sqlx::Error) -> ApiError {
     failure(
         StatusCode::SERVICE_UNAVAILABLE,
         "storage_failed",
         "Database operation failed; no partial run is committed",
-    )
-}
-pub(crate) fn missing() -> ApiError {
-    failure(
-        StatusCode::NOT_FOUND,
-        "not_found",
-        "Project or run not found",
     )
 }
 fn git_failure(_: crate::GitReadError) -> ApiError {
@@ -629,6 +596,7 @@ impl TryFrom<&StoredRun> for crate::portable::Bundle {
                 revision: u64::try_from(result.revision)
                     .map_err(|_| invalid("Invalid result revision"))?,
                 execution_version: ExecutionVersion::Unknown,
+                execution_source: None,
                 attribution: result.attribution.clone(),
             });
         }

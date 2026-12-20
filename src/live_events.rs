@@ -1,6 +1,8 @@
 //! Bounded wake-up hints. Database/directory state remains authoritative.
+#[cfg(feature = "shared-service")]
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+#[cfg(feature = "shared-service")]
 use sqlx::{
     PgPool, Postgres, Transaction,
     postgres::{PgListener, PgPoolOptions},
@@ -9,14 +11,17 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::{Semaphore, broadcast, watch};
 use uuid::Uuid;
 
+#[cfg(feature = "shared-service")]
 const CHANNEL: &str = "qar_run_changed";
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "shared-service", derive(Serialize, Deserialize))]
 pub(crate) struct Changed {
     pub project: Uuid,
     pub run: Uuid,
 }
 
+#[cfg(feature = "shared-service")]
 pub(crate) async fn notify(
     tx: &mut Transaction<'_, Postgres>,
     project: Uuid,
@@ -64,6 +69,7 @@ impl Feed {
             slots: Arc::new(Semaphore::new(64)),
         }))
     }
+    #[cfg(feature = "shared-service")]
     pub fn postgres(pool: &PgPool) -> Self {
         let options = (*pool.connect_options()).clone();
         Self::spawn(move |sender| {

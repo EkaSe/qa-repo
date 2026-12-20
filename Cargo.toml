@@ -6,7 +6,9 @@ rust-version = "1.94"
 publish = false
 
 [features]
-postgres-tests = []
+default = ["shared-service"]
+shared-service = ["dep:sqlx", "dep:reqwest"]
+postgres-tests = ["shared-service"]
 
 [dependencies]
 pulldown-cmark = { version = "0.13.5", default-features = false, features = ["html"] }
@@ -15,13 +17,14 @@ serde = { version = "1", features = ["derive"] }
 toml = { version = "1", default-features = false, features = ["parse", "display", "serde", "std"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query", "ws"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "signal", "time", "sync", "macros", "io-util"] }
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "migrate", "uuid"] }
+sqlx = { optional = true, version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "migrate", "uuid"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 sha2 = "0.11"
-reqwest = { version = "0.13", default-features = false, features = ["json"] }
+reqwest = { optional = true, version = "0.13", default-features = false, features = ["json"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 
 [dev-dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
 tempfile = "3.27"
 tower = { version = "0.5", features = ["util"] }
 tokio-tungstenite = "0.29"
@@ -31,3 +34,7 @@ futures-util = { version = "0.3", default-features = false, features = ["std", "
 name = "postgres"
 path = "tests/postgres.rs"
 required-features = ["postgres-tests"]
+
+[[example]]
+name = "remote_catalog"
+required-features = ["shared-service"]

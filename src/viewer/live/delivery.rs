@@ -20,6 +20,7 @@ pub(super) async fn updates(
 ) -> Result<Json<Updates>, ApiError> {
     let index = query.map_err(|_| invalid())?.0.document;
     let state = match &ui.backend {
+        #[cfg(feature = "shared-service")]
         Backend::Postgres(pool) => pg_updates(pool, ui.project(&project)?, run, index).await?,
         Backend::Directory(path) => {
             if project != "local" {
@@ -59,6 +60,7 @@ pub(super) async fn updates(
     Ok(Json(state))
 }
 
+#[cfg(feature = "shared-service")]
 async fn pg_updates(
     pool: &PgPool,
     project: Uuid,

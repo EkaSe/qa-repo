@@ -36,6 +36,16 @@ fn invalid() -> ApiError {
         "Archive contents, index, timestamps, or results are invalid",
     )
 }
+fn validate_archive(archive: &Bundle) -> Result<(), ApiError> {
+    if archive.manifest.format_version >= 6 {
+        return Err(failure(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unsupported_archive_version",
+            "Shared service uploads support archive versions 1 through 5",
+        ));
+    }
+    archive.validate().map_err(|_| invalid())
+}
 struct Prepared {
     archive: Bundle,
     catalog: AcceptedCatalog,
@@ -49,7 +59,7 @@ async fn prepare(
     root: Option<&std::path::Path>,
     request: ImportRequest,
 ) -> Result<Prepared, ApiError> {
-    request.archive.validate().map_err(|_| invalid())?;
+    validate_archive(&request.archive)?;
     let expected = local_runs::project(pool, project).await?;
     let revision = request
         .revision
@@ -81,7 +91,7 @@ fn verify(
     catalog: AcceptedCatalog,
     managed: String,
 ) -> Result<Prepared, ApiError> {
-    archive.validate().map_err(|_| invalid())?;
+    validate_archive(&archive)?;
     for result in &mut archive.manifest.results {
         if let Some(author) = &mut result.attribution
             && author.source == crate::local_identity::AttributionSource::ServiceAuthenticated

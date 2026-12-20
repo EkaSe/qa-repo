@@ -86,11 +86,13 @@ Result metadata is optional `attribution: {writer: {name, email, kind}, updated_
 
 ## Standalone runs and export
 
+The local-only executable supports repository validation, offline ID allocation, local identity and the commands below. Shared service and credential commands require the default build. With no allocation setting, the local-only build defaults to offline. An explicit online setting is rejected unless overridden with `--offline`.
+
 ```text
 qar local run create --repo-root PATH --out DIR [--branch NAME | --revision REV]
 qar local run show DIR
-qar local result record DIR CASE_ID --status passed
-qar local result overwrite DIR CASE_ID --expected-revision 1 --status failed
+qar local result record DIR CASE_ID --status passed --execution-source manual
+qar local result overwrite DIR CASE_ID --expected-revision 1 --status failed --execution-source automation
 qar local run close DIR
 qar local run export DIR --out DESTINATION
 qar run export PROJECT_ID RUN_ID --out DESTINATION
@@ -98,7 +100,9 @@ qar run export PROJECT_ID RUN_ID --out DESTINATION
 
 Local storage/state commands use no HTTP/database runtime; start/open/serve run a temporary localhost viewer. Creation resolves a local branch/revision once and completely validates its committed configuration/catalog. No acceptance step or older-valid fallback exists locally. Legacy acceptance metadata remains only for allocation seed compatibility. Normal result/closure rules match the service, including unknown execution version. Results accept --details-file; commands accept --format human|json. local run show JSON is the portable bundle, not database DTO/report schema 2. Keep run directories outside the configured managed catalog. Source bytes and existing run identity/state survive export.
 
-Portable v1–5 disk layout is `run.json` plus `documents/<sha256>.md`. The manifest has `format_version`, `id`, `commit_id`, optional `origin_commit_id` and `source_branch`, `managed_directory`, `index_version`, UTC `created_at`/nullable `closed_at`, documents (`path`, `hash`), complete case ranges, and current results (`case_id`, `status`, `details`, `revision`, `execution_version: "unknown"`, optional `attribution`). V1 results cannot carry attribution; v2–5 can. Service-authenticated/imported actor metadata requires v5. Optional nonempty single-line `name` labels require v3 or newer; names need not be unique. Legacy writers remain unknown, and reads/closure never backfill them. New attributed writes upgrade to at least v2. Optional relative `source_branch` requires v4 and remains descriptive provenance; absent means unknown. Existing reads never infer it. There are no catalog/document database storage identifiers; v5 actor IDs are identity metadata, treated as claims on transfer. `GET /api/projects/{project}/runs/{run}/archive` returns `{manifest, sources}`, with exact source strings keyed by hash; service export writes that same disk format.
+An explicit `--execution-source manual|agent|automation` is required on standalone CLI `record` and `overwrite` for `passed`, `failed`, `skipped`, or `blocked`, including an overwrite with the same status. Missing or invalid values fail before any mutation. Existing callers that write outcomes will need to pass the flag. A `--status not_run` reset clears the source and rejects the flag. Use the existing viewer comment edit to change only a comment, including on a legacy result with unknown source.
+
+Portable v1–6 disk layout is `run.json` plus `documents/<sha256>.md`. The manifest has `format_version`, `id`, `commit_id`, optional `origin_commit_id` and `source_branch`, `managed_directory`, `index_version`, UTC `created_at`/nullable `closed_at`, documents (`path`, `hash`), complete case ranges, and current results (`case_id`, `status`, `details`, `revision`, `execution_version: "unknown"`, optional `attribution` and `execution_source`). Attribution requires v2 or newer. A write with `execution_source` upgrades the manifest to v6. Legacy execution sources stay unknown. Shared service uploads accept v1–5 and reject v6 with `unsupported_archive_version`. Service-authenticated/imported actor metadata requires v5. Optional nonempty single-line `name` labels require v3 or newer; names need not be unique. Legacy writers remain unknown, and reads/closure never backfill them. New attributed writes upgrade to at least v2. Optional relative `source_branch` requires v4 and remains descriptive provenance; absent means unknown. Existing reads never infer it. There are no catalog/document database storage identifiers; v5 actor IDs are identity metadata, treated as claims on transfer. `GET /api/projects/{project}/runs/{run}/archive` returns `{manifest, sources}`, with exact source strings keyed by hash; service export writes that same disk format.
 
 A differing export destination requires an interactive warning and typing `replace`. Noninteractive calls fail with `confirmation_required`; after reviewing the printed destination fingerprint, `--confirm-replace HASH` explicitly confirms that version. Both paths recheck under the file lock, returning `destination_changed` on stale intent. Identical exports are no-ops. Destination directories containing unrelated entries or corrupt archives are refused. Replacement changes the logical run in full, without merging or changing its source run; old unreferenced blobs may remain. A held lock gives `local_busy`. Invalid archives/acceptance metadata are rejected before execution. These are trusted-local files, not a general multi-writer synchronization protocol.
 
@@ -324,3 +328,58 @@ qar config credential --project UUID (--from-file PRIVATE_FILE | --remove) [--se
 Remote administration also requires QAR_GIT_CACHE_DIR. Token issue creates a new file outside Git; existing files are refused. Its response contains token UUID/file path, never the secret. Save the UUID for revocation. Failed file delivery revokes the new token; failed revocation reports its UUID for explicit recovery. Revocation is idempotent for known IDs. Actors never merge by name/email. No credential value is accepted as a command argument.
 
 Clients load QAR_TOKEN first, otherwise the saved credential for the chosen origin/project; invalid configured tokens fail without fallback. Credentials do not require/modify local identity. Authenticated results carry attribution.source=service_authenticated and actor_id; overwrite/reset/comment saves use their current writer. Raw attribution fields in result request bodies remain rejected. Imported service actor IDs are claims (source=imported); run show separately exposes nullable imported_by for the authenticated uploader. Portable v5 carries actor attribution; legacy v1–4 remain readable. Uploader metadata is not accepted from archives or exported as identity proof.
+
+## Proposed standalone execution commands
+
+The current CLI supports an initial agent-assisted trial. The commands in the proposed column are candidates for review.
+
+| Need | Current CLI | Proposed increment |
+| --- | --- | --- |
+| Discover open runs | `qar local list --repo-root PATH --format json` already emits the name, UUID, path, source, state and progress, newest first. It discovers UUID directories under that checkout's `.qar/runs`. Use a known path for custom locations. | Keep the current listing. Filter open runs in the caller. |
+| Select outstanding work | `qar local run show DIR --format json` returns the complete portable bundle. Join its manifest cases and results and filter in the caller. | `qar local case list DIR [--file PATH \| --directory PATH \| --id ID] [--status STATUS] --format json`. Return metadata and current revisions without reading Markdown bodies. |
+| Read context and review a conflict | Read the matching saved document in `sources` by its hash and use the case's UTF-8 byte range. | `qar local case show DIR ID --format json` returns the full saved document for that case, its byte span, and the current result. Fetch linked context with the full bundle when needed. |
+| Submit a result | `local result record` is first-write only. `overwrite` requires `--expected-revision`. Both accept `--details-file` and require `--execution-source` for outcomes. | Add optional `--expect-run UUID`. |
+| Interpret failures | The CLI writes text to stderr and exits 2. Domain errors already have codes internally. | For these query/write commands in JSON mode, keep stdout for success and emit one structured error on stderr. Preserve exit 2. |
+| Keep evidence | `details` already carries structured notes. Export preserves the JSON value. | Use references in `details`. Defer attaching or copying evidence files into the archive. |
+
+Filters select views of existing membership. File and directory paths are relative to the run's managed root. Directory matches use complete path components. The single path or ID selector can be combined with a status. `--status not_run` includes both absent and explicitly reset results. Preserve this distinction in the response. A valid filter with no matches returns an empty list. A direct show of an unknown ID returns `unknown_case`. Read the manifest under the existing lock. A focused show verifies the selected saved blob, using the same scoped reader as the viewer or an adaptation that chooses by case ID under one lock.
+
+Illustrative response to `qar local case list RUN --directory auth --status not_run --format json`
+
+```json
+{"run_id":"20a12cda-f43c-44f1-907a-07a82fe0600c","state":"open","cases":[
+  {"id":"41","document_path":"auth/sign-in.md","status":"not_run","revision":null},
+  {"id":"42","document_path":"auth/sign-in.md","status":"not_run","revision":3}
+]}
+```
+
+A missing revision means a first write is possible. Revision 3 indicates a reset result already exists. The default agent policy skips it unless the user asks to rerun reset cases.
+
+Illustrative response to `qar local case show RUN 41 --format json`
+
+```json
+{"run_id":"20a12cda-f43c-44f1-907a-07a82fe0600c","state":"open",
+ "case":{"id":"41","document_path":"auth/sign-in.md","source_start":33,"source_end":80},
+ "source":"# Sign-in\n\nUse the test tenant.\n\n- [ ] Sign in successfully <!-- test id=41 -->\n",
+ "result":null}
+```
+
+Proposed submit command
+
+```text
+qar local result record RUN 41 --expect-run 20a12cda-f43c-44f1-907a-07a82fe0600c --status failed --execution-source agent --details-file result.json --format json
+```
+
+```json
+{"comment":"Valid staging credentials returned HTTP 500.",
+ "expected":"The test account reaches the home page.",
+ "actual":"The sign-in request returned HTTP 500.",
+ "steps":["Open staging sign-in","Submit the assigned test account"],
+ "evidence":[{"kind":"screenshot","ref":"evidence/sign-in-41.png"}]}
+```
+
+qar can keep the details schema open. Define the example relative to an agreed evidence directory and record its location in the execution handoff. Archive export carries the reference text. The referenced file travels separately. Keep secrets and sensitive account data out of evidence and notes.
+
+A proposed rejection returns `{"code":"result_exists","message":"Result already exists at revision 1; explicit overwrite is required"}` on stderr. Use stable codes for revision conflicts, a closed run, lock contention, a replaced run and invalid input. A lock rejection can be retried after a fresh read confirms the same run and eligible result. A timeout or lost output calls for reconciliation, including rereading the saved result. Treat an already-present matching result as observed state and do not infer who wrote it from equality. No automatic overwrite follows a conflict. For a specifically authorized rerun of an explicitly reset case, reread, require the matching run UUID and submit an overwrite using the observed revision.
+
+Check `--expect-run` inside the same directory lock as the write, using the run identity guard already available to the viewer. This closes the race between a CLI read and directory replacement. Rechecking before executing reduces overlap. It cannot reserve an application action, so coordinate case or account ownership with the human tester when actions cannot safely run twice. Defer work claiming and batch writes until the single-case workflow shows a concrete need.

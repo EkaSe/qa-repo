@@ -39,13 +39,7 @@ fn invalid(message: &'static str) -> ApiError {
     failure(StatusCode::BAD_REQUEST, "invalid_result", message)
 }
 
-pub(crate) fn identity_error(error: crate::portable::Error) -> ApiError {
-    failure(
-        StatusCode::BAD_REQUEST,
-        error.code,
-        "Configure identity with qar config identity --from-git or --name NAME --email EMAIL; check the user configuration",
-    )
-}
+pub(crate) use crate::http_error::identity_error;
 fn conflict(code: &'static str, message: &'static str) -> ApiError {
     failure(StatusCode::CONFLICT, code, message)
 }

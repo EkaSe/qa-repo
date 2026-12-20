@@ -77,7 +77,8 @@ The initial persistent CLI/API records results by case ID only. Every result rep
 
 Local attribution (implemented for CLI/browser writes):
 
-- Keep the current annotation's last writer and write timestamp, including comment edits and resets. Separate execution credit and author history are deferred. Attribution must distinguish humans, automation, and agents.
+- Keep the current annotation's last writer and write timestamp, including comment edits and resets. Attribution distinguishes humans, automation, and agents. Author history is deferred.
+- Standalone outcomes also record how the check was executed. CLI outcome writes require an explicit manual, agent, or automation source. The standalone viewer records manual on a new or changed outcome, preserves the source on comment edits, and clears it on reset.
 - Configure local qar identity once; new result writes require it and attach it automatically, without a per-run executor selector. Reads/exports remain available without identity. Setup may offer to copy Git name/email; preserve explicit qar settings. Personal settings and credentials stay outside repository configuration.
 - Snapshot identity at write time; later configuration changes must not rename existing annotations. Local attribution is self-declared. Git name/email are hints, never proof of identity, permission, or grounds to merge actors automatically.
 - Local-only browser/extension use needs no additional login and uses the qar process's local configuration, including when a service is used solely by its local user. A future VS Code extension must manage its runtime without requiring a separately started service. Explicit token-mode service access uses administrator-issued project-scoped bearer tokens and stable actors (human, automation or agent). Local mode remains login-free; supplying credentials to it is rejected rather than silently using local identity. Browser sign-in and public deployment remain future scope.

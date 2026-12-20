@@ -1,4 +1,6 @@
-use qar::{AllocationMode, RepositoryConfig, allocation::FixSession};
+#[cfg(feature = "shared-service")]
+use qar::RepositoryConfig;
+use qar::{AllocationMode, allocation::FixSession};
 use std::{fs, path::Path, process::Command};
 use tempfile::{TempDir, tempdir};
 
@@ -44,6 +46,7 @@ fn counter(root: &Path) -> String {
     value["last_id"].as_str().unwrap().into()
 }
 
+#[cfg(feature = "shared-service")]
 #[tokio::test]
 async fn online_fix_checks_remote_and_sends_url_without_checkout_path() {
     use axum::{
@@ -320,6 +323,7 @@ fn corrupt_counter_is_rejected_without_source_edits() {
     );
 }
 
+#[cfg(feature = "shared-service")]
 #[test]
 fn repository_mode_defaults_online_and_cli_overrides_offline_configuration() {
     assert_eq!(
@@ -383,4 +387,38 @@ fn replacements_preserve_unix_permissions() {
         fs::metadata(path).unwrap().permissions().mode() & 0o777,
         0o640
     );
+}
+
+#[cfg(not(feature = "shared-service"))]
+#[test]
+fn standalone_fix_defaults_offline_and_can_override_a_configured_online_mode() {
+    let repo = repository();
+    let root = repo.path();
+    let source = root.join("cases/a.md");
+    fs::write(&source, "- [ ] First\n").unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_qar"))
+            .current_dir(root)
+            .arg("fix")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert!(run(&[]).status.success());
+    assert_eq!(counter(root), "1");
+
+    fs::write(
+        root.join("qar.toml"),
+        "version=1\nmanaged_directory='cases'\nallocation_mode='online'\n",
+    )
+    .unwrap();
+    let draft = "- [ ] Next\n";
+    fs::write(&source, draft).unwrap();
+    let rejected = run(&[]);
+    assert_eq!(rejected.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("--offline"));
+    assert_eq!(fs::read_to_string(&source).unwrap(), draft);
+    assert_eq!(counter(root), "1");
+    assert!(run(&["--offline"]).status.success());
+    assert_eq!(counter(root), "2");
 }

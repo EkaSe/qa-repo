@@ -231,6 +231,7 @@ fn local_cli_produces_a_separate_snapshot_without_overwriting_or_changing_a_run(
     assert!(!dir.join("view.html").exists());
 }
 
+#[cfg(feature = "shared-service")]
 #[test]
 fn service_cli_uses_a_read_only_archive_request_and_the_same_renderer() {
     use std::{

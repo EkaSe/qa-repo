@@ -15,8 +15,8 @@ use crate::{CatalogReadError, CatalogReadErrorKind, filesystem::inspect, git_wor
 pub struct RepositoryConfig {
     version: u32,
     managed_directory: String,
-    #[serde(default, skip_serializing_if = "AllocationMode::is_online")]
-    allocation_mode: AllocationMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    allocation_mode: Option<AllocationMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     local: Option<LocalSettings>,
 }
@@ -34,12 +34,6 @@ pub enum AllocationMode {
     #[default]
     Online,
     Offline,
-}
-
-impl AllocationMode {
-    fn is_online(&self) -> bool {
-        *self == Self::Online
-    }
 }
 
 impl RepositoryConfig {
@@ -87,7 +81,11 @@ impl RepositoryConfig {
         Ok(Self {
             version: 1,
             managed_directory: path.to_string(),
-            allocation_mode: AllocationMode::Online,
+            allocation_mode: if cfg!(feature = "shared-service") {
+                None
+            } else {
+                Some(AllocationMode::Offline)
+            },
             local: None,
         })
     }
@@ -106,6 +104,11 @@ impl RepositoryConfig {
     }
     pub fn allocation_mode(&self) -> AllocationMode {
         self.allocation_mode
+            .unwrap_or(if cfg!(feature = "shared-service") {
+                AllocationMode::Online
+            } else {
+                AllocationMode::Offline
+            })
     }
 }
 

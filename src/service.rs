@@ -688,19 +688,8 @@ impl LocalService {
     }
 }
 
-pub(crate) async fn shutdown_signal() -> Result<(), ServiceError> {
-    #[cfg(unix)]
-    {
-        let mut terminate =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-                .map_err(|_| ServiceError::SignalFailed)?;
-        tokio::select! {
-            result = tokio::signal::ctrl_c() => result.map_err(|_| ServiceError::SignalFailed),
-            _ = terminate.recv() => Ok(()),
-        }
-    }
-    #[cfg(not(unix))]
-    tokio::signal::ctrl_c()
+async fn shutdown_signal() -> Result<(), ServiceError> {
+    crate::shutdown::signal()
         .await
         .map_err(|_| ServiceError::SignalFailed)
 }

@@ -28,7 +28,9 @@ The example demonstrates the in-memory lifecycle with synthetic data and discard
 
 Use `--format json` for scripts, `--revision HEAD` for committed validation, and `--mode publish` to require assigned IDs. To validate another catalog, add `--repo-root C:\path\to\repo --managed-dir cases`. No command executes checklist steps automatically. See the [CLI reference](docs/cli.md) for configuration and subset rules.
 
-To install the CLI locally, run `cargo install --locked --path .`, then use `qar validate`.
+For a separate standalone executable, run `cargo build-local`. The [artifact walkthrough](docs/development.md#standalone-artifact) covers packaging and the first run. The [standalone test plan](docs/local-testing.md) describes release verification.
+
+To install the full CLI locally, run `cargo install --locked --path .`, then use `qar validate`.
 
 Run `cargo test` for database-independent checks; [development](docs/development.md) covers fixtures, linting, and opt-in PostgreSQL tests.
 

@@ -1,17 +1,27 @@
+use qar::{AllocationMode, allocation::FixSession};
+use serde_json::json;
+use std::{collections::HashSet, ffi::OsString, path::PathBuf};
+
+#[cfg(feature = "shared-service")]
 use qar::{
-    AllocationMode,
-    allocation::{Allocation, FixSession},
+    allocation::Allocation,
     service::allocation::{AllocateIds, AllocateRemoteIds},
 };
-use serde_json::json;
-use std::{collections::HashSet, ffi::OsString, path::PathBuf, time::Duration};
+#[cfg(feature = "shared-service")]
+use std::time::Duration;
 
+#[cfg(feature = "shared-service")]
 const HELP: &str = "Usage: qar fix [--repo-root PATH] [--offline | --online] [--project UUID] [--service URL] [--format human|json]
 Assign missing IDs in the full configured managed directory. Requires qar init.
 Mode: explicit option > qar.toml allocation_mode > online. No silent offline fallback.
 Online currently requires --project from qar project register; service uses --service/QAR_SERVICE_URL.
 Offline counter is shared by worktrees of this clone, not independent clones or the service.
 Numbers stay consumed after failures. No Git commit, push, acceptance, or publication occurs.";
+
+#[cfg(not(feature = "shared-service"))]
+const HELP: &str = "Usage: qar fix [--repo-root PATH] [--offline] [--format human|json]
+Assign missing IDs using the clone's offline counter.
+Use --offline to override allocation_mode = \"online\" in qar.toml.";
 
 pub fn run(args: &[OsString]) -> Result<String, String> {
     if args.len() == 2 && args[1] == "--help" {
@@ -64,6 +74,10 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
     }
     let session = FixSession::open(&root).map_err(|e| e.to_string())?;
     let mode = mode.unwrap_or(session.mode());
+    #[cfg(not(feature = "shared-service"))]
+    if mode == AllocationMode::Online {
+        return Err("Online allocation is unavailable in this build. Use --offline or set allocation_mode to offline in qar.toml.".into());
+    }
     if mode == AllocationMode::Offline && (project.is_some() || service.is_some()) {
         return Err("Offline mode does not accept --project or --service; use --online to override the repository default".into());
     }
@@ -75,6 +89,7 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
                 .allocate_offline()
                 .map_err(|e| e.to_string())?
                 .ok_or("Missing offline allocation")?,
+            #[cfg(feature = "shared-service")]
             AllocationMode::Online => {
                 let project = project.ok_or("Online allocation requires --project UUID; register the repository first, or explicitly choose offline mode")?;
                 let base = super::service_client::service_url(service)?;
@@ -103,6 +118,8 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
                     serde_json::from_value::<Allocation>(response).map_err(|_| "Invalid allocation response; numbers may have been consumed".to_owned())
                 })?
             }
+            #[cfg(not(feature = "shared-service"))]
+            AllocationMode::Online => unreachable!("online mode was rejected"),
         })
     };
     let consumed = allocation

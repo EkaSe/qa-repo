@@ -117,6 +117,36 @@ pub struct Case {
 pub enum ExecutionVersion {
     Unknown,
 }
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionSource {
+    Manual,
+    Agent,
+    Automation,
+}
+impl ExecutionSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Agent => "agent",
+            Self::Automation => "automation",
+        }
+    }
+}
+
+pub(crate) enum SourceUpdate {
+    Explicit(Option<ExecutionSource>),
+    Viewer,
+}
+
+pub(crate) struct ResultUpdate {
+    pub status: ResultStatus,
+    pub details: Option<Value>,
+    pub expected: Option<u64>,
+    pub attribution: Option<crate::local_identity::Attribution>,
+    pub source: SourceUpdate,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ResultRecord {
@@ -125,6 +155,8 @@ pub struct ResultRecord {
     pub details: Option<Value>,
     pub revision: u64,
     pub execution_version: ExecutionVersion,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_source: Option<ExecutionSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attribution: Option<crate::local_identity::Attribution>,
 }
@@ -176,7 +208,7 @@ impl Manifest {
     /// Check the index without reading document bodies. Full publish/source
     /// validation remains the responsibility of Bundle::validate.
     pub(crate) fn validate_metadata(&self) -> Result<(), Error> {
-        if !matches!(self.format_version, 1..=5)
+        if !matches!(self.format_version, 1..=6)
             || self.index_version != 1
             || !path(&self.managed_directory)
         {
@@ -233,6 +265,13 @@ impl Manifest {
         }
         let mut results = BTreeSet::new();
         for result in &self.results {
+            if result.execution_source.is_some()
+                && (self.format_version < 6 || result.status == ResultStatus::NotRun)
+            {
+                return Err(invalid(
+                    "Execution source requires archive version 6 and an outcome",
+                ));
+            }
             if let Some(attribution) = &result.attribution {
                 if self.format_version < 2 {
                     return Err(invalid("Attribution requires archive version 2"));
@@ -321,9 +360,6 @@ impl Bundle {
     pub fn validate(&self) -> Result<(), Error> {
         self.manifest.validate_metadata()?;
         let m = &self.manifest;
-        if !matches!(m.format_version, 1..=5) || m.index_version != 1 {
-            return Err(invalid("Unsupported archive/index version"));
-        }
         if !path(&m.managed_directory) {
             return Err(invalid("Invalid managed directory"));
         }
@@ -430,6 +466,12 @@ impl Bundle {
         manifest.format_version = if manifest
             .results
             .iter()
+            .any(|result| result.execution_source.is_some())
+        {
+            6
+        } else if manifest
+            .results
+            .iter()
             .any(|r| r.attribution.as_ref().is_some_and(|a| a.requires_v5()))
         {
             5
@@ -468,6 +510,30 @@ impl Bundle {
         expected: Option<u64>,
         attribution: Option<crate::local_identity::Attribution>,
     ) -> Result<ResultRecord, Error> {
+        self.update_result(
+            id,
+            ResultUpdate {
+                status,
+                details,
+                expected,
+                attribution,
+                source: SourceUpdate::Explicit(None),
+            },
+        )
+    }
+
+    pub(crate) fn update_result(
+        &mut self,
+        id: &str,
+        update: ResultUpdate,
+    ) -> Result<ResultRecord, Error> {
+        let ResultUpdate {
+            status,
+            details,
+            expected,
+            attribution,
+            source,
+        } = update;
         self.validate()?;
         if let Some(value) = &attribution {
             value.validate()?;
@@ -481,18 +547,33 @@ impl Bundle {
             .manifest
             .results
             .iter()
-            .find(|result| result.case_id == id)
-            .map(|result| result.revision);
+            .find(|result| result.case_id == id);
         if expected == Some(0) {
             return Err(invalid("Expected revision must be positive"));
         }
-        let revision = crate::result_policy::next_revision(current, expected, i64::MAX as u64)?;
+        let revision = crate::result_policy::next_revision(
+            current.map(|result| result.revision),
+            expected,
+            i64::MAX as u64,
+        )?;
+        let execution_source = if status == ResultStatus::NotRun {
+            None
+        } else {
+            match source {
+                SourceUpdate::Explicit(source) => source,
+                SourceUpdate::Viewer => match current {
+                    Some(result) if result.status == status => result.execution_source,
+                    _ => Some(ExecutionSource::Manual),
+                },
+            }
+        };
         let value = ResultRecord {
             case_id: id.into(),
             status,
             details,
             revision,
             execution_version: ExecutionVersion::Unknown,
+            execution_source,
             attribution,
         };
         if value.attribution.is_some() {
@@ -502,6 +583,9 @@ impl Bundle {
                 2
             };
             self.manifest.format_version = self.manifest.format_version.max(version);
+        }
+        if value.execution_source.is_some() {
+            self.manifest.format_version = self.manifest.format_version.max(6);
         }
         self.manifest.results.retain(|result| result.case_id != id);
         self.manifest.results.push(value.clone());

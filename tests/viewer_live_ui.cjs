@@ -88,11 +88,13 @@ async function main(){
     assert.equal(ui.controls['edit-comment'].value,'My draft');ui.blur();
     assert.equal(ui.messages.filter(m=>m.type==='qar-save').length,1);
     ui.controls['review-result'].listeners.click();
-    ui.reply(ui.latest('qar-review'),{closed:false,result:{status:'blocked',details:{comment:'Another tester',defect:'BUG-2'},revision:3}});await tick();
+    ui.reply(ui.latest('qar-review'),{closed:false,result:{status:'blocked',execution_source:'automation',details:{comment:'Another tester',defect:'BUG-2'},revision:3}});await tick();
     assert.equal(ui.controls['edit-comment'].value,'My draft');
     ui.controls['replace-draft'].onclick();
     const replacement=ui.latest('qar-save');assert.equal(replacement.payload.expected_revision,3);assert.equal(replacement.payload.details.defect,'BUG-2');assert.equal(replacement.payload.details.comment,'My draft');
-    ui.reply(replacement,{status:'failed',details:replacement.payload.details,revision:4});await tick();
+    assert.equal(replacement.payload.status,'blocked');
+    ui.reply(replacement,{status:'blocked',execution_source:'automation',details:replacement.payload.details,revision:4});await tick();
+    assert.match(ui.controls['edit-status'].title,/Execution source: automation/);
     assert.equal(ui.latest('qar-dirty').dirty,false);ui.blur();
     assert.equal(ui.messages.filter(m=>m.type==='qar-save').length,2);
   }

@@ -18,28 +18,29 @@ const HELP: &str = "qar repository setup and catalog validation
 
 Usage: qar validate [--repo-root PATH] [--managed-dir PATH] [--revision REV] [--file PATH ...] [--mode draft|publish] [--format human|json]
        qar init [--repo-root PATH] [--managed-dir PATH] [--format human|json]
-       qar fix [--repo-root PATH] [--offline | --online] [--project UUID] [--service URL]
-       qar serve
-       qar project register|show ...
-       qar run create|show|list|export|import|view ...
-       qar result record|overwrite ...
-       qar run close ...
+       qar fix [--repo-root PATH] [--offline] [--format human|json]
        qar local start|list|open|run|result ...
-       qar config identity|credential ...
-       qar admin actor|token|project ...
+       qar config identity ...
 
 Managed directory: explicit --managed-dir, then root qar.toml, then cases/.
 Without --repo-root, discover the nearest checkout root; otherwise use the current directory.
 Defaults: --mode draft --format human
 init creates missing configuration/directories and runs draft validation; it does not publish.
-serve uses DATABASE_URL and QAR_LISTEN_ADDR (default 127.0.0.1:8080); loopback only.
-QAR_GIT_CACHE_DIR configures an absolute service-owned root for remote project caches.
 Exit codes: 0 valid, 1 validation errors, 2 usage/load/output errors.
 --file paths are managed-relative; the full catalog is still read for identity context.
 --revision reads a local Git commit without checkout; cannot be combined with --file.
 Local checks do not establish publication or reserved ID history validity.
 Publish mode requires IDs; draft mode permits placeholders.
 Use --help for this message.";
+
+#[cfg(feature = "shared-service")]
+const EDITION_HELP: &str =
+    "\nShared service commands: serve, project, run, result, admin, config credential.
+Online ID allocation: qar fix --online --project UUID [--service URL].
+Serve uses DATABASE_URL and QAR_LISTEN_ADDR. QAR_GIT_CACHE_DIR sets the remote cache root.\n";
+
+#[cfg(not(feature = "shared-service"))]
+const EDITION_HELP: &str = "\nLocal-only build. ID allocation defaults to offline.\n";
 
 struct Options {
     root: PathBuf,
@@ -54,6 +55,7 @@ struct Options {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    #[cfg(feature = "shared-service")]
     if args.first().is_some_and(|s| s == "admin")
         || (args.first().is_some_and(|s| s == "config")
             && args.get(1).is_some_and(|s| s == "credential"))
@@ -81,6 +83,7 @@ fn main() -> ExitCode {
             Err(error) => emit(format!("error: {error}\n").as_bytes(), true, 2),
         };
     }
+    #[cfg(feature = "shared-service")]
     if args
         .first()
         .is_some_and(|arg| arg == "project" || arg == "run" || arg == "result")
@@ -90,6 +93,7 @@ fn main() -> ExitCode {
             Err(error) => emit(format!("error: {error}\n").as_bytes(), true, 2),
         };
     }
+    #[cfg(feature = "shared-service")]
     if args.first().is_some_and(|command| command == "serve")
         && args.get(1).is_none_or(|arg| arg != "--help")
     {
@@ -105,12 +109,23 @@ fn main() -> ExitCode {
             ),
         };
     }
+    #[cfg(not(feature = "shared-service"))]
+    if args.first().is_some_and(|arg| {
+        matches!(
+            arg.to_str(),
+            Some("serve" | "project" | "run" | "result" | "admin")
+        )
+    }) || (args.first().is_some_and(|arg| arg == "config")
+        && args.get(1).is_some_and(|arg| arg == "credential"))
+    {
+        return emit(b"error: This command requires the shared-service build. See qar --help for local commands.\n", true, 2);
+    }
     if args.as_slice() == [OsString::from("--help")]
         || args.as_slice() == [OsString::from("validate"), OsString::from("--help")]
         || args.as_slice() == [OsString::from("init"), OsString::from("--help")]
         || args.as_slice() == [OsString::from("serve"), OsString::from("--help")]
     {
-        return emit(HELP.as_bytes(), false, 0);
+        return emit(format!("{HELP}\n{EDITION_HELP}").as_bytes(), false, 0);
     }
     // Usage errors also honor an explicitly requested JSON output format.
     let json_requested = args

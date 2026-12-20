@@ -33,6 +33,21 @@ To try live updates, open the same run URL in two browser windows and record a r
 
 After `qar init`, run `qar fix --offline` to assign missing IDs without PostgreSQL, then review and commit the Markdown normally. Set `allocation_mode = "offline"` in root `qar.toml` to make this the repository default. Online use requires the existing service/project registration: `qar fix --project PROJECT_UUID`. See [allocation contracts](cli.md#id-allocation) for seeding, failure handling, and offline conflicts. Automated coverage lives in `tests/allocation.rs` and the opt-in PostgreSQL suite.
 
+## Standalone artifact
+
+Run `cargo build-local` from the repository root with native Rust and Cargo. It builds a release executable with the default Cargo features disabled in a separate target directory.
+
+| Platform | Executable | Optional packaging |
+| --- | --- | --- |
+| Windows | `target/standalone/release/qar.exe` | `Compress-Archive -LiteralPath target/standalone/release/qar.exe -DestinationPath target/standalone/qar-local-windows.zip -Force` |
+| Linux | `target/standalone/release/qar` | `tar -czf target/standalone/qar-local-linux.tar.gz -C target/standalone/release qar` |
+
+Build on the OS and architecture where the executable will run. Copy the executable to a directory on PATH. The viewer assets are embedded. Git is used for repository discovery, ID allocation and run creation. The interactive viewer opens in a browser and uses a foreground loopback helper. Existing portable run directories can be opened by path without their source checkout.
+
+A clean checkout can start with `qar init`, `qar fix` and `qar validate --mode publish`. Review and commit the catalog and configuration. Configure authorship with `qar config identity --from-git` or provide your name and email explicitly. Then use `qar local start --branch main --name "Smoke"` with your branch name. Use `qar local list` and `qar local open PATH` for saved runs. A repository that explicitly sets online allocation requires `qar fix --offline` or a change to its allocation setting.
+
+Use `cargo test --locked --no-default-features` for the standalone suite. The [local testing plan](local-testing.md) covers release smoke, UI, manual and performance work.
+
 ## Standalone runs
 
 After installing qar and configuring identity, set [local] default_branch = "main" in root qar.toml, then use qar local start --name "Smoke test". Each start resolves and validates the current local branch tip and always creates a new run. Override per call with --branch NAME or --revision REV (not both); creation never fetches or silently chooses HEAD. Only committed catalog content is used; relevant working changes are reported. Browser launch is automatic; stop its foreground helper with Ctrl+C. qar local list shows saved runs and qar local open offers a selection. qar local open PATH resumes without the original repository. Use --no-browser --format json for headless helpers. Defaults live in ignored .qar/runs/; export elsewhere deliberately before committing archives to Git.

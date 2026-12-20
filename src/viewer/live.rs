@@ -1,12 +1,13 @@
 //! Shared localhost UI transport. PostgreSQL and a single run directory use the
 //! same renderer/HTTP contract; each backend retains its own transaction rules.
+#[cfg(feature = "shared-service")]
+use crate::portable::{Case, Document, ExecutionVersion, Manifest};
+#[cfg(feature = "shared-service")]
+use crate::service::{catalogs::storage, results};
 use crate::{
     ResultStatus,
-    portable::{Bundle, Case, Document, ExecutionVersion, Manifest, ResultRecord},
-    service::{
-        catalogs::{ApiError, failure, missing, storage},
-        results,
-    },
+    http_error::{ApiError, failure, identity_error, missing},
+    portable::{Bundle, ResultRecord, ResultUpdate, SourceUpdate},
 };
 use axum::{
     Json, Router,
@@ -17,6 +18,7 @@ use axum::{
     routing::get,
 };
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "shared-service")]
 use sqlx::PgPool;
 use std::{future::IntoFuture, net::SocketAddr, path::PathBuf, time::Duration};
 use uuid::Uuid;
@@ -26,6 +28,7 @@ use delivery::{events, updates};
 
 #[derive(Clone)]
 enum Backend {
+    #[cfg(feature = "shared-service")]
     Postgres(PgPool),
     Directory(PathBuf),
 }
@@ -38,10 +41,13 @@ pub(super) struct Ui {
     events: crate::live_events::Feed,
 }
 fn origin(address: SocketAddr) -> String {
-    reqwest::Url::parse(&format!("http://{address}"))
-        .expect("Socket addresses form HTTP URLs")
-        .origin()
-        .ascii_serialization()
+    if address.port() != 80 {
+        return format!("http://{address}");
+    }
+    match address.ip() {
+        std::net::IpAddr::V4(ip) => format!("http://{ip}"),
+        std::net::IpAddr::V6(ip) => format!("http://[{ip}]"),
+    }
 }
 
 fn portable_error(cause: crate::portable::Error) -> ApiError {
@@ -49,7 +55,7 @@ fn portable_error(cause: crate::portable::Error) -> ApiError {
         cause.code,
         "identity_not_configured" | "identity_configuration" | "invalid_identity"
     ) {
-        return results::identity_error(cause);
+        return identity_error(cause);
     }
     let status = match cause.code {
         "run_not_found" | "unknown_case" => StatusCode::NOT_FOUND,
@@ -88,6 +94,7 @@ impl Ui {
     }
     async fn header(&self, project: &str, run: Uuid) -> Result<super::Header, ApiError> {
         match &self.backend {
+            #[cfg(feature = "shared-service")]
             Backend::Postgres(pool) => pg_header(pool, self.project(project)?, run).await,
             Backend::Directory(path) => {
                 if project != "local" {
@@ -105,6 +112,7 @@ impl Ui {
     }
     async fn document(&self, project: &str, run: Uuid, index: usize) -> Result<Bundle, ApiError> {
         match &self.backend {
+            #[cfg(feature = "shared-service")]
             Backend::Postgres(pool) => pg_document(pool, self.project(project)?, run, index).await,
             Backend::Directory(path) => {
                 if project != "local" {
@@ -123,6 +131,7 @@ impl Ui {
             return Err(invalid());
         }
         match &self.backend {
+            #[cfg(feature = "shared-service")]
             Backend::Postgres(pool) => pg_case(pool, self.project(project)?, run, id).await,
             Backend::Directory(path) => {
                 if project != "local" {
@@ -160,6 +169,7 @@ impl Ui {
             return Err(invalid());
         }
         match &self.backend {
+            #[cfg(feature = "shared-service")]
             Backend::Postgres(pool) => {
                 let project = self.project(project)?;
                 let saved = if let Some(revision) = request.expected_revision {
@@ -196,6 +206,7 @@ impl Ui {
                     details: saved.details,
                     revision: saved.revision as u64,
                     execution_version: ExecutionVersion::Unknown,
+                    execution_source: None,
                     attribution: saved.attribution,
                 })
             }
@@ -211,12 +222,17 @@ impl Ui {
                         &path,
                         Some(run),
                         &id,
-                        request.status,
-                        request.details,
-                        request.expected_revision,
-                        crate::local_identity::for_write_from(identity_file.as_deref())
+                        ResultUpdate {
+                            status: request.status,
+                            details: request.details,
+                            expected: request.expected_revision,
+                            attribution: crate::local_identity::for_write_from(
+                                identity_file.as_deref(),
+                            )
                             .map(Some)
                             .map_err(portable_error)?,
+                            source: SourceUpdate::Viewer,
+                        },
                     )
                     .map_err(portable_error)
                 })
@@ -250,6 +266,7 @@ fn routes(ui: Ui) -> Router {
         .route_layer(middleware::from_fn_with_state(ui.clone(), guard))
         .with_state(ui)
 }
+#[cfg(feature = "shared-service")]
 pub(crate) fn service_router(
     pool: PgPool,
     address: SocketAddr,
@@ -352,6 +369,7 @@ async fn save(
     Ok(Json(ui.save(&project, run, &id, request).await?))
 }
 
+#[cfg(feature = "shared-service")]
 async fn pg_header(pool: &PgPool, project: Uuid, run: Uuid) -> Result<super::Header, ApiError> {
     let mut tx = pool.begin().await.map_err(storage)?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -381,7 +399,9 @@ async fn pg_header(pool: &PgPool, project: Uuid, run: Uuid) -> Result<super::Hea
         counts,
     })
 }
+#[cfg(feature = "shared-service")]
 type ResultRow = (String, String, Option<String>, i64, Option<String>);
+#[cfg(feature = "shared-service")]
 fn record(row: ResultRow) -> Result<ResultRecord, ApiError> {
     Ok(ResultRecord {
         case_id: row.0,
@@ -393,6 +413,7 @@ fn record(row: ResultRow) -> Result<ResultRecord, ApiError> {
             .map_err(|_| invalid())?,
         revision: u64::try_from(row.3).map_err(|_| invalid())?,
         execution_version: ExecutionVersion::Unknown,
+        execution_source: None,
         attribution: row
             .4
             .map(|v| serde_json::from_str(&v))
@@ -400,6 +421,7 @@ fn record(row: ResultRow) -> Result<ResultRecord, ApiError> {
             .map_err(|_| invalid())?,
     })
 }
+#[cfg(feature = "shared-service")]
 async fn pg_case(pool: &PgPool, project: Uuid, run: Uuid, id: &str) -> Result<CaseState, ApiError> {
     let mut tx = pool.begin().await.map_err(storage)?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -416,6 +438,7 @@ async fn pg_case(pool: &PgPool, project: Uuid, run: Uuid, id: &str) -> Result<Ca
         result: result.map(record).transpose()?,
     })
 }
+#[cfg(feature = "shared-service")]
 async fn pg_document(
     pool: &PgPool,
     project: Uuid,
@@ -641,7 +664,7 @@ pub fn run_directory_open(path: PathBuf, browser: bool, json: bool) -> Result<()
         if browser { launch_browser(&url); }
         server
             .serve(async {
-                let _ = crate::service::shutdown_signal().await;
+                let _ = crate::shutdown::signal().await;
             })
             .await
     });

@@ -34,7 +34,9 @@ function enable(editor) {
   const author = editor.saved?.attribution;
   const authorSource = author?.source === 'service_authenticated' ? 'service actor attribution' : author?.source === 'imported' ? 'imported claim' : 'self-declared';
   const attribution = author ? `Last updated by ${author.writer.name} <${author.writer.email}> · ${author.writer.kind} · ${author.updated_at} · ${authorSource}` : 'Author unknown';
-  editor.status.title = `${editor.draftStatus ? 'Change status' : 'Other statuses'}\n${attribution}`;
+  const execution = editor.saved?.execution_source;
+  const source = execution ? `\nExecution source: ${execution}` : '';
+  editor.status.title = `${editor.draftStatus ? 'Change status' : 'Other statuses'}\n${attribution}${source}`;
   editor.status.setAttribute('aria-label',`Status for case ${editor.id}: ${editor.draftStatus || 'Not run'}`);
   for (const option of editor.status.options) {
     if (['passed','failed'].includes(option.value)) option.hidden = notRun;
@@ -69,7 +71,8 @@ async function save(editor, base = editor.saved, reviewed = false) {
   if (base && !Number.isSafeInteger(base.revision)) { editor.message.textContent = 'Use the CLI for this revision.'; return; }
   editor.busy = true; editor.message.textContent = 'Saving…'; enable(editor); notifyDrafts();
   try {
-    const value = await call('qar-save',editor,{status:editor.draftStatus,details:details(editor,base),expected_revision:base?.revision ?? null});
+    const status = editor.draftStatus === editor.saved?.status && base ? base.status : editor.draftStatus;
+    const value = await call('qar-save',editor,{status,details:details(editor,base),expected_revision:base?.revision ?? null});
     apply(editor,value); editor.message.textContent = 'Saved';
   } catch (error) {
     editor.uncertain = true; editor.review.hidden = false;

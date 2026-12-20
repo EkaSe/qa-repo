@@ -205,3 +205,25 @@ Migration 13 adds actors (UUID id, name, email, kind) and access_tokens (UUID id
 Attribution snapshots add actor_id and service_authenticated/imported sources in portable v5; v1–4 remain readable and legacy results remain unchanged. HTTP writes derive the writer from credentials, preserving run-row locks/revision/closure rules. Comment edits and resets attribute the whole latest annotation to the last writer. Uploads downgrade service-authenticated claims to imported claims, preserving original identity/timestamp/claimed actor ID. runs.imported_by is nullable JSON containing the verified uploader snapshot and request timestamp; it is server-only provenance, excluded from portable archives. Neither actor attribution nor uploader identity establishes executed wording.
 
 Client credentials live separately in credentials.json beside the user config, keyed by normalized origin and project UUID. QAR_TOKEN overrides saved credentials. File writes use exclusive creation, Unix 0600 from creation, safe parent inspection, and atomic replacement for configuration; Windows inherits the private profile directory ACL. Files are plaintext protected by the OS account, not encrypted or held in a credential vault. Persistent credential writes inside Git worktrees are rejected. Tokens never appear in command metadata, diagnostics, URLs or server responses. Proxying, redirects, automatic retries, browser sign-in and remote network deployment remain excluded.
+
+## Standalone build
+
+The default shared-service Cargo feature includes PostgreSQL, the service HTTP client and remote Git acquisition. The local-only release disables that feature and retains the parser, filesystem and local Git commands, run directory storage and loopback viewer. Both builds use the same portable run formats, renderer and directory write rules. The local-only binary excludes SQLx and the shared HTTP client. Reqwest is still available to tests that exercise the viewer over HTTP.
+
+## Standalone execution provenance
+
+The current `attribution.writer` is the latest submitting identity and `attribution.source` describes its trust. A separate optional `execution_source` stores the method that produced the current outcome. Its known values are `manual`, `agent` and `automation`. Missing means unknown, including legacy results. A coding agent that runs an existing deterministic test submits with writer kind `agent` and execution source `automation`. A tool-driven check interpreted by the agent uses execution source `agent`. These declarations are informational.
+
+Use the current identity file and a process-scoped `QAR_CONFIG_FILE` for separate agent profiles. Retain the identity snapshot for the latest update. An executor registry, per-update history and verified identity would add separate concepts beyond the standalone workflow.
+
+| Update | Behavior |
+| --- | --- |
+| CLI record or overwrite of an outcome | Require an explicit execution source and save it with the outcome, including on a same-status rerun. Reject an omitted or invalid source before writing. |
+| Viewer records or changes an outcome | Save `manual`. Compare the requested status with the saved status under the run lock and require the expected revision. |
+| Viewer comment or details edit | Preserve the execution source. The submitting actor and update timestamp still change. |
+| Reset to `not_run` | Clear the source, retain the result row and its next revision, and retain details according to the existing reset rules. Retained notes describe previous attempts until reviewed or replaced. |
+| Conflict, stale revision, wrong run or closure | Preserve the whole saved record. |
+
+The CLI and viewer use the same locked update. Interactive and offline viewers display known execution sources in the status tooltip. When a reviewer reapplies a comment-only draft after a conflict, the draft uses the reviewed revision's status and preserves its source.
+
+Portable v6 stores the field and includes it in canonical fingerprints. V1–5 remain readable with unknown source. A source-bearing write upgrades the manifest to v6. The separate `execution_version` remains `unknown`. Shared upload rejects v6 before acquisition or writes. A later service increment can persist the method as a claim distinct from writer and uploader metadata.

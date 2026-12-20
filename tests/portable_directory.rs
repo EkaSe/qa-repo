@@ -116,7 +116,7 @@ fn portable_index_hash_membership_versions_and_claims_are_validated() {
     corrupt.manifest.documents[0].path = "../escape.md".into();
     assert!(corrupt.validate().is_err());
     let mut corrupt = valid.clone();
-    corrupt.manifest.format_version = 6;
+    corrupt.manifest.format_version = 7;
     assert!(corrupt.validate().is_err());
     let mut corrupt = valid.clone();
     corrupt
@@ -403,7 +403,17 @@ fn standalone_cli_validates_selected_git_state_and_exports_with_exact_destinatio
             .unwrap(),
         source
     );
-    success(&["local", "result", "record", run, "1", "--status", "failed"]);
+    success(&[
+        "local",
+        "result",
+        "record",
+        run,
+        "1",
+        "--status",
+        "failed",
+        "--execution-source",
+        "agent",
+    ]);
     success(&[
         "local", "run", "export", run, "--out", export, "--format", "json",
     ]);
@@ -415,6 +425,8 @@ fn standalone_cli_validates_selected_git_state_and_exports_with_exact_destinatio
         "1",
         "--status",
         "passed",
+        "--execution-source",
+        "automation",
         "--expected-revision",
         "1",
     ]);
@@ -440,9 +452,20 @@ fn standalone_cli_validates_selected_git_state_and_exports_with_exact_destinatio
         "--format",
         "json",
     ]);
+    let exported = directory::read(Path::new(export)).unwrap();
+    assert_eq!(exported.manifest.results[0].revision, 2);
     assert_eq!(
-        directory::read(Path::new(export)).unwrap().manifest.results[0].revision,
-        2
+        exported.manifest.results[0].execution_source,
+        Some(qar::portable::ExecutionSource::Automation)
+    );
+    let mut invalid = exported.clone();
+    invalid.manifest.format_version = 5;
+    assert!(invalid.validate().is_err());
+    let mut different = exported.clone();
+    different.manifest.results[0].execution_source = Some(qar::portable::ExecutionSource::Agent);
+    assert_ne!(
+        exported.fingerprint().unwrap(),
+        different.fingerprint().unwrap()
     );
     let failed = cli(&[
         "local",
@@ -456,7 +479,17 @@ fn standalone_cli_validates_selected_git_state_and_exports_with_exact_destinatio
     ]);
     assert_eq!(failed.status.code(), Some(0), "Identical export is a no-op");
     success(&["local", "run", "close", run, "--format", "json"]);
-    let rejected = cli(&["local", "result", "record", run, "1", "--status", "passed"]);
+    let rejected = cli(&[
+        "local",
+        "result",
+        "record",
+        run,
+        "1",
+        "--status",
+        "passed",
+        "--execution-source",
+        "manual",
+    ]);
     assert_eq!(rejected.status.code(), Some(2));
     let state = Path::new(repo).join(".git/qar-local.json");
     fs::write(state, r#"{"version":1,"branch":"main","commit_id":"HEAD"}"#).unwrap();

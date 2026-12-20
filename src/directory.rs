@@ -2,7 +2,7 @@
 //! publishes state; immutable blobs are staged first. Locks are advisory.
 use crate::{
     ResultStatus,
-    portable::{self, Bundle, Error, Manifest, error},
+    portable::{self, Bundle, Error, ExecutionSource, Manifest, ResultUpdate, SourceUpdate, error},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -286,7 +286,7 @@ pub fn write_result(
     details: Option<serde_json::Value>,
     expected: Option<u64>,
 ) -> Result<portable::ResultRecord, Error> {
-    write_result_for(path, None, id, status, details, expected, None)
+    write_result_attributed(path, id, status, details, expected, None)
 }
 
 pub fn write_result_attributed(
@@ -297,17 +297,37 @@ pub fn write_result_attributed(
     expected: Option<u64>,
     attribution: Option<crate::local_identity::Attribution>,
 ) -> Result<portable::ResultRecord, Error> {
-    write_result_for(path, None, id, status, details, expected, attribution)
+    write_result_with_source(path, id, status, details, expected, attribution, None)
+}
+
+pub fn write_result_with_source(
+    path: &Path,
+    id: &str,
+    status: ResultStatus,
+    details: Option<serde_json::Value>,
+    expected: Option<u64>,
+    attribution: Option<crate::local_identity::Attribution>,
+    source: Option<ExecutionSource>,
+) -> Result<portable::ResultRecord, Error> {
+    write_result_for(
+        path,
+        None,
+        id,
+        ResultUpdate {
+            status,
+            details,
+            expected,
+            attribution,
+            source: SourceUpdate::Explicit(source),
+        },
+    )
 }
 
 pub(crate) fn write_result_for(
     path: &Path,
     run_id: Option<Uuid>,
     id: &str,
-    status: ResultStatus,
-    details: Option<serde_json::Value>,
-    expected: Option<u64>,
-    attribution: Option<crate::local_identity::Attribution>,
+    update: ResultUpdate,
 ) -> Result<portable::ResultRecord, Error> {
     let store = Store::open(path, false)?;
     let mut run = store
@@ -316,7 +336,7 @@ pub(crate) fn write_result_for(
     if run_id.is_some_and(|id| id != run.manifest.id) {
         return Err(error("run_not_found", "Run directory was replaced"));
     }
-    let result = run.write_result_attributed(id, status, details, expected, attribution)?;
+    let result = run.update_result(id, update)?;
     store.publish(&run)?;
     Ok(result)
 }

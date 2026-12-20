@@ -1,3 +1,5 @@
+#![cfg(feature = "shared-service")]
+
 use std::process::Command;
 
 fn serve(database: Option<&str>, listen: Option<&str>) -> std::process::Output {

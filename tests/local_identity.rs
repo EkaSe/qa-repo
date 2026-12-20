@@ -170,7 +170,15 @@ fn local_writes_snapshot_identity_require_configuration_and_preserve_conflicts_c
     let missing = cli(
         &config,
         &[
-            "local", "result", "record", run_path, "1", "--status", "passed",
+            "local",
+            "result",
+            "record",
+            run_path,
+            "1",
+            "--status",
+            "passed",
+            "--execution-source",
+            "manual",
         ],
     );
     assert_eq!(missing.status.code(), Some(2));
@@ -189,17 +197,42 @@ fn local_writes_snapshot_identity_require_configuration_and_preserve_conflicts_c
             "json",
         ],
     ));
+    for (flags, error) in [
+        (&[][..], "Missing required --execution-source"),
+        (
+            &["--execution-source", "unknown"][..],
+            "Execution source must be",
+        ),
+    ] {
+        let mut args = vec![
+            "local", "result", "record", run_path, "1", "--status", "passed",
+        ];
+        args.extend_from_slice(flags);
+        let rejected = cli(&config, &args);
+        assert_eq!(rejected.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains(error));
+        assert_eq!(directory::read(&run).unwrap(), before);
+    }
     let first = ok(cli(
         &config,
         &[
-            "local", "result", "record", run_path, "1", "--status", "passed",
+            "local",
+            "result",
+            "record",
+            run_path,
+            "1",
+            "--status",
+            "passed",
+            "--execution-source",
+            "manual",
         ],
     ));
     assert_eq!(first["attribution"]["writer"]["name"], "Alice");
     assert_eq!(first["attribution"]["source"], "self_declared");
     assert_eq!(first["execution_version"], "unknown");
     let saved = directory::read(&run).unwrap();
-    assert_eq!(saved.manifest.format_version, 2);
+    assert_eq!(first["execution_source"], "manual");
+    assert_eq!(saved.manifest.format_version, 6);
     ok(cli(
         &config,
         &[
@@ -219,9 +252,30 @@ fn local_writes_snapshot_identity_require_configuration_and_preserve_conflicts_c
             "7",
             "--status",
             "failed",
+            "--execution-source",
+            "agent",
         ],
     );
     assert_eq!(failed.status.code(), Some(2));
+    assert_eq!(directory::read(&run).unwrap(), saved);
+    let undeclared = cli(
+        &config,
+        &[
+            "local",
+            "result",
+            "overwrite",
+            run_path,
+            "1",
+            "--expected-revision",
+            "1",
+            "--status",
+            "passed",
+        ],
+    );
+    assert_eq!(undeclared.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&undeclared.stderr).contains("Missing required --execution-source")
+    );
     assert_eq!(directory::read(&run).unwrap(), saved);
     let second = ok(cli(
         &config,
@@ -239,6 +293,7 @@ fn local_writes_snapshot_identity_require_configuration_and_preserve_conflicts_c
     ));
     assert_eq!(second["attribution"]["writer"]["kind"], "agent");
     assert_eq!(second["revision"], 2);
+    assert!(second.get("execution_source").is_none());
     let export = root.path().join("export");
     assert!(
         cli(
@@ -273,7 +328,9 @@ fn local_writes_snapshot_identity_require_configuration_and_preserve_conflicts_c
                 "--expected-revision",
                 "2",
                 "--status",
-                "passed"
+                "passed",
+                "--execution-source",
+                "agent"
             ]
         )
         .status

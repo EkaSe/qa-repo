@@ -1,7 +1,7 @@
 //! Standalone CLI: direct directory/core calls, no HTTP or database runtime.
 use qar::{
     ResultStatus, directory,
-    portable::{Bundle, ResultRecord},
+    portable::{Bundle, ExecutionSource, ResultRecord},
 };
 use std::{
     collections::BTreeMap,
@@ -22,6 +22,7 @@ const HELP: &str = "Standalone commands:
   qar local run close DIR
   qar local run export DIR --out DIR [--confirm-replace DESTINATION_FINGERPRINT]
 All commands accept --format human|json. Keep run directories outside the managed catalog.
+Outcome writes require --execution-source manual|agent|automation. Omit it for not_run.
 Creation resolves and validates a committed local source; it never fetches or falls back.
 Local run serve starts a loopback HTTP viewer; other commands need no HTTP service.
 No PostgreSQL, Git index/ref/source writes, ID allocation, or automatic merging.";
@@ -55,6 +56,9 @@ fn output(bundle: &Bundle, json: bool, documents: bool) -> Result<String, String
         ));
         if let Some(details) = &result.details {
             text.push_str(&format!("  Details: {details}\n"));
+        }
+        if let Some(source) = result.execution_source {
+            text.push_str(&format!("  Execution source: {}\n", source.as_str()));
         }
     }
     if documents {
@@ -100,6 +104,7 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
                     | "--revision"
                     | "--out"
                     | "--status"
+                    | "--execution-source"
                     | "--details-file"
                     | "--expected-revision"
                     | "--confirm-replace"
@@ -204,6 +209,19 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
             let status = required(&mut options, "--status")?;
             let status: ResultStatus = serde_json::from_value(serde_json::Value::String(status))
                 .map_err(|_| "Status must be passed, failed, skipped, blocked, or not_run")?;
+            let source = match (status, options.remove("--execution-source")) {
+                (ResultStatus::NotRun, None) => None,
+                (ResultStatus::NotRun, Some(_)) => {
+                    return Err("--execution-source does not apply to not_run".into());
+                }
+                (_, None) => return Err("Missing required --execution-source".into()),
+                (_, Some("manual")) => Some(ExecutionSource::Manual),
+                (_, Some("agent")) => Some(ExecutionSource::Agent),
+                (_, Some("automation")) => Some(ExecutionSource::Automation),
+                (_, Some(_)) => {
+                    return Err("Execution source must be manual, agent, or automation".into());
+                }
+            };
             let expected = if *operation == "overwrite" {
                 let value = required(&mut options, "--expected-revision")?
                     .parse::<u64>()
@@ -226,13 +244,14 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
                 .transpose()?;
             no_options(&options)?;
             result_output(
-                &directory::write_result_attributed(
+                &directory::write_result_with_source(
                     Path::new(dir),
                     id,
                     status,
                     details,
                     expected,
                     Some(qar::local_identity::for_write().map_err(|cause| cause.to_string())?),
+                    source,
                 )
                 .map_err(|cause| cause.to_string())?,
             )

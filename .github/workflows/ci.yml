@@ -37,6 +37,21 @@ jobs:
       - name: Demonstrate in-memory runs
         run: cargo +stable run --locked --example run_model
 
+  standalone:
+    name: Standalone (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable test --locked --no-default-features
+      - run: cargo +stable build-local
+
   quality:
     runs-on: ubuntu-latest
     steps:
