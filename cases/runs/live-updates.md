@@ -1,6 +1,6 @@
 # Live run updates
 
-Use an open run containing at least two Markdown files and a configured executor identity. Open the same run URL in two browser windows. Repeat with a standalone directory and with the localhost PostgreSQL service. The [CLI reference](../../docs/cli.md#interactive-viewer) owns the transport contract; use browser network tools when checking payload scope.
+Use an open run containing at least two Markdown files and a configured executor identity. Open the same run URL in two browser windows. The [CLI reference](../../docs/cli.md#interactive-viewer) owns the transport contract; use browser network tools when checking payload scope.
 
 ## Concurrent execution
 
@@ -15,6 +15,6 @@ Use an open run containing at least two Markdown files and a configured executor
 - [ ] Disconnect and reconnect the viewer, then confirm it reads current state for only the active file.
   - [ ] Confirm result writes are not replayed and Markdown is not reloaded.
 - [ ] Close the run through the CLI and confirm both viewers disable writes while retaining any draft text.
-- [ ] Stop the helper/service with viewers connected and confirm shutdown completes.
+- [ ] Stop the helper with viewers connected and confirm shutdown completes.
 
-Direct archive editing and replacing a local directory during execution are outside the supported writer contract. After restarting the helper/service, reload its workspace to receive the new request token. Offline HTML exports remain static snapshots.
+Direct archive editing and replacing a local directory during execution are outside the supported writer contract. After restarting the helper, reload its workspace to receive the new request token. Offline HTML exports remain static snapshots.

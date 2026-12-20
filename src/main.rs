@@ -33,15 +33,6 @@ Local checks do not establish publication or reserved ID history validity.
 Publish mode requires IDs; draft mode permits placeholders.
 Use --help for this message.";
 
-#[cfg(feature = "shared-service")]
-const EDITION_HELP: &str =
-    "\nShared service commands: serve, project, run, result, admin, config credential.
-Online ID allocation: qar fix --online --project UUID [--service URL].
-Serve uses DATABASE_URL and QAR_LISTEN_ADDR. QAR_GIT_CACHE_DIR sets the remote cache root.\n";
-
-#[cfg(not(feature = "shared-service"))]
-const EDITION_HELP: &str = "\nLocal-only build. ID allocation defaults to offline.\n";
-
 struct Options {
     root: PathBuf,
     managed: Option<PathBuf>,
@@ -55,16 +46,6 @@ struct Options {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    #[cfg(feature = "shared-service")]
-    if args.first().is_some_and(|s| s == "admin")
-        || (args.first().is_some_and(|s| s == "config")
-            && args.get(1).is_some_and(|s| s == "credential"))
-    {
-        return match cli::admin::run(&args) {
-            Ok(output) => emit(output.as_bytes(), false, 0),
-            Err(error) => emit(format!("error: {error}\n").as_bytes(), true, 2),
-        };
-    }
     if args.first().is_some_and(|s| s == "fix") {
         return match cli::fix::run(&args) {
             Ok(output) => emit(output.as_bytes(), false, 0),
@@ -83,49 +64,11 @@ fn main() -> ExitCode {
             Err(error) => emit(format!("error: {error}\n").as_bytes(), true, 2),
         };
     }
-    #[cfg(feature = "shared-service")]
-    if args
-        .first()
-        .is_some_and(|arg| arg == "project" || arg == "run" || arg == "result")
-    {
-        return match cli::service_client::run(&args) {
-            Ok(output) => emit(output.as_bytes(), false, 0),
-            Err(error) => emit(format!("error: {error}\n").as_bytes(), true, 2),
-        };
-    }
-    #[cfg(feature = "shared-service")]
-    if args.first().is_some_and(|command| command == "serve")
-        && args.get(1).is_none_or(|arg| arg != "--help")
-    {
-        if args.len() != 1 {
-            return emit(b"error [usage_error]: serve takes no arguments; configure DATABASE_URL and QAR_LISTEN_ADDR in the environment", true, 2);
-        }
-        return match qar::service::run_from_env() {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => emit(
-                format!("error [{}]: {error}\n", error.code()).as_bytes(),
-                true,
-                2,
-            ),
-        };
-    }
-    #[cfg(not(feature = "shared-service"))]
-    if args.first().is_some_and(|arg| {
-        matches!(
-            arg.to_str(),
-            Some("serve" | "project" | "run" | "result" | "admin")
-        )
-    }) || (args.first().is_some_and(|arg| arg == "config")
-        && args.get(1).is_some_and(|arg| arg == "credential"))
-    {
-        return emit(b"error: This command requires the shared-service build. See qar --help for local commands.\n", true, 2);
-    }
     if args.as_slice() == [OsString::from("--help")]
         || args.as_slice() == [OsString::from("validate"), OsString::from("--help")]
         || args.as_slice() == [OsString::from("init"), OsString::from("--help")]
-        || args.as_slice() == [OsString::from("serve"), OsString::from("--help")]
     {
-        return emit(format!("{HELP}\n{EDITION_HELP}").as_bytes(), false, 0);
+        return emit(HELP.as_bytes(), false, 0);
     }
     // Usage errors also honor an explicitly requested JSON output format.
     let json_requested = args
@@ -174,8 +117,7 @@ fn main() -> ExitCode {
             Ok(result) => {
                 initialization = Some(json!({"configured":true, "created":result.created,
                     "repository_root": result.root.to_string_lossy(),
-                    "managed_directory": display_path(result.config.managed_directory()),
-                    "connected":false, "accepted_catalog":false}));
+                    "managed_directory": display_path(result.config.managed_directory())}));
                 options.root = result.root;
                 options.managed = Some(result.config.managed_directory().to_owned());
             }
@@ -459,9 +401,16 @@ fn human_report(report: &Value) -> String {
     let mut output = String::new();
     if report["command"] == "init" {
         let init = &report["initialization"];
-        output.push_str(&format!("Repository {}: {}\nManaged directory: {}\nConfigured locally; no service connection or accepted catalog was established.\n",
-            if init["created"] == true { "initialized" } else { "already initialized" },
-            init["repository_root"].as_str().unwrap(), init["managed_directory"].as_str().unwrap()));
+        output.push_str(&format!(
+            "Repository {}: {}\nManaged directory: {}\n",
+            if init["created"] == true {
+                "initialized"
+            } else {
+                "already initialized"
+            },
+            init["repository_root"].as_str().unwrap(),
+            init["managed_directory"].as_str().unwrap()
+        ));
     }
     if report["validation_context"]["source"] == "git_commit" {
         output.push_str(&format!(

@@ -1,44 +1,10 @@
-//! Bounded wake-up hints. Database/directory state remains authoritative.
-#[cfg(feature = "shared-service")]
-use serde::{Deserialize, Serialize};
+//! Bounded wake-up hints. Run directory state remains authoritative.
 use sha2::{Digest, Sha256};
-#[cfg(feature = "shared-service")]
-use sqlx::{
-    PgPool, Postgres, Transaction,
-    postgres::{PgListener, PgPoolOptions},
-};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::{Semaphore, broadcast, watch};
-use uuid::Uuid;
-
-#[cfg(feature = "shared-service")]
-const CHANNEL: &str = "qar_run_changed";
-
-#[derive(Clone, Copy, Debug)]
-#[cfg_attr(feature = "shared-service", derive(Serialize, Deserialize))]
-pub(crate) struct Changed {
-    pub project: Uuid,
-    pub run: Uuid,
-}
-
-#[cfg(feature = "shared-service")]
-pub(crate) async fn notify(
-    tx: &mut Transaction<'_, Postgres>,
-    project: Uuid,
-    run: Uuid,
-) -> Result<(), sqlx::Error> {
-    // PostgreSQL delivers this only on commit, never after rollback.
-    let payload = serde_json::to_string(&Changed { project, run }).expect("UUID serialization");
-    sqlx::query("SELECT pg_notify($1,$2)")
-        .bind(CHANNEL)
-        .bind(payload)
-        .execute(&mut **tx)
-        .await?;
-    Ok(())
-}
 
 struct Inner {
-    sender: broadcast::Sender<Option<Changed>>,
+    sender: broadcast::Sender<()>,
     stop: watch::Sender<bool>,
     task: tokio::task::AbortHandle,
     slots: Arc<Semaphore>,
@@ -52,7 +18,7 @@ impl Drop for Inner {
 pub(crate) struct Feed(Arc<Inner>);
 
 impl Feed {
-    fn spawn<F>(work: impl FnOnce(broadcast::Sender<Option<Changed>>) -> F + Send + 'static) -> Self
+    fn spawn<F>(work: impl FnOnce(broadcast::Sender<()>) -> F + Send + 'static) -> Self
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
@@ -68,44 +34,6 @@ impl Feed {
             task: task.abort_handle(),
             slots: Arc::new(Semaphore::new(64)),
         }))
-    }
-    #[cfg(feature = "shared-service")]
-    pub fn postgres(pool: &PgPool) -> Self {
-        let options = (*pool.connect_options()).clone();
-        Self::spawn(move |sender| {
-            Box::pin(async move {
-                // One separate connection, leaving the ordinary request pool available.
-                let pool = PgPoolOptions::new()
-                    .max_connections(1)
-                    .max_lifetime(None)
-                    .idle_timeout(None)
-                    .connect_lazy_with(options);
-                loop {
-                    if let Ok(mut listener) = PgListener::connect_with(&pool).await
-                        && listener.listen(CHANNEL).await.is_ok()
-                    {
-                        let _ = sender.send(None); // Listener startup/recovery may have missed writes.
-                        loop {
-                            match listener.try_recv().await {
-                                Ok(Some(message)) => {
-                                    if let Ok(changed) =
-                                        serde_json::from_str::<Changed>(message.payload())
-                                    {
-                                        let _ = sender.send(Some(changed));
-                                    }
-                                }
-                                Ok(None) => {
-                                    let _ = sender.send(None);
-                                } // Reconnected and subscribed again.
-                                Err(_) => break,
-                            }
-                        }
-                    }
-                    let _ = sender.send(None);
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                }
-            })
-        })
     }
     pub fn directory(path: PathBuf) -> Self {
         Self::spawn(move |sender| {
@@ -137,19 +65,19 @@ impl Feed {
                     match current {
                         Ok(Ok(hash)) => {
                             if previous.as_ref() != Some(&hash) {
-                                let _ = sender.send(None);
+                                let _ = sender.send(());
                                 previous = Some(hash);
                             }
                         }
                         _ => {
-                            let _ = sender.send(None);
+                            let _ = sender.send(());
                         }
                     }
                 }
             })
         })
     }
-    pub fn subscribe(&self) -> broadcast::Receiver<Option<Changed>> {
+    pub fn subscribe(&self) -> broadcast::Receiver<()> {
         self.0.sender.subscribe()
     }
     pub fn stopping(&self) -> watch::Receiver<bool> {
@@ -177,8 +105,7 @@ mod tests {
             tokio::time::timeout(Duration::from_secs(2), events.recv())
                 .await
                 .unwrap()
-                .unwrap()
-                .is_none()
+                .is_ok()
         );
         feed.shutdown();
     }

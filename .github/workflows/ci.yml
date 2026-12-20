@@ -24,6 +24,8 @@ jobs:
         run: rustup toolchain install stable --profile minimal
       - name: Test
         run: cargo +stable test --locked -- --nocapture
+      - name: Build standalone release
+        run: cargo +stable build-local
       - name: Validate qar catalog
         run: cargo +stable run --locked -- validate --managed-dir cases
       - name: Check repository initialization
@@ -37,21 +39,6 @@ jobs:
       - name: Demonstrate in-memory runs
         run: cargo +stable run --locked --example run_model
 
-  standalone:
-    name: Standalone (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal
-      - run: cargo +stable test --locked --no-default-features
-      - run: cargo +stable build-local
-
   quality:
     runs-on: ubuntu-latest
     steps:
@@ -61,7 +48,7 @@ jobs:
       - name: Install formatting and lint tools
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - run: cargo +stable fmt --check
-      - run: cargo +stable clippy --locked --all-targets --all-features -- -D warnings
+      - run: cargo +stable clippy --locked --all-targets -- -D warnings
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
@@ -71,31 +58,3 @@ jobs:
           node tests/viewer_ui.cjs
           node tests/viewer_live_ui.cjs
           node tests/viewer_live_shell.cjs
-
-  postgres:
-    name: PostgreSQL integration
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:18
-        env:
-          POSTGRES_USER: qar_test
-          POSTGRES_PASSWORD: qar_ci_only
-          POSTGRES_DB: qar_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U qar_test -d qar_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      QAR_TEST_DATABASE_URL: postgres://qar_test:qar_ci_only@127.0.0.1:5432/qar_test
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: Install stable Rust
-        run: rustup toolchain install stable --profile minimal
-      - name: Test local runs, snapshot isolation, migrations, and shutdown
-        run: cargo +stable test --locked --features postgres-tests --test postgres -- --nocapture

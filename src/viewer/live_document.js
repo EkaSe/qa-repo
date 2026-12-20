@@ -32,7 +32,7 @@ function enable(editor) {
   editor.row.dataset.status = notRun ? 'not-run' : editor.draftStatus;
   editor.status.value = notRun ? '' : editor.draftStatus;
   const author = editor.saved?.attribution;
-  const authorSource = author?.source === 'service_authenticated' ? 'service actor attribution' : author?.source === 'imported' ? 'imported claim' : 'self-declared';
+  const authorSource = author?.source === 'self_declared' ? 'self-declared' : 'archived attribution';
   const attribution = author ? `Last updated by ${author.writer.name} <${author.writer.email}> · ${author.writer.kind} · ${author.updated_at} · ${authorSource}` : 'Author unknown';
   const execution = editor.saved?.execution_source;
   const source = execution ? `\nExecution source: ${execution}` : '';

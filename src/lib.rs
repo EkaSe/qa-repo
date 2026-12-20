@@ -8,8 +8,6 @@ use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 pub mod allocation;
 mod catalog;
 mod config;
-#[cfg(feature = "shared-service")]
-pub mod credentials;
 pub use config::{
     AllocationMode, ConfigError, InitResult, RepositoryConfig, find_repository_root,
     init_repository, read_repository_config,
@@ -23,8 +21,8 @@ pub use catalog::{
 };
 pub use filesystem::{CatalogReadError, CatalogReadErrorKind, read_catalog, read_selected_catalog};
 pub use git::{
-    GitCatalog, GitReadError, GitReadErrorKind, checkout_has_remote, git_worktree_root,
-    read_configured_git_catalog, read_git_catalog,
+    GitCatalog, GitReadError, GitReadErrorKind, git_worktree_root, read_configured_git_catalog,
+    read_git_catalog,
 };
 pub mod directory;
 mod http_error;
@@ -33,17 +31,9 @@ mod live_events;
 pub mod local_identity;
 pub mod local_workflow;
 pub mod portable;
-#[cfg(feature = "shared-service")]
-pub mod remote_git;
 mod result_policy;
 mod runs;
-#[cfg(feature = "shared-service")]
-pub mod service;
 mod shutdown;
-// Preserve the original public module paths for callers while grouping their
-// implementations under the service boundary.
-#[cfg(feature = "shared-service")]
-pub use service::{catalogs as local_runs, imports as run_import, results as persistent_results};
 pub mod viewer;
 pub use editing::{AssignId, EditError, assign_ids};
 pub use identity::{

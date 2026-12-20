@@ -25,7 +25,7 @@ All commands accept --format human|json. Keep run directories outside the manage
 Outcome writes require --execution-source manual|agent|automation. Omit it for not_run.
 Creation resolves and validates a committed local source; it never fetches or falls back.
 Local run serve starts a loopback HTTP viewer; other commands need no HTTP service.
-No PostgreSQL, Git index/ref/source writes, ID allocation, or automatic merging.";
+Run commands leave Git and source files unchanged.";
 
 fn output(bundle: &Bundle, json: bool, documents: bool) -> Result<String, String> {
     if json {

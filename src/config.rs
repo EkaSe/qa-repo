@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{CatalogReadError, CatalogReadErrorKind, filesystem::inspect, git_worktree_root};
 
-/// Shared, versioned repository settings. Never contains service/machine identity.
+/// Versioned settings for the repository.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RepositoryConfig {
@@ -31,8 +31,8 @@ struct LocalSettings {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AllocationMode {
-    #[default]
     Online,
+    #[default]
     Offline,
 }
 
@@ -81,11 +81,7 @@ impl RepositoryConfig {
         Ok(Self {
             version: 1,
             managed_directory: path.to_string(),
-            allocation_mode: if cfg!(feature = "shared-service") {
-                None
-            } else {
-                Some(AllocationMode::Offline)
-            },
+            allocation_mode: None,
             local: None,
         })
     }
@@ -103,12 +99,7 @@ impl RepositoryConfig {
         self.version
     }
     pub fn allocation_mode(&self) -> AllocationMode {
-        self.allocation_mode
-            .unwrap_or(if cfg!(feature = "shared-service") {
-                AllocationMode::Online
-            } else {
-                AllocationMode::Offline
-            })
+        self.allocation_mode.unwrap_or_default()
     }
 }
 

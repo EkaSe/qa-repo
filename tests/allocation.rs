@@ -1,5 +1,3 @@
-#[cfg(feature = "shared-service")]
-use qar::RepositoryConfig;
 use qar::{AllocationMode, allocation::FixSession};
 use std::{fs, path::Path, process::Command};
 use tempfile::{TempDir, tempdir};
@@ -44,98 +42,6 @@ fn counter(root: &Path) -> String {
     let value: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join(".git/qar-allocation.json")).unwrap()).unwrap();
     value["last_id"].as_str().unwrap().into()
-}
-
-#[cfg(feature = "shared-service")]
-#[tokio::test]
-async fn online_fix_checks_remote_and_sends_url_without_checkout_path() {
-    use axum::{
-        Json, Router,
-        routing::{get, post},
-    };
-    use serde_json::{Value, json};
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
-    let repo = repository();
-    fs::write(
-        repo.path().join("cases/a.md"),
-        "- [ ] New <!-- test -->\r\n",
-    )
-    .unwrap();
-    let url = "https://example.invalid/team/repo.git";
-    git(repo.path(), &["remote", "add", "upstream", url]);
-    let id = uuid::Uuid::new_v4();
-    let requests = Arc::new(AtomicUsize::new(0));
-    let writes = requests.clone();
-    let app = Router::new()
-        .route(
-            &format!("/api/projects/{id}"),
-            get(|| async {
-                Json(json!({"project":{"repository_url":"https://example.invalid/team/repo.git"}}))
-            }),
-        )
-        .route(
-            &format!("/api/projects/{id}/ids/allocate"),
-            post(move |Json(body): Json<Value>| async move {
-                assert_eq!(
-                    body,
-                    json!({"repository_url":url,"minimum_exclusive":"0","count":1})
-                );
-                writes.fetch_add(1, Ordering::SeqCst);
-                Json(json!({"first":"101","last":"101","count":1}))
-            }),
-        );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let invoke = |root: std::path::PathBuf, base: String| {
-        tokio::task::spawn_blocking(move || {
-            Command::new(env!("CARGO_BIN_EXE_qar"))
-                .args([
-                    "fix",
-                    "--online",
-                    "--project",
-                    &id.to_string(),
-                    "--service",
-                    &base,
-                    "--repo-root",
-                ])
-                .arg(root)
-                .output()
-                .unwrap()
-        })
-    };
-    let output = invoke(repo.path().to_owned(), base.clone()).await.unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(
-        fs::read_to_string(repo.path().join("cases/a.md")).unwrap(),
-        "- [ ] New <!-- test id=101 -->\r\n"
-    );
-    fs::write(repo.path().join("cases/a.md"), "- [ ] Another\n").unwrap();
-    git(
-        repo.path(),
-        &[
-            "remote",
-            "set-url",
-            "upstream",
-            "https://example.invalid/fork.git",
-        ],
-    );
-    let output = invoke(repo.path().to_owned(), base).await.unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("exactly matches"));
-    assert_eq!(requests.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        fs::read_to_string(repo.path().join("cases/a.md")).unwrap(),
-        "- [ ] Another\n"
-    );
-    server.abort();
 }
 
 #[test]
@@ -323,57 +229,6 @@ fn corrupt_counter_is_rejected_without_source_edits() {
     );
 }
 
-#[cfg(feature = "shared-service")]
-#[test]
-fn repository_mode_defaults_online_and_cli_overrides_offline_configuration() {
-    assert_eq!(
-        RepositoryConfig::parse("version=1\nmanaged_directory='cases'")
-            .unwrap()
-            .allocation_mode(),
-        AllocationMode::Online
-    );
-    for invalid in ["'automatic'", "true", "3"] {
-        assert!(
-            RepositoryConfig::parse(&format!(
-                "version=1\nmanaged_directory='cases'\nallocation_mode={invalid}"
-            ))
-            .is_err()
-        );
-    }
-    let repo = repository();
-    let root = repo.path();
-    fs::write(root.join("cases/a.md"), "- [ ] A\n").unwrap();
-    let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_qar"))
-            .current_dir(root)
-            .arg("fix")
-            .args(args)
-            .output()
-            .unwrap()
-    };
-    let online = run(&[]);
-    assert!(!online.status.success());
-    assert!(String::from_utf8_lossy(&online.stderr).contains("requires --project"));
-    assert!(run(&["--offline"]).status.success());
-    fs::write(
-        root.join("qar.toml"),
-        "version=1\nmanaged_directory='cases'\nallocation_mode='offline'\n",
-    )
-    .unwrap();
-    fs::write(root.join("cases/a.md"), "- [ ] B\n").unwrap();
-    assert!(!run(&["--online"]).status.success());
-    assert!(!run(&["--offline", "--online"]).status.success());
-    let offline = run(&["--format", "json"]);
-    assert!(
-        offline.status.success(),
-        "{}",
-        String::from_utf8_lossy(&offline.stderr)
-    );
-    let report: serde_json::Value = serde_json::from_slice(&offline.stdout).unwrap();
-    assert_eq!(report["result"]["mode"], "offline");
-    assert_eq!(report["result"]["allocation"]["first"], "2");
-}
-
 #[cfg(unix)]
 #[test]
 fn replacements_preserve_unix_permissions() {
@@ -389,7 +244,6 @@ fn replacements_preserve_unix_permissions() {
     );
 }
 
-#[cfg(not(feature = "shared-service"))]
 #[test]
 fn standalone_fix_defaults_offline_and_can_override_a_configured_online_mode() {
     let repo = repository();

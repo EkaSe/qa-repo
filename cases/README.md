@@ -2,13 +2,13 @@
 
 This is the managed directory for testing qar against its own repository. Root `qar.toml` configures it for the CLI; explicit library calls can use `read_catalog(repository_root, Path::new("cases"))`.
 
-Include only implemented behavior; the [roadmap](../docs/roadmap.md) owns feature status. Follow the [development walkthrough](../docs/development.md) for local runs/results and opt-in PostgreSQL coverage. Design documents alone are not executable acceptance claims.
+Include only implemented behavior; the [roadmap](../docs/roadmap.md) owns feature status. Follow the [development walkthrough](../docs/development.md) for local runs and results. Design documents alone are not executable acceptance claims.
 
 ## How to use these files
 
 Read each document's setup, input examples, checklist, and expected outcomes together. Outermost checkboxes are cases; nested checkboxes describe execution steps. Checkbox state is not a recorded execution result, so leave cases unchecked when recording a result elsewhere.
 
-The initial 46 cases received IDs 1–46 in an explicitly approved, one-time local pilot bootstrap. Preserve those identities. New cases can remain unassigned while drafting; use explicit `qar fix` to allocate before publication. Follow the [allocation walkthrough](../docs/development.md#assigning-case-ids); online/offline counters are independent.
+The initial 46 cases received IDs 1–46 in an explicitly approved, one-time local pilot bootstrap. Preserve identities on active cases. Historical cases 42–46 live on the shared-execution branch. New cases can remain unassigned while drafting; use explicit `qar fix` to allocate before publication. Follow the [allocation walkthrough](../docs/development.md#assigning-case-ids); clone counters are independent.
 
 Run the existing automated checks from the repository root in PowerShell:
 
@@ -33,7 +33,6 @@ Run `cargo run --locked -- validate` or `cargo run --locked -- validate --format
 - [Live run updates](runs/live-updates.md)
 - [Validation CLI](cli/validation.md)
 - [Initialization and configuration](cli/initialization.md)
-- [Local service foundation](service/foundation.md)
 
 These documents intentionally mix prose, ordinary lists, inline code, comments, fenced examples, and real checklists. Fenced examples are inputs to individual checks, not additional catalog cases. This README contains no actual test checkboxes.
 

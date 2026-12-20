@@ -1,4 +1,4 @@
-//! Pure transition checks shared by in-memory, PostgreSQL, and directory runs.
+//! Pure transition checks shared by in-memory and directory runs.
 use crate::{RunError, RunState};
 
 pub(crate) fn writable(state: RunState, member: bool, id: &str) -> Result<(), RunError> {

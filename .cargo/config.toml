@@ -1,2 +1,2 @@
 [alias]
-build-local = ["build", "--locked", "--release", "--no-default-features", "--bin", "qar", "--target-dir", "target/standalone"]
+build-local = ["build", "--locked", "--release", "--bin", "qar", "--target-dir", "target/standalone"]

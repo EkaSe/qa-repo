@@ -1,4 +1,4 @@
-//! Portable v1 run data. No PostgreSQL row IDs or machine paths belong here.
+//! Versioned run manifests and exact Markdown snapshots.
 use crate::{
     AcceptedCatalog, GitCatalog, ResultStatus, RunError, RunState,
     catalog::{SourceDocument, parse_catalog},

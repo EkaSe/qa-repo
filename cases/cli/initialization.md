@@ -1,6 +1,6 @@
 # Offline repository initialization
 
-Use a temporary Git checkout; never modify this live repository to manufacture invalid config. Build qar first, then invoke its binary from the temporary checkout. See [CLI configuration](../../docs/cli.md#initialization-and-configuration). These checks need no service, remote, or permanent case-ID assignment.
+Use a temporary Git checkout; never modify this live repository to manufacture invalid config. Build qar first, then invoke its binary from the temporary checkout. See [CLI configuration](../../docs/cli.md#initialization-and-configuration). These checks use the temporary checkout only.
 
 - [ ] Initialize from a nested directory without rewriting existing cases <!-- test id=10 -->
   - [ ] Prepare a checklist with prose and CRLF source under the checkout's `cases/`
@@ -17,5 +17,5 @@ Use a temporary Git checkout; never modify this live repository to manufacture i
 
 - [ ] Distinguish local setup from publication readiness <!-- test id=12 -->
   - [ ] Initialize a checkout with unassigned cases and verify draft validation succeeds without adding IDs
-  - [ ] Verify setup does not connect a service or create a run
+  - [ ] Verify setup creates configuration without creating a run
   - [ ] Introduce invalid metadata in the temporary catalog and verify diagnostics while config remains in place

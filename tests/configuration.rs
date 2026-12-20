@@ -131,8 +131,6 @@ fn initializes_from_nested_directory_without_rewriting_checklists_or_git_state()
     assert_eq!(result["command"], "init");
     assert_eq!(result["initialization"]["configured"], true);
     assert_eq!(result["initialization"]["created"], true);
-    assert_eq!(result["initialization"]["connected"], false);
-    assert_eq!(result["initialization"]["accepted_catalog"], false);
     assert_eq!(result["summary"]["unassigned_cases"], 1);
     assert_eq!(
         fs::read_to_string(root.path().join("cases/a.md")).unwrap(),

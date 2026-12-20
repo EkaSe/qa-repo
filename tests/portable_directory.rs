@@ -314,7 +314,6 @@ fn cli(args: &[&str]) -> Output {
         .args(args)
         .env("QAR_CONFIG_FILE", identity_file)
         .env_remove("DATABASE_URL")
-        .env("QAR_SERVICE_URL", "http://127.0.0.1:1")
         .output()
         .unwrap()
 }
