@@ -34,8 +34,8 @@ Publish mode requires IDs; draft mode permits placeholders.
 Use --help for this message.";
 
 #[cfg(feature = "shared-service")]
-const EDITION_HELP: &str =
-    "\nShared service commands: serve, project, run, result, admin, config credential.
+const EDITION_HELP: &str = "\nStart the shared service: qar serve
+Shared CLI commands: project, run, result, admin, config credential.
 Online ID allocation: qar fix --online --project UUID [--service URL].
 Serve uses DATABASE_URL and QAR_LISTEN_ADDR. QAR_GIT_CACHE_DIR sets the remote cache root.\n";
 
