@@ -23,15 +23,14 @@
 - Prefer tests of domain invariants and failure cases; identify what they protect.
 - Preserve Markdown bytes and unrelated content. Never normalize a whole connected document to edit one case.
 - Validate only the configured managed directory. Separate discovery from parsing/global checks; subsets still need unchanged identity context.
-- Serialize SQLite result writes and closure with short transactions. Retain the latest result and require explicit revision-checked overwrite. Legacy directory writes and closure share their run directory lock while that backend remains.
+- Serialize SQLite result writes and closure with short transactions. Retain the latest result and require explicit revision-checked overwrite.
 - Follow the roadmap's current priorities. Preserve future source-editing requirements without implementing distant milestones.
 - Never automatically force-push or rewrite Git history.
 
 ## Environment
 
 - Support native Windows/PowerShell and Linux without mandatory WSL/Docker. Check tool availability; avoid unnecessary infrastructure/background processes.
-- Use bundled SQLite for standalone execution and Serde for CLI and portable data. Axum and Tokio serve the legacy viewer while it remains.
-- The viewer listens on loopback and uses configured identity without login. Preserve legacy attribution when opening archived runs.
+- Use bundled SQLite for standalone execution and Serde for CLI and portable data.
 - Keep local Git reads network-free and reject promisor repositories.
 
 ## Documentation and catalog

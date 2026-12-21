@@ -458,62 +458,6 @@ fn read_managed_tree(
     })
 }
 
-/// Resolve a local source once, retaining only directly selected branch provenance.
-pub(crate) fn resolve_local_source(
-    root: &Path,
-    revision: &str,
-) -> Result<(String, Option<String>), GitReadError> {
-    let git = Git {
-        executable: OsStr::new("git"),
-        root,
-    };
-    if revision.is_empty() || revision.starts_with('-') || revision.contains(['\0', '\n', '\r']) {
-        return Err(error(
-            GitReadErrorKind::InvalidRevision,
-            "Expected a nonempty Git revision, not an option",
-        ));
-    }
-    check_local_objects(&git)?;
-    let symbolic = git.run(
-        &["rev-parse", "--symbolic-full-name", revision],
-        GitReadErrorKind::InvalidRevision,
-    )?;
-    let name = std::str::from_utf8(&symbolic)
-        .map_err(|_| invalid_output())?
-        .trim();
-    let branch = name
-        .strip_prefix("refs/heads/")
-        .filter(|name| crate::config::valid_branch(name))
-        .map(str::to_owned);
-    // No mutable-ref operations follow pinning: branch movement cannot invalidate this source.
-    let commit = resolve_commit(&git, revision)?;
-    Ok((commit, branch))
-}
-
-pub(crate) fn changed_source_paths(
-    root: &Path,
-    paths: &[&str],
-) -> Result<Vec<String>, GitReadError> {
-    let git = Git {
-        executable: OsStr::new("git"),
-        root,
-    };
-    let mut args = vec![
-        "status",
-        "--porcelain=v1",
-        "-z",
-        "--untracked-files=all",
-        "--",
-    ];
-    args.extend_from_slice(paths);
-    let bytes = git.run(&args, GitReadErrorKind::CommandFailed)?;
-    Ok(bytes
-        .split(|b| *b == 0)
-        .filter(|record| !record.is_empty())
-        .map(|record| String::from_utf8_lossy(record).into_owned())
-        .collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

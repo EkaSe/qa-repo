@@ -53,11 +53,11 @@ qar run list --state open
 qar run cases RUN --status not_run
 qar result record RUN CASE_ID --status passed --execution-source manual
 qar run close RUN
+qar run export RUN --out smoke.json
 ```
 
 Replace `RUN` and `CASE_ID` with values returned by the commands. Use `qar init`, `qar validate`, and `qar fix` to prepare a new checkout before creating a run. Saved uncommitted Markdown participates. SQLite stores membership and results locally under `.qar/`. The [CLI reference](cli.md#standalone-execution) covers overwrite, comments and resets.
 
-For tests of the legacy browser code while it remains in the repository, use `cargo run --locked --example viewer_demo -- --serve`. Press Ctrl+C to stop the loopback helper. The SQLite execution workflow starts no helper.
 
 
 ## Repository conventions

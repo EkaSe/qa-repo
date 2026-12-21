@@ -1,4 +1,4 @@
-//! Pure transition checks shared by in-memory and directory runs.
+//! Revision and membership checks for execution updates.
 use crate::{RunError, RunState};
 
 pub(crate) fn writable(state: RunState, member: bool, id: &str) -> Result<(), RunError> {
@@ -27,5 +27,19 @@ pub(crate) fn next_revision(
             .checked_add(1)
             .filter(|value| *value <= ceiling)
             .ok_or(RunError::RevisionExhausted),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maximum_stored_revision_cannot_be_incremented() {
+        let max = i64::MAX as u64;
+        assert_eq!(
+            next_revision(Some(max), Some(max), max),
+            Err(RunError::RevisionExhausted),
+        );
     }
 }

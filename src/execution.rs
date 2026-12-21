@@ -1,8 +1,8 @@
 //! Metadata-only standalone execution. Markdown is read only when creating membership.
 use crate::{
-    Catalog, Identity, ResultStatus, RunError, RunState, ValidationMode,
-    local_identity::Attribution,
-    portable::{Error, ExecutionSource, error, now},
+    Catalog, ExecutionSource, Identity, ResultStatus, RunError, RunState, ValidationMode,
+    error::{Error, error},
+    local_identity::{Attribution, now},
     result_policy,
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::{
     fs,
+    io::{BufWriter, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -187,7 +188,7 @@ fn database_path(root: &Path, create: bool) -> Outcome<Option<PathBuf>> {
             Err(cause) => return Err(io_error(cause)),
         }
     }
-    let parent = crate::directory::directory(&parent, false)?;
+    let parent = crate::storage_fs::checked_directory(&parent)?;
     let path = parent.join("runs.db");
     let exists = regular_file(&path)?;
     for sidecar in ["runs.db-journal", "runs.db-wal", "runs.db-shm"] {
@@ -445,7 +446,17 @@ pub fn cases(
     let mut db = open(root, false)?.ok_or_else(|| unknown_run(id))?;
     let tx = db.transaction().map_err(sql_error)?;
     let summary = summary(&tx, id)?;
-    let mut statement = tx.prepare("
+    Ok((summary, read_cases(&tx, id, case_id, status, file)?))
+}
+
+fn read_cases(
+    db: &Connection,
+    id: Uuid,
+    case_id: Option<&str>,
+    status: Option<ResultStatus>,
+    file: Option<&str>,
+) -> Outcome<Vec<Case>> {
+    let mut statement = db.prepare("
         SELECT m.case_id, label, original_path, status, details, revision, execution_source, attribution
         FROM members m LEFT JOIN results r ON m.run_id = r.run_id AND m.case_id = r.case_id
         WHERE m.run_id = ?1 AND (?2 IS NULL OR m.case_id = ?2)
@@ -475,10 +486,59 @@ pub fn cases(
             },
         )
         .map_err(sql_error)?;
-    Ok((
-        summary,
-        rows.collect::<rusqlite::Result<_>>().map_err(sql_error)?,
-    ))
+    rows.collect::<rusqlite::Result<_>>().map_err(sql_error)
+}
+
+#[derive(Serialize)]
+struct Archive<'a> {
+    format_version: u32,
+    run: &'a RunSummary,
+    cases: &'a [Case],
+}
+
+pub fn export(root: &Path, id: Uuid, destination: &Path) -> Outcome<RunSummary> {
+    let (run, cases) = {
+        let mut db = open(root, false)?.ok_or_else(|| unknown_run(id))?;
+        let tx = db.transaction().map_err(sql_error)?;
+        let run = summary(&tx, id)?;
+        if run.state != RunState::Closed {
+            return Err(error("run_open", "Close the run before exporting it"));
+        }
+        let cases = read_cases(&tx, id, None, None, None)?;
+        (run, cases)
+    };
+    let output_error = |cause: std::io::Error| {
+        let code = if cause.kind() == std::io::ErrorKind::AlreadyExists {
+            "destination_exists"
+        } else {
+            "archive_io"
+        };
+        error(code, format!("{}: {cause}", destination.display()))
+    };
+    let parent = destination
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(output_error)?;
+    {
+        let mut writer = BufWriter::new(temporary.as_file_mut());
+        serde_json::to_writer_pretty(
+            &mut writer,
+            &Archive {
+                format_version: 1,
+                run: &run,
+                cases: &cases,
+            },
+        )
+        .map_err(|cause| error("archive_io", cause.to_string()))?;
+        writer.write_all(b"\n").map_err(output_error)?;
+        writer.flush().map_err(output_error)?;
+    }
+    temporary.as_file().sync_all().map_err(output_error)?;
+    temporary
+        .persist_noclobber(destination)
+        .map_err(|cause| output_error(cause.error))?;
+    Ok(run)
 }
 
 fn run_state(db: &Connection, id: Uuid) -> Outcome<RunState> {

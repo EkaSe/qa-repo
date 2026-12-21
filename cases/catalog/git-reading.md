@@ -8,8 +8,8 @@ Use the [committed sample fixture](../setup.md#prepare-the-shared-fixture) and r
   - [ ] Compare `git diff`, `git diff --cached` and `git rev-parse HEAD` before and after the committed validation. All three are unchanged.
 
 - [ ] Read an older revision after a document is moved <!-- test id=2 -->
-  - [ ] Run `git mv cases/a.md cases/moved.md` and commit. Create two candidate runs using `q local run create --repo-root "$repo" --out "$run" --revision "$base"` and a different output with `--revision HEAD`.
-  - [ ] In each run's `local run show --format json`, check the selected commit and document path. IDs 1 and 2 have identical ranges and document bytes across the move. The older run still shows `a.md`.
+  - [ ] Commit a sample variant with a missing ID in `cases/a.md` and save its hash as `$older`. Move the document to `cases/moved.md` and commit again.
+  - [ ] Run `q validate --revision "$older" --mode publish --format json`, then repeat with `--revision HEAD`. Both report the missing ID at the same byte range with different document paths.
 
 - [ ] Reject unsupported managed entries without loading a partial catalog <!-- test id=3 -->
   - [ ] Commit a symlink entry at `cases/link` without needing OS symlink privileges. Store any fixture blob with `git hash-object -w -- cases/a.md` and substitute its hash for `BLOB` in `git update-index --add --cacheinfo "120000,BLOB,cases/link"`. Commit the staged entry.

@@ -1,7 +1,6 @@
 use qar::{
-    ResultStatus, RunState,
+    Error, ExecutionSource, ResultStatus, RunState,
     execution::{self, Change, CreateError},
-    portable::{Error, ExecutionSource},
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf, process::ExitCode};
@@ -17,6 +16,7 @@ const HELP: &str = "Standalone execution:
   qar result comment RUN ID --expected-revision REV --clear
   qar result reset RUN ID --expected-revision REV
   qar run close RUN
+  qar run export RUN --out FILE.json
 All commands accept --repo-root PATH and --format human|json.
 Creation includes saved working files. Writes require configured identity.";
 
@@ -101,6 +101,7 @@ impl<'a> Options<'a> {
                     | "--execution-source"
                     | "--details-file"
                     | "--comment"
+                    | "--out"
             ) {
                 return Err(usage(format!("Unexpected argument {flag}")));
             }
@@ -251,6 +252,15 @@ fn execute(args: &[OsString]) -> Result<(Value, String), CreateError> {
                 run.closed_at.as_deref().unwrap_or_default()
             );
             Ok((json!(run), message))
+        }
+        ["run", "export", run] => {
+            let destination = options.require("--out")?;
+            options.finish()?;
+            let run = execution::export(&root, id(run)?, std::path::Path::new(destination))?;
+            Ok((
+                json!({"id":run.id,"file":destination}),
+                format!("Exported run {} to {destination}", run.id),
+            ))
         }
         ["run", "list"] => {
             let state = match options.take("--state") {

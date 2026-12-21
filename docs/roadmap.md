@@ -6,7 +6,7 @@
 
 - Markdown checklist parsing, source-preserving ID insertion, offline allocation, and draft/publish validation of working files or Git commits.
 - Working-tree run creation and fixed membership in SQLite. The standalone CLI lists runs, queries cases, records revision-checked outcomes and comments, resets results, and closes runs.
-- Legacy directory runs and interactive local viewer with on-demand documents, live CLI/browser updates, result revisions, attribution, and execution source.
+- Deterministic closed-run JSON export. SQLite is the sole execution backend.
 - Windows/Linux CI, managed self-test catalog, and standalone release build.
 
 The shared-execution implementation and its documentation are preserved on [codex/shared-execution](https://github.com/EkaSe/qa-repo/tree/codex/shared-execution).
@@ -19,15 +19,14 @@ Finish standalone execution before building the extension. The [standalone test 
 
 | Deliverable | Decisions and verification still needed |
 | --- | --- |
-| Closed-run JSON and static report | Versioned metadata-only JSON, deterministic output, and a read-only report |
-| Retire directory execution | Remove legacy commands, interactive browser helper and snapshot writers after the replacement export path is available. Preserve allocation reconciliation. |
+| Static archive report | Read-only view generated from closed JSON |
 | Native VS Code execution | Workspace indexing, unsaved buffers, diagnostics, status controls and concurrent updates |
 | Case history | Archive discovery, conflicting UUIDs, and history lookup |
 | Batch results and housekeeping | Atomic conflicts, unknown IDs, idempotency/retries, retention/GC and admin recovery |
-| Integrations and hardening | Providers, resource measurements and browser compatibility |
+| Integrations and hardening | Providers, resource measurements |
 | Run selection — lowest priority | Files/directories/IDs, combination rules, unknown selectors and membership |
 
-The [target standalone workflow](product.md#local-run-workflow) supersedes the earlier patch and merge plan. The SQLite CLI is implemented. Archives, legacy browser retirement and the extension remain separate increments.
+The [target standalone workflow](product.md#local-run-workflow) supersedes the earlier patch and merge plan. The SQLite CLI and closed JSON are implemented. The native extension, static report, and case history are separate increments.
 
 ## Deferred details
 

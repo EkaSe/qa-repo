@@ -7,10 +7,43 @@ use std::{
 };
 
 use crate::{
-    AllocationMode, Catalog, Identity, ValidationMode, directory,
-    portable::{Error, error},
+    AllocationMode, Catalog, Identity, ValidationMode,
+    error::{Error, error},
+    storage_fs,
 };
 use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyAllocationSeed {
+    version: u32,
+    #[serde(rename = "branch")]
+    _branch: String,
+    commit_id: String,
+}
+
+fn read_legacy_seed(common: &Path) -> Result<Option<LegacyAllocationSeed>, Error> {
+    let path = common.join("qar-local.json");
+    let _held = storage_fs::lock(&common.join("qar-local.lock"))?;
+    if !storage_fs::regular_if_present(&path)? {
+        return Ok(None);
+    }
+    let accepted: LegacyAllocationSeed = serde_json::from_slice(&fs::read(path).map_err(io_error)?)
+        .map_err(|cause| error("invalid_legacy_seed", cause.to_string()))?;
+    if accepted.version != 1
+        || !matches!(accepted.commit_id.len(), 40 | 64)
+        || !accepted
+            .commit_id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(error(
+            "invalid_legacy_seed",
+            "Legacy allocation seed requires version 1 and a full lowercase commit hash",
+        ));
+    }
+    Ok(Some(accepted))
+}
 
 pub const MAX_ALLOCATION: u32 = 100_000;
 
@@ -127,17 +160,18 @@ pub struct FixSession {
     mode: AllocationMode,
     catalog: Catalog,
     count: u32,
-    _lock: directory::LockGuard,
+    _lock: storage_fs::LockGuard,
 }
 
 impl FixSession {
     pub fn open(start: &Path) -> Result<Self, Error> {
-        let root = crate::local_workflow::checkout(start)?;
-        let root = directory::directory(&root, false)?;
+        let root =
+            crate::git_worktree_root(start).map_err(|e| error("git_read_failed", e.to_string()))?;
+        let root = storage_fs::checked_directory(&root)?;
         let common = crate::git::local_repository(&root, "qar-allocation-discovery")
             .map_err(|e| error("git_read_failed", e.to_string()))?;
-        let common = directory::directory(&common, false)?;
-        let held = directory::lock(&common.join("qar-allocation.lock"))?;
+        let common = storage_fs::checked_directory(&common)?;
+        let held = storage_fs::lock(&common.join("qar-allocation.lock"))?;
         crate::read_repository_config(&root)
             .map_err(|e| error("invalid_configuration", e.to_string()))?
             .ok_or_else(|| error("not_initialized", "Run qar init before qar fix"))?;
@@ -252,7 +286,7 @@ impl FixSession {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
             Err(e) => return Err(io_error(e)),
         }
-        if !reconciled && let Some(accepted) = directory::legacy_allocation_seed(&self.root)? {
+        if !reconciled && let Some(accepted) = read_legacy_seed(&self.common)? {
             let mut source =
                 crate::read_configured_git_catalog(&self.root, None, &accepted.commit_id)
                     .map_err(|e| error("git_read_failed", e.to_string()))?;
@@ -273,7 +307,7 @@ impl FixSession {
         };
         let bytes = serde_json::to_vec_pretty(&counter)
             .map_err(|e| error("invalid_counter", e.to_string()))?;
-        directory::atomic_file(&self.common, "qar-allocation.json", &bytes)?;
+        storage_fs::atomic_file(&self.common, "qar-allocation.json", &bytes)?;
         Ok(Some(allocation))
     }
 
@@ -382,7 +416,7 @@ fn replace_source(path: &Path, expected: &[u8], bytes: &[u8]) -> Result<(), Erro
     let parent = path
         .parent()
         .ok_or_else(|| error("unsafe_path", "Missing parent"))?;
-    directory::directory(parent, false)?;
+    storage_fs::checked_directory(parent)?;
     let metadata = regular(path)?;
     if fs::read(path).map_err(io_error)? != expected {
         return Err(changed());
@@ -405,7 +439,7 @@ fn replace_source(path: &Path, expected: &[u8], bytes: &[u8]) -> Result<(), Erro
             .map_err(io_error)?;
         file.sync_all().map_err(io_error)?;
         drop(file);
-        directory::directory(parent, false)?;
+        storage_fs::checked_directory(parent)?;
         regular(path)?;
         if fs::read(path).map_err(io_error)? != expected {
             return Err(changed());

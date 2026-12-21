@@ -24,26 +24,19 @@ pub use git::{
     GitCatalog, GitReadError, GitReadErrorKind, git_worktree_root, read_configured_git_catalog,
     read_git_catalog,
 };
-pub mod directory;
 pub mod execution;
-mod http_error;
 mod identity;
-mod live_events;
 pub mod local_identity;
-pub mod local_workflow;
-pub mod portable;
 mod result_policy;
-mod runs;
-mod shutdown;
-pub mod viewer;
 pub use editing::{AssignId, EditError, assign_ids};
 pub use identity::{
     CaseCandidate, Diagnostic, DiagnosticKind, Identity, ParsedDocument, parse_document,
 };
-pub use runs::{
-    AcceptedCatalog, AcceptedCatalogError, CaseResult, CaseSnapshot, ResultStatus, Run, RunError,
-    RunState,
-};
+mod error;
+mod run_types;
+mod storage_fs;
+pub use error::Error;
+pub use run_types::{ExecutionSource, ResultStatus, RunError, RunState};
 
 /// A Markdown checkbox item. Checkbox state has no execution-result meaning.
 #[derive(Debug, PartialEq, Eq)]

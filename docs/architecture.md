@@ -4,7 +4,7 @@ Rust modular monolith, explicit types/data flow, and shared domain operations ac
 
 ## Code structure and stack
 
-The Rust crate contains Markdown parsing and catalog validation, Git CLI reads, and SQLite execution storage. The qar binary adapts those rules to the CLI. The legacy directory viewer uses Axum and Tokio on loopback with embedded assets. Browser control tests use Node.
+The Rust crate contains Markdown parsing and catalog validation, Git CLI reads, and SQLite execution storage. The qar binary adapts those rules to the CLI.
 
 ## Acquisition, parsing, and validation
 
@@ -30,7 +30,7 @@ No checkout, index/ref mutation, fetch/push, filters, or line-ending conversion 
 
 ## Standalone run design
 
-The execution model separates the working catalog, mutable execution state, and planned portable closed-run records. The [product workflow](product.md#local-run-workflow) defines what users retain.
+The execution model separates the working catalog, mutable execution state, and portable closed-run records. The [product workflow](product.md#local-run-workflow) defines what users retain.
 
 ### Creation and workspace matching
 
@@ -54,52 +54,16 @@ Reuse the domain checks in `result_policy.rs`. Serialize closure and writes thro
 
 The native executable bundles SQLite through `rusqlite`. The first increment uses rollback journaling, full synchronization and a two-second busy timeout. Case reads return progress and filtered annotations from one read transaction. Measure contention, query latency and WAL behavior on Windows and Linux before introducing change cursors or switching journal mode.
 
-### Export, history and migration
+### Export and history
 
-Serialize closed state deterministically into one versioned JSON file with stable case ordering. Include all members, even those without results, plus run metadata and every retained result field. A static HTML renderer can use the same data without a checkout or running helper. Evaluate a single self-contained HTML file.
+Export versioned JSON with every member and its final annotation. Read under one SQLite transaction, verify closure, then write and sync a temporary sibling file and publish it without replacing the destination. Archives contain labels and paths. They need no Git content, source blobs, or runtime helper. A static HTML report from the same data is a future increment.
 
-For future history, deduplicate identical records by run UUID and content. Surface conflicting copies of a UUID for review. Decide how discovery and indexing handle changed or missing archives. Keep repository archives outside the managed catalog.
+For future history, deduplicate identical records by run UUID and content. Surface conflicting copies of a UUID for review. Keep repository archives outside the managed catalog.
 
-The repository's retired, result-free directory run can be recreated from the working tree. A directory-run importer is outside scope. Keep offline counter and pending legacy seed reconciliation independent of execution storage. The remaining directory CLI and browser code can be retired after the closed JSON and report workflow is available.
+## Local identity and execution source
 
-## Standalone directories and portable data
+`local_identity.rs` validates the user configuration and snapshots the submitting writer and update time on each successful result change. Configuration writes use a native lock and atomic file replacement. A process-scoped `QAR_CONFIG_FILE` allows an agent to use a separate profile.
 
-The legacy `qar local` workflow creates directory runs from validated commits. These storage and locking rules apply to that workflow until it is retired.
+Execution source records the method that produced the current outcome. A coding agent that runs a deterministic test is the writer and records `automation`. A tool-driven check interpreted by the agent uses `agent`. Comment edits preserve the source, while resets clear it. Attribution and execution source carry no information about the wording tested.
 
-`local_identity.rs` owns validated user configuration and self-declared writer snapshots. CLI/HTTP adapters resolve it per write, keeping ambient configuration out of pure run models. Native locks and atomic replacement protect configuration updates. The viewer attaches writer metadata from its local configuration. Export preserves validated legacy attribution.
-
-Older portable manifests remain readable. See the [versioned archive contract](cli.md#standalone-runs-and-export). Older binaries reject unsupported versions. Logical fingerprints normalize the version to the fields present, preserving transfer idempotence for equivalent representations. It is a validated manifest plus exact UTF-8 sources, without machine-specific paths. Disk layout is `run.json`, immutable `documents/<sha256>.md`, an ignored `.qar.lock`, and `.gitignore`. Paths live in the manifest; blobs deduplicate within a bundle and Git can reuse identical blobs across run directories. Full replacement switches the manifest to the incoming run; unused old blobs may remain and are not part of its logical contents. No merging or automatic GC occurs.
-
-One manifest contains both state and results so closure/result writes need one publication point. Native `File::try_lock` serializes cooperating processes; a busy lock fails explicitly. A scoped guard explicitly unlocks before closing its handle, preventing duplicated Unix descriptors from extending a completed operation’s lock lifetime. Handle closure remains the fallback on unlock failure. Write/sync a unique temporary file beside the target, then rename; immutable blobs are published first. Failed staging leaves the prior manifest authoritative. Leftover temporary/unreferenced files can survive a crash; recovery uses the last published manifest. Reject symlinks/reparse points, parent traversal, unexpected entry types, and unrelated destination content; trusted-local metadata race limits still apply.
-
-A read-only legacy qar-local.json reader remains solely for offline allocation migration; no acceptance writer remains. Offline counter v2 records that the seed was reconciled, so future allocations no longer need its Git objects. Version-1 counters are still read and upgraded under the allocation lock. Saved run reads/execution need no access to the original Git repository. Chrono formats/parses portable UTC timestamps; native locks coordinate local writers.
-
-`local_workflow.rs` owns default storage, targeted Git-ignore append, listing, and creation-time source resolution. Existing ancestors are inspected/canonicalized, including Windows short-path aliases. Configuration, ignore edits, and run creation are not one filesystem transaction.
-
-`cli/local_lifecycle.rs` owns terminal selection/confirmation. Start/open reuse the foreground localhost viewer and print a URL before launching the system browser (`rundll32` on Windows, `open` on macOS, `xdg-open` on Linux), using argument arrays without a shell. Launch is best-effort and optional; no daemon or new runtime dependency is introduced. The extension helper protocol remains undesigned.
-
-`result_policy.rs` supplies pure writable/revision checks to memory and directory models; backends own locking/atomicity. Portable validation verifies hashes, reparses source in publish mode, and checks the complete case index, membership, positive signed-bigint-compatible revisions, timestamps, and unknown execution-version labels. It validates contents, not membership in a project's published history. Exports use the same bundle conversion and artifact confirmation helper. A reviewed fingerprint is rechecked under the file lock; no broad force flag bypasses stale confirmation. Identical exports are no-ops. Existing unrelated/corrupt destinations are refused rather than deleted.
-
-## Viewer and live delivery
-
-The following describes the existing browser implementation. Future interactive work prioritizes the native VS Code editor.
-
-Offline exports generate an entry page and separate document pages. The interactive loopback viewer shares the Markdown renderer and reads only the selected source. State and live refresh use a locked manifest for counts and active-document annotations. A bounded WebSocket feed sends refresh hints when it observes a changed manifest. Save and close operations validate the run and use the same directory lock. The helper validates origin, numeric host and the per-process request token.
-
-## Standalone execution provenance
-
-The current `attribution.writer` is the latest submitting identity and `attribution.source` describes its trust. A separate optional `execution_source` stores the method that produced the current outcome. Its known values are `manual`, `agent` and `automation`. Missing means unknown, including legacy results. A coding agent that runs an existing deterministic test submits with writer kind `agent` and execution source `automation`. A tool-driven check interpreted by the agent uses execution source `agent`. These declarations are informational.
-
-Use the current identity file and a process-scoped `QAR_CONFIG_FILE` for separate agent profiles. Retain the identity snapshot for the latest update. An executor registry, per-update history and verified identity would add separate concepts beyond the standalone workflow.
-
-| Update | Behavior |
-| --- | --- |
-| CLI record or overwrite of an outcome | Require an explicit execution source and save it with the outcome, including on a same-status rerun. Reject an omitted or invalid source before writing. |
-| Viewer records or changes an outcome | Save `manual`. Compare the requested status with the saved status under the run lock and require the expected revision. |
-| Viewer comment or details edit | Preserve the execution source. The submitting actor and update timestamp still change. |
-| Reset to `not_run` | Clear the source, retain the result row and its next revision, and retain details according to the existing reset rules. Retained notes describe previous attempts until reviewed or replaced. |
-| Conflict, stale revision, wrong run or closure | Preserve the whole saved record. |
-
-The CLI and viewer use the same locked update. Interactive and offline viewers display known execution sources in the status tooltip. When a reviewer reapplies a comment-only draft after a conflict, the draft uses the reviewed revision's status and preserves its source.
-
-Portable v6 stores the field and includes it in canonical fingerprints. V1–5 remain readable with unknown source. A source-bearing write upgrades the manifest to v6. The separate `execution_version` remains `unknown`.
+`allocation.rs` keeps the counter and lock in the Git common directory. It reads `qar-local.json` only when reconciling a pending seed. The counter records that reconciliation so later allocations can proceed without the old Git object. This state is independent of SQLite and archives.

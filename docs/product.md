@@ -2,7 +2,7 @@
 
 qar lets people, automated tests, and AI agents record outcomes against the same local checklist. Authors maintain ordinary Markdown in Git. A run captures **which cases belong to the session** and keeps their results as the checklist evolves.
 
-This document describes the standalone workflow. Working-tree creation and SQLite execution are available through the [CLI](cli.md#standalone-execution). The [roadmap](roadmap.md) tracks the editor and archive work.
+This document describes the standalone workflow. Working-tree creation, SQLite execution and closed-run JSON export are available through the [CLI](cli.md#standalone-execution). The [roadmap](roadmap.md) tracks the editor, static report and history work.
 
 ## Repository and cases
 
@@ -39,12 +39,12 @@ An orphan is relative to the workspace being viewed. A branch switch can make it
 
 ### Local attribution
 
-Configure identity once outside the repository. Writes snapshot the latest writer and timestamp, including comment edits and resets. Local attribution is self-declared. Git name and email can seed settings. Reads and exports work without identity. Preserve unknown legacy attribution.
+Configure identity once outside the repository. Writes snapshot the latest writer and timestamp, including comment edits and resets. Local attribution is self-declared. Git name and email can seed settings. Reads and exports work without identity.
 
 Execution source records how the current outcome was obtained. An agent performing an interactive check records `agent`. An agent running a deterministic test records `automation`. A human recording a manual outcome uses `manual`. Editing a comment updates the writer while preserving the execution source. Reset clears the source.
 
 ## Archives and history
 
-Export a closed run to one versioned JSON file. Users may commit it outside the managed catalog. The archive contains the full execution record, including orphaned members, and can be read without Git history or the original workspace. It preserves labels, not complete instructions. A static read-only HTML report provides a browser view of saved state.
+Export a closed run to one versioned JSON file. Users may commit it outside the managed catalog. The archive contains the full execution record, including orphaned members, and can be read without Git history or the original workspace. It preserves labels, not complete instructions. A future static HTML report can display the archived state.
 
 Future case history combines closed runs stored locally or recovered from repository archives. Show each run’s label, original path, date, and outcome to help identify possible ID reuse. Matching IDs alone cannot prove continuity. History uses each run’s final result.

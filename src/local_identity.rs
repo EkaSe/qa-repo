@@ -1,5 +1,5 @@
 //! User-level, self-declared identity. No credentials or repository permissions.
-use crate::portable::{Error, error};
+use crate::error::{Error, error};
 use serde::{Deserialize, Serialize};
 use std::{
     env, fs,
@@ -43,8 +43,6 @@ impl UserIdentity {
 #[serde(rename_all = "snake_case")]
 pub enum AttributionSource {
     SelfDeclared,
-    ServiceAuthenticated,
-    Imported,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,32 +51,30 @@ pub struct Attribution {
     pub writer: UserIdentity,
     pub updated_at: String,
     pub source: AttributionSource,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub actor_id: Option<uuid::Uuid>,
 }
 impl Attribution {
     pub fn new(writer: UserIdentity) -> Result<Self, Error> {
         writer.validate()?;
         Ok(Self {
             writer,
-            updated_at: crate::portable::now(),
+            updated_at: now(),
             source: AttributionSource::SelfDeclared,
-            actor_id: None,
         })
     }
-    pub(crate) fn requires_v5(&self) -> bool {
-        self.source != AttributionSource::SelfDeclared || self.actor_id.is_some()
-    }
-
     pub fn validate(&self) -> Result<(), Error> {
-        if (self.source == AttributionSource::ServiceAuthenticated && self.actor_id.is_none())
-            || (self.source == AttributionSource::SelfDeclared && self.actor_id.is_some())
-        {
-            return Err(error("invalid_attribution", "Actor ID/source disagree"));
-        }
         self.writer.validate()?;
-        crate::portable::timestamp(&self.updated_at)
+        let timestamp = chrono::DateTime::parse_from_rfc3339(&self.updated_at)
+            .map_err(|_| error("invalid_attribution", "Timestamp must be RFC3339 UTC"))?;
+        if timestamp.offset().local_minus_utc() != 0 {
+            return Err(error("invalid_attribution", "Timestamp must use UTC"));
+        }
+        Ok(())
     }
+}
+
+pub(crate) fn now() -> String {
+    chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
+        .to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -161,7 +157,7 @@ pub fn configure(
             "Cannot create user configuration directory",
         )
     })?;
-    let _guard = crate::directory::lock(&root.join(".qar-config.lock"))?;
+    let _guard = crate::storage_fs::lock(&root.join(".qar-config.lock"))?;
     let previous = read()?;
     let field = |explicit: Option<String>,
                  previous: Option<String>,
@@ -205,20 +201,12 @@ pub fn configure(
         .file_name()
         .and_then(|s| s.to_str())
         .ok_or_else(|| error("identity_configuration", "Config filename must be UTF-8"))?;
-    crate::directory::atomic_file(root, name, text.as_bytes())?;
+    crate::storage_fs::atomic_file(root, name, text.as_bytes())?;
     Ok(user)
 }
 
 pub fn for_write() -> Result<Attribution, Error> {
-    for_write_from(None)
-}
-
-pub(crate) fn for_write_from(path: Option<&Path>) -> Result<Attribution, Error> {
-    let identity = match path {
-        Some(path) => read_from(path)?,
-        None => read()?,
-    };
-    let identity = identity.ok_or_else(|| {
+    let identity = read()?.ok_or_else(|| {
         error(
             "identity_not_configured",
             "Configure identity with qar config identity --from-git or --name NAME --email EMAIL",

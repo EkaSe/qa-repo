@@ -291,3 +291,101 @@ fn separate_processes_cannot_both_record_or_write_after_closure() {
     }
     assert_eq!(lab.run(&["run", "cases", &run])["run"], close);
 }
+
+#[test]
+fn closed_archive_is_deterministic_complete_and_never_replaces_a_file() {
+    let lab = Checkout::new();
+    lab.source(
+        "# Context kept in Markdown\n\n- [ ] Passed <!-- test id=10 -->\n- [ ] Untouched <!-- test id=3 -->\n- [ ] Reset <!-- test id=8 -->\n",
+    );
+    let run = lab.create();
+    let first = lab.root().join("archive.json");
+    let second = lab.root().join("again.json");
+    let first_arg = first.to_str().unwrap();
+    let second_arg = second.to_str().unwrap();
+    rejected(
+        &lab.command(&["run", "export", &run, "--out", first_arg])
+            .output()
+            .unwrap(),
+        2,
+        "run_open",
+    );
+    assert!(!first.exists());
+
+    let details = lab.root().join("details.json");
+    fs::write(
+        &details,
+        r#"{"evidence":"redacted.log","comment":"Sign-in passed 🧪"}"#,
+    )
+    .unwrap();
+    lab.run(&[
+        "result",
+        "record",
+        &run,
+        "10",
+        "--status",
+        "passed",
+        "--execution-source",
+        "automation",
+        "--details-file",
+        details.to_str().unwrap(),
+    ]);
+    lab.run(&[
+        "result",
+        "record",
+        &run,
+        "8",
+        "--status",
+        "blocked",
+        "--execution-source",
+        "agent",
+    ]);
+    lab.run(&["result", "reset", &run, "8", "--expected-revision", "1"]);
+    fs::remove_file(lab.root().join("cases/auth/sign-in.md")).unwrap();
+    fs::remove_file(&lab.identity).unwrap();
+
+    let closed = lab.run(&["run", "close", &run]);
+    let expected_cases = lab.run(&["run", "cases", &run])["cases"].clone();
+    assert_eq!(
+        lab.run(&["run", "export", &run, "--out", first_arg])["id"],
+        run
+    );
+    lab.run(&["run", "export", &run, "--out", second_arg]);
+    let saved = fs::read(&first).unwrap();
+    assert_eq!(saved, fs::read(&second).unwrap());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&saved).unwrap(),
+        json!({"format_version":1,"run":closed,"cases":expected_cases}),
+    );
+    assert_eq!(expected_cases[0]["id"], "3");
+    assert_eq!(expected_cases[0]["result"], Value::Null);
+    assert_eq!(expected_cases[1]["result"]["revision"], "2");
+    assert_eq!(
+        expected_cases[2]["result"]["execution_source"],
+        "automation"
+    );
+    assert!(!String::from_utf8_lossy(&saved).contains("Context kept in Markdown"));
+
+    let race = lab.root().join("concurrent.json");
+    let args = ["run", "export", &run, "--out", race.to_str().unwrap()];
+    let left = lab.command(&args).spawn().unwrap();
+    let right = lab.command(&args).spawn().unwrap();
+    let mut outputs = [
+        left.wait_with_output().unwrap(),
+        right.wait_with_output().unwrap(),
+    ];
+    outputs.sort_by_key(|output| !output.status.success());
+    assert_eq!(success(&outputs[0])["id"], run);
+    rejected(&outputs[1], 2, "destination_exists");
+    assert_eq!(fs::read(&race).unwrap(), saved);
+
+    fs::write(&second, b"unrelated data").unwrap();
+    rejected(
+        &lab.command(&["run", "export", &run, "--out", second_arg])
+            .output()
+            .unwrap(),
+        2,
+        "destination_exists",
+    );
+    assert_eq!(fs::read(&second).unwrap(), b"unrelated data");
+}
