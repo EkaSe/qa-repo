@@ -36,9 +36,9 @@ The execution model separates the working catalog, mutable execution state, and 
 
 Use the filesystem loader and complete publish validation on the working tree. Capture ID, opening-line label and original relative path from the same parsed input. Persist the run and its complete membership atomically. New runs carry no Git reference, source blobs, hashes, or byte ranges. Existing immutable Git reads remain useful for explicit revision validation.
 
-The read-only desktop extension invokes qar directly for the run list, results and full saved-file catalog index. The index covers unopened files and supplies UTF-16 editor ranges and text fingerprints. The extension joins exact IDs and paints rows only when the editor text matches the scanned file. It refreshes on managed Markdown saves and explicit refresh. An incomplete or ambiguous scan preserves stored annotations and marks affected matches unresolved. Unsaved buffer indexing and automatic result refresh are later increments.
+The desktop extension invokes qar directly for the run list, results and full saved-file catalog index. The index covers unopened files and supplies UTF-16 editor ranges and text fingerprints. The extension joins exact IDs and paints rows only when the editor text matches the scanned file. It refreshes on managed Markdown saves and explicit refresh. An incomplete or ambiguous scan preserves stored annotations and marks affected matches unresolved. Unsaved buffer indexing and automatic refresh after external writes are later increments.
 
-Join workspace locations to fixed run membership by ID. Keep ranges transient. Editing Markdown invalidates the workspace index without writing run data. Result writes depend on stored membership and run state. Agents and VS Code use qar operations so clients share revision and attribution rules.
+Editor result commands pin the run and saved case under the cursor. They re-index the workspace and read the case before calling the same first-write CLI command used by other clients. Metadata errors that could hide IDs block editor writes. The SQLite transaction decides whether the run is still open and the result is still absent. The extension re-reads on conflicts and uncertain delivery, without retrying the write. Editing Markdown invalidates the workspace index without writing run data.
 
 ### Local storage
 

@@ -70,7 +70,9 @@ code . --extensionDevelopmentPath "$PWD/extensions/qar"
 
 In the development host, use one trusted local workspace folder. Put qar on PATH or set the user setting `qar.executablePath` to the absolute path of the new binary under `target/debug/` (`qar.exe` on Windows). Run **qar: Select Run** and open a managed Markdown file. The Explorer's **qar Run** view shows progress. Gutter icons and Problems use saved file positions. Use **qar: Refresh Run** to reflect CLI result updates or external moves.
 
-Run `npm --prefix extensions/qar test` for extension checks and `cargo test --locked --test catalog_index` for the index contract. For a desktop smoke test, record a result with the CLI, refresh in VS Code, and see the gutter update. Move the case to another managed file and refresh to check that the status follows the ID. Duplicate the ID in an unopened file and refresh to check that the editor flags the ambiguity.
+Configure a writer with `qar config identity --from-git` or set the name and email explicitly. Put the cursor on an untouched case in an open run. Use **qar: Quick Pass** to record Passed directly, or **qar: Record Result...** to choose any outcome. Check that the gutter and progress update and that the CLI reports the same result. A saved outcome or reset prevents a first write.
+
+Run `npm --prefix extensions/qar test` for extension checks and `cargo test --locked --test catalog_index` for the index contract. Run `cargo build-local` followed by `npm --prefix extensions/qar run test:execution` for the CLI integration checks, including a concurrent writer and closure during a save. The integration script also accepts an absolute executable path after `--`.
 
 ## Repository conventions
 

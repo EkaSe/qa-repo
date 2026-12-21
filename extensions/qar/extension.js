@@ -2,6 +2,11 @@ const path = require("node:path");
 const vscode = require("vscode");
 const { invoke } = require("./cli");
 const { labels, fingerprint, fileKey, workspaceModel } = require("./model");
+const { captureTarget, recordFirstResult } = require("./record");
+
+const outcomeOptions = ["passed", "failed", "skipped", "blocked"].map((status) => ({
+    label: labels[status], status,
+}));
 
 function markerRange(range) {
     return new vscode.Range(range.start.line, range.start.character, range.end.line, range.end.character);
@@ -21,6 +26,7 @@ function activate(context) {
     let snapshot;
     let problem;
     let request;
+    let recording = false;
     let disposed = false;
 
     const activeFolder = () => {
@@ -211,12 +217,76 @@ function activate(context) {
         }
     }
 
+    async function recordResult(quickPass) {
+        if (recording) {
+            return;
+        }
+        const editor = vscode.window.activeTextEditor;
+        const document = editor?.document;
+        const activeRun = selected;
+        const folder = activeFolder();
+        if (!snapshot || !activeRun || folder?.toString() !== activeRun.folder) {
+            vscode.window.showInformationMessage("Select a qar run and wait for it to load.");
+            return;
+        }
+        if (document?.uri.scheme !== "file" || document.isDirty) {
+            vscode.window.showInformationMessage("Open a saved Markdown checklist and place the cursor on a case row.");
+            return;
+        }
+
+        const line = editor.selection.active.line;
+        const version = document.version;
+        const executable = vscode.workspace.getConfiguration("qar").get("executablePath");
+        const sameRun = () => !disposed && selected === activeRun && activeFolder()?.toString() === activeRun.folder;
+        const sameTarget = () => sameRun() && vscode.window.activeTextEditor === editor &&
+            editor.selection.active.line === line && document.version === version && !document.isDirty &&
+            vscode.workspace.getConfiguration("qar").get("executablePath") === executable;
+        let attempted = false;
+        recording = true;
+        try {
+            const target = captureTarget(snapshot, fileKey(document.uri.fsPath), line, fingerprint(document.getText()));
+            const status = quickPass ? "passed" : (await vscode.window.showQuickPick(outcomeOptions, {
+                placeHolder: `Record a result for case ${target.caseId}`,
+            }))?.status;
+            if (!status || !sameTarget()) {
+                return;
+            }
+
+            attempted = true;
+            await recordFirstResult(
+                (args) => invoke(executable, folder.fsPath, args),
+                target,
+                status,
+                sameTarget,
+            );
+        } catch (error) {
+            if (sameRun()) {
+                if (error.code === "result_exists") {
+                    vscode.window.showWarningMessage("This case already has a saved result. qar kept it.");
+                } else if (error.code === "run_closed") {
+                    vscode.window.showWarningMessage("This run is closed. qar did not record a result.");
+                } else if (error.code === "identity_not_configured") {
+                    vscode.window.showWarningMessage("Configure your writer with qar config identity --from-git or set a name and email explicitly.");
+                } else {
+                    vscode.window.showWarningMessage(error.message);
+                }
+            }
+        } finally {
+            if (attempted && sameRun()) {
+                await refresh();
+            }
+            recording = false;
+        }
+    }
+
     context.subscriptions.push(
         changed, problems, tree, ...icons.values(),
         { dispose() { disposed = true; request?.abort(); } },
         vscode.commands.registerCommand("qar.pickRun", pickRun),
         vscode.commands.registerCommand("qar.refresh", refresh),
         vscode.commands.registerCommand("qar.clearRun", () => select(undefined)),
+        vscode.commands.registerCommand("qar.quickPass", () => recordResult(true)),
+        vscode.commands.registerCommand("qar.recordResult", () => recordResult(false)),
         vscode.workspace.onDidChangeWorkspaceFolders(() => {
             if (selected && activeFolder()?.toString() !== selected.folder) {
                 void select(undefined);

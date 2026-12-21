@@ -1,7 +1,7 @@
 {
   "name": "qar",
   "displayName": "qar",
-  "description": "Inspect a standalone qar run beside your Markdown checklist.",
+  "description": "Inspect and record results for a standalone qar run beside your Markdown checklist.",
   "version": "0.1.0",
   "publisher": "EkaSe",
   "engines": {
@@ -20,12 +20,13 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": false,
-      "description": "qar runs the local qar executable to read the checkout and its run database."
+      "description": "qar runs the local qar executable to scan checklists and access the run database."
     },
     "virtualWorkspaces": false
   },
   "scripts": {
-    "test": "node --check extension.js && node --check cli.js && node test/model.test.js"
+    "test": "node --check extension.js && node --check cli.js && node --check record.js && node test/model.test.js",
+    "test:execution": "node test/record.test.js"
   },
   "contributes": {
     "configuration": {
@@ -56,6 +57,18 @@
         "command": "qar.clearRun",
         "title": "Deactivate Run",
         "category": "qar"
+      },
+      {
+        "command": "qar.quickPass",
+        "title": "Quick Pass",
+        "category": "qar",
+        "enablement": "qar.runActive && editorLangId == markdown"
+      },
+      {
+        "command": "qar.recordResult",
+        "title": "Record Result...",
+        "category": "qar",
+        "enablement": "qar.runActive && editorLangId == markdown"
       }
     ],
     "views": {

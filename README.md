@@ -21,7 +21,7 @@ cargo run --locked -- run list
 
 Follow the [standalone walkthrough](docs/development.md#standalone-runs) to configure attribution, record outcomes, and export a closed run to JSON.
 
-The [native VS Code preview](docs/development.md#vs-code-preview) shows an existing run alongside saved Markdown.
+The [native VS Code preview](docs/development.md#vs-code-preview) shows an existing run alongside saved Markdown and records first outcomes from the editor.
 
 Use `--format json` for scripts, `--revision HEAD` for committed validation, and `--mode publish` to require assigned IDs. To validate another catalog, add `--repo-root C:\path\to\repo --managed-dir cases`. No command executes checklist steps automatically. See the [CLI reference](docs/cli.md) for configuration and subset rules.
 

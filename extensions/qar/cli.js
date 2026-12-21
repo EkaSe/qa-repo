@@ -6,6 +6,13 @@ const { promisify } = require("node:util");
 
 const runProcess = promisify(execFile);
 
+class QarError extends Error {
+    constructor(code, message) {
+        super(message);
+        this.code = code;
+    }
+}
+
 async function executable(configured) {
     if (configured) {
         if (!path.isAbsolute(configured)) {
@@ -51,17 +58,21 @@ async function invoke(configured, root, args, signal) {
         if (error.name === "AbortError") {
             throw error;
         }
-        let message;
+        let reported;
         try {
             const report = JSON.parse(error.stderr || error.stdout);
-            message = report.error?.message ?? report.errors?.[0]?.message;
             if (args[0] === "catalog" && report.command !== "catalog index") {
-                message = "This qar executable does not support catalog index. Build or install the preview version.";
+                reported = {
+                    code: "unsupported_cli",
+                    message: "This qar executable does not support catalog index. Build or install the preview version.",
+                };
+            } else {
+                reported = report.error ?? report.errors?.[0];
             }
         } catch {
             // Older clients and process launch failures can return plain text.
         }
-        throw new Error(message || error.stderr?.trim() || "Could not read from qar.");
+        throw new QarError(reported?.code, reported?.message || error.stderr?.trim() || "The qar command did not complete.");
     }
 
     const report = JSON.parse(response.stdout);
@@ -71,4 +82,4 @@ async function invoke(configured, root, args, signal) {
     return report.result;
 }
 
-module.exports = { invoke };
+module.exports = { invoke, QarError };

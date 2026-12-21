@@ -7,27 +7,27 @@
 - Markdown checklist parsing, source-preserving ID insertion, offline allocation, and draft/publish validation of working files or Git commits.
 - Working-tree run creation and fixed membership in SQLite. The standalone CLI lists runs, queries cases, records revision-checked outcomes and comments, resets results, and closes runs.
 - Deterministic closed-run JSON export. SQLite is the sole execution backend.
-- Native VS Code read-only preview with a catalog index, run picker, sidebar progress, and saved-file gutter statuses.
+- Native VS Code preview with a catalog index, run picker, sidebar progress, saved-file gutter statuses, and first-result commands.
 - Windows/Linux CI, managed self-test catalog, and standalone release build.
 
 The shared-execution implementation and its documentation are preserved on [codex/shared-execution](https://github.com/EkaSe/qa-repo/tree/codex/shared-execution).
 
 ## Current priority
 
-Dogfood the read-only editor preview before adding result writes. The [standalone test plan](local-testing.md) tracks release checks, recovery and performance baselines.
+Dogfood editor recording alongside a CLI writer before adding replacement and comment controls. The [standalone test plan](local-testing.md) tracks release checks, recovery and performance baselines.
 
 ## Remaining increments and approvals
 
 | Deliverable | Decisions and verification still needed |
 | --- | --- |
 | Static archive report | Read-only view generated from closed JSON |
-| Native VS Code execution | Revision-checked status controls, unsaved buffers and automatic refresh after concurrent CLI writes |
+| Native VS Code execution | Revision-checked result replacement, resets, comments, unsaved buffers and automatic refresh after concurrent CLI writes |
 | Case history | Archive discovery, conflicting UUIDs, and history lookup |
 | Batch results and housekeeping | Atomic conflicts, unknown IDs, idempotency/retries, retention/GC and admin recovery |
 | Integrations and hardening | Providers, resource measurements |
 | Run selection — lowest priority | Files/directories/IDs, combination rules, unknown selectors and membership |
 
-The [target standalone workflow](product.md#local-run-workflow) supersedes the earlier patch and merge plan. The SQLite CLI, closed JSON and read-only editor preview are implemented. Editor writes, static reports and case history are separate increments.
+The [target standalone workflow](product.md#local-run-workflow) supersedes the earlier patch and merge plan. Static reports and case history remain separate increments.
 
 ## Deferred details
 

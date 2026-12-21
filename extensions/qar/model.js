@@ -65,9 +65,11 @@ function workspaceModel(index, data) {
     const absent = data.cases.filter((member) => !occurrences.has(member.id));
     return {
         run: data.run,
+        members,
         files,
         managedRoot,
         root,
+        absenceReliable: index.absence_reliable,
         orphaned: index.absence_reliable ? absent : [],
         unresolved: data.cases.filter((member) =>
             ambiguous.has(member.id) || (!index.absence_reliable && !occurrences.has(member.id)),

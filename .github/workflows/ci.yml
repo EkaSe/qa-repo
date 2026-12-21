@@ -26,6 +26,12 @@ jobs:
         run: cargo +stable test --locked -- --nocapture
       - name: Build standalone release
         run: cargo +stable build-local
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm --prefix extensions/qar test
+      - run: npm --prefix extensions/qar run test:execution
       - name: Validate qar catalog
         run: cargo +stable run --locked -- validate --managed-dir cases
       - name: Check repository initialization
@@ -47,8 +53,3 @@ jobs:
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - run: cargo +stable fmt --check
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-          package-manager-cache: false
-      - run: npm --prefix extensions/qar test
