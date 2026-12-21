@@ -1,14 +1,8 @@
-# Checklist discovery
+# Discover Markdown cases and steps
 
-## Scope and preparation
+Save each supplied example as the only Markdown file in the [lab catalog](../setup.md). Use `q validate --format json` for counts. For viewer checks, use `q fix` to assign IDs, commit the valid fixture and open a fresh candidate run.
 
-These checks exercise the current `parse_checklist(&str)` library API. They do not test ID parsing, title extraction, filesystem discovery, or publication. Follow the [catalog instructions](../README.md) for running or extending Rust integration tests.
-
-Use each fenced block below as a separate input document. Expected item counts refer to that block alone, not this entire test document. Indexes start at zero.
-
-## Cases and checkbox state
-
-Input:
+## Checkbox hierarchy
 
 ```markdown
 # Authentication
@@ -20,21 +14,11 @@ Input:
 ```
 
 - [ ] Discover cases and their immediate checkbox steps <!-- test id=19 -->
-  - [ ] Parse the Authentication input above.
-  - [ ] Verify that four items are returned in source order.
-  - [ ] Verify parent values are `None`, `Some(0)`, `Some(0)`, and `None`.
-
-  Expected: Login and Logout are cases; Enter credentials and Submit belong to Login. Checked state does not exclude items or create execution results.
+  - [ ] Validate Authentication. Expect two cases. Open the committed fixture. Login and Logout each have a result row. The two steps appear under Login in the Markdown.
 
 - [ ] Treat checked and unchecked boxes equally for discovery <!-- test id=20 -->
-  - [ ] Parse `- [ ] Login`, `- [x] Login`, and `- [X] Login` separately.
-  - [ ] Verify that each input yields one item with no parent.
-
-  Expected: all three inputs identify a case. The API does not expose an execution status.
-
-## Ordinary lists and deeper nesting
-
-Input:
+  - [ ] Validate separate versions of a one-case document using `[ ]`, `[x]` and `[X]` on the opening line. Each counts as one case and requires one ID in publish mode.
+  - [ ] Give the checked version an ID and open a new run. Its result row and aggregate count show Not run.
 
 ```markdown
 - Feature group
@@ -46,20 +30,12 @@ Input:
 - [ ] Logout
 ```
 
-- [ ] Find the nearest checkbox ancestor through ordinary list wrappers <!-- test id=21 -->
-  - [ ] Parse the Feature group input above.
-  - [ ] Verify five checkbox items are returned; ordinary list items are not returned.
-  - [ ] Verify parent values are `None`, `Some(0)`, `Some(1)`, `Some(0)`, and `None`.
+- [ ] Keep steps under their checkbox ancestor through ordinary list wrappers <!-- test id=21 -->
+  - [ ] Validate the Feature group input and open its committed run. Expect two case rows. The ordinary lists and deeper steps retain their nesting without adding annotation rows.
 
-  Expected: deeper relationships are retained. This verifies extraction structure, not a finalized model for executing nested steps.
-
-## Examples and unrelated content
-
-Input:
+## Prose and examples
 
 ````markdown
-# Notes
-
 Inline `- [ ] example` is documentation.
 
 ```markdown
@@ -77,16 +53,7 @@ Inline `- [ ] example` is documentation.
 ````
 
 - [ ] Ignore checkbox-looking text in code and HTML comments <!-- test id=22 -->
-  - [ ] Parse the Notes input above.
-  - [ ] Verify exactly one item is returned, for Actual case.
+  - [ ] Validate and fix the example. Expect one case and one assignment on Actual case. Compare the examples byte for byte.
 
-  Expected: examples, ordinary notes, and headings do not become cases.
-
-<!-- Maintainer note: this comment is documentation, not case identity metadata. -->
-
-- [ ] Return no cases for an empty document or plain documentation <!-- test id=23 -->
-  - [ ] Parse an empty string.
-  - [ ] Parse a heading followed by prose and an ordinary bullet list without checkboxes.
-  - [ ] Verify both results are empty vectors.
-
-  Expected: absence of cases is not a parsing failure.
+- [ ] Accept an empty document or plain documentation <!-- test id=23 -->
+  - [ ] Validate an empty file in publish mode. Repeat with a heading, prose and a plain bullet list. Both reports show one file, zero cases and zero diagnostics.

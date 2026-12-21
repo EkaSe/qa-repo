@@ -1,21 +1,17 @@
-# Offline repository initialization
+# Initialize a checkout
 
-Use a temporary Git checkout; never modify this live repository to manufacture invalid config. Build qar first, then invoke its binary from the temporary checkout. See [CLI configuration](../../docs/cli.md#initialization-and-configuration). These checks use the temporary checkout only.
+Use a fresh [lab checkout](../setup.md) before the shared fixture is committed. Save an assigned case to `cases/a.md` using UTF-8 CRLF. Capture its hash, staged changes and branch name.
 
 - [ ] Initialize from a nested directory without rewriting existing cases <!-- test id=10 -->
-  - [ ] Prepare a checklist with prose and CRLF source under the checkout's `cases/`
-  - [ ] Run `qar init` from a nested directory
-  - [ ] Verify root `qar.toml` is created and draft diagnostics/counts are shown
-  - [ ] Verify original Markdown bytes and Git index/refs remain unchanged
-  - [ ] Repeat initialization and verify existing config is preserved exactly
+  - [ ] From `cases/`, run `q init --format json`. Expect exit 0, `initialization.created: true`, the checkout root and managed directory `cases`.
+  - [ ] Confirm root `qar.toml` has version 1 and `managed_directory = "cases"`. The Markdown hash, branch and staged changes stay the same.
+  - [ ] Add a TOML comment to the config. Repeat init and expect `created: false` and the exact same config bytes.
 
 - [ ] Apply managed-directory precedence while keeping invalid config visible <!-- test id=11 -->
-  - [ ] Configure a custom managed directory and run `qar validate` from a nested directory
-  - [ ] Verify it reads configured files and that explicit `--managed-dir` takes precedence
-  - [ ] Give config an unsupported version or unsafe path and verify an error rather than fallback
-  - [ ] Verify `qar init` with a conflicting existing managed path does not overwrite config
+  - [ ] In another fresh checkout, run `q init --managed-dir "qa/check lists"`. Put an assigned case there and malformed metadata in `cases/a.md`. From the configured directory, `q validate --mode publish` succeeds.
+  - [ ] `q validate --managed-dir cases --format json` reports malformed metadata. `q init --managed-dir cases --format json` returns exit 2 and `configuration_conflict`. Compare config bytes.
+  - [ ] Change `version` to `99` in the disposable config. Repeat validation using the explicit managed path. Expect exit 2 and `unsupported_configuration_version`.
 
-- [ ] Distinguish local setup from publication readiness <!-- test id=12 -->
-  - [ ] Initialize a checkout with unassigned cases and verify draft validation succeeds without adding IDs
-  - [ ] Verify setup creates configuration without creating a run
-  - [ ] Introduce invalid metadata in the temporary catalog and verify diagnostics while config remains in place
+- [ ] Keep initialization artifacts available when draft validation fails <!-- test id=12 -->
+  - [ ] In a fresh checkout, save `- [ ] Draft` in `cases/a.md` and run `q init --format json`. Expect success with one unassigned case and no run or ID created.
+  - [ ] In a second fresh checkout, start with `- [ ] Broken <!-- test id= -->`. Init returns exit 1 and `malformed_metadata`. Check that `qar.toml` and the source remain available for correction. Fix the sample and repeat init successfully.

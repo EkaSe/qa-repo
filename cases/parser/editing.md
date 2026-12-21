@@ -1,8 +1,6 @@
-# ID source editing
+# Preserve Markdown when inserting IDs
 
-Call `qar::assign_ids` with the exact source string and `AssignId` requests. Case indexes refer to `parse_document(source).cases`; steps are excluded from these indexes. This API returns a new string and never writes files. See the [catalog instructions](../README.md).
-
-## Missing metadata and placeholders
+Use one fresh initialized [lab checkout](../setup.md) per check. Save each sample as `cases/a.md`. Compare exact bytes with an independently prepared expected file outside the managed directory.
 
 ```markdown
 # Notes
@@ -13,31 +11,21 @@ Call `qar::assign_ids` with the exact source string and `AssignId` requests. Cas
 - [ ] Existing <!-- test id=9 -->
 ```
 
-- [ ] Insert supplied IDs without changing unrelated Markdown <!-- test id=24 -->
-  - [ ] Assign ID `105` to case index 1 and ID `104` to case index 0, in that order.
-  - [ ] Verify Login has an assigned comment with ID `104` and Logout has an appended comment with ID `105`.
-  - [ ] Verify the heading, blank lines, step, checked state, and existing ID `9` are unchanged byte for byte.
-
-## Whitespace and line endings
+- [ ] Insert IDs without changing unrelated Markdown <!-- test id=24 -->
+  - [ ] Run `q fix --format json`. Login gets `<!-- test id=10 -->` and Logout receives a new comment with ID 11. The prose, nested step, checked state and existing comment stay byte-identical.
 
 - [ ] Preserve Markdown hard breaks and placeholder formatting <!-- test id=25 -->
-  - [ ] Assign an ID to a case opening line ending in two spaces; verify the spaces stay at the end after the inserted comment.
-  - [ ] Repeat using a terminal backslash hard break.
-  - [ ] Assign an ID to a placeholder containing tabs; verify existing whitespace remains intact.
+  - [ ] Prepare three unassigned cases. End the first opening line with two spaces, the second with a literal backslash, and use `<!-- test   -->` on the third.
+  - [ ] Run `q fix`. Expect both hard-break markers to stay at line end and the third comment to retain its three spaces before `-->`. Removing only the inserted text reconstructs the original file.
 
-- [ ] Preserve Unicode, CRLF, and absent final newline <!-- test id=26 -->
-  - [ ] Assign IDs in inputs containing accented text, Japanese text, and emoji.
-  - [ ] Verify original CRLF bytes remain CRLF and an absent final newline is not added.
+- [ ] Preserve Unicode, CRLF and absent final newline <!-- test id=26 -->
+  - [ ] Save the sample with a heading `Café 日本語 🦀`, CRLF and no newline after Existing. Run `q fix` and verify the resulting bytes against a copy with only the two expected insertions.
 
-## Rejection behavior
+## Reject invalid input
 
-- [ ] Reject conflicting requests without changing the input <!-- test id=27 -->
-  - [ ] Attempt to overwrite an existing ID or target one case twice.
-  - [ ] Attempt an invalid ID, a nonexistent case index, or an ID already used by another case.
-  - [ ] Verify an error is returned and the original source is unchanged.
+- [ ] Refuse attempts to bypass assignment with a supplied ID <!-- test id=27 -->
+  - [ ] On the sample, run `q fix --id 105`. Expect exit 2 and an unknown-option diagnostic. Compare original bytes and run ordinary fix. Login and Logout get IDs 10 and 11, and Existing remains ID 9.
 
-- [ ] Refuse editing when source diagnostics exist <!-- test id=28 -->
-  - [ ] Supply source with malformed or misplaced metadata and request an ID assignment.
-  - [ ] Verify the error includes source diagnostics rather than returning edited Markdown.
-
-The caller remains responsible for project-wide ID reservation and checking repository versions before file writes. These checks do not claim concurrency or publication guarantees.
+- [ ] Refuse editing while malformed metadata is present <!-- test id=28 -->
+  - [ ] Replace Login's placeholder with `<!-- test id=bad -->` and leave Logout unassigned. Run `q fix`. Expect exit 2 with source diagnostics and no file changes.
+  - [ ] Restore the placeholder and run fix. Allocation still starts at 10.

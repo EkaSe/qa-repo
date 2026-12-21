@@ -1,8 +1,6 @@
-# Identity comments and diagnostics
+# Recognize and diagnose identity metadata
 
-Use `qar::parse_document` for these checks; see the [catalog instructions](../README.md). Comments in fenced examples are input data, not identities for this catalog. All ranges refer to the exact input string. Diagnostics are blocking errors for future publication, but no publisher exists yet.
-
-## Assigned and unassigned identity
+Save inputs to `cases/a.md` in a fresh [lab checkout](../setup.md). Use `q validate --format json` in draft mode and add `--mode publish` where indicated. Run negative variants separately so one malformed comment cannot hide the next example.
 
 ```markdown
 - [ ] Assigned <!-- test id=104 -->
@@ -11,41 +9,33 @@ Use `qar::parse_document` for these checks; see the [catalog instructions](../RE
 ```
 
 - [ ] Distinguish assigned identity from new cases <!-- test id=29 -->
-  - [ ] Parse the example above.
-  - [ ] Verify identities are Assigned("104"), Unassigned, and Unassigned.
-  - [ ] Verify there are no diagnostics and the numeric source slice is exactly `104`.
+  - [ ] Draft reports three cases, two unassigned and no errors. Publish reports exactly two `missing_id` diagnostics on lines 2 and 3. Check all source bytes after both calls.
 
-  Expected: no IDs are allocated and no source is modified.
-
-## Invalid identity and recovery
+## Invalid identity
 
 ```markdown
 - [ ] Broken <!-- test id= -->
 - [ ] Correct <!-- test id=105 -->
 ```
 
-- [ ] Retain valid candidates while reporting malformed metadata <!-- test id=30 -->
-  - [ ] Parse the example above with LF, then with CRLF.
-  - [ ] Verify the first identity is Invalid, the second is Assigned("105"), and MalformedMetadata points to the first comment.
-  - [ ] Repeat using ID values `0`, `01`, `-1`, `TC-104`, and `new`; verify each is invalid.
-
-  Expected: a typo cannot silently become an unassigned case.
-
-## Ownership and uniqueness
+- [ ] Count recognizable cases and locate malformed metadata <!-- test id=30 -->
+  - [ ] Validate the example with LF, then with CRLF. Each exits 1 with two cases, one `malformed_metadata` on line 1 and no diagnostic for line 2.
+  - [ ] Replace the empty value in separate trials with `0`, `01`, `-1`, `TC-104` and `new`. Expect the same diagnostic in both validation modes.
 
 - [ ] Reject misplaced identity comments <!-- test id=31 -->
-  - [ ] Put a test comment on a continuation line or a nested step instead of the case opening line.
-  - [ ] Verify MisplacedMetadata is returned and the owning case is Invalid.
+  - [ ] Move an otherwise valid identity comment onto a nested checkbox, then onto an indented continuation line in a separate trial. Each returns `misplaced_metadata` at the actual comment.
 
 - [ ] Reject duplicate IDs and repeated metadata <!-- test id=32 -->
-  - [ ] Parse two cases using numeric ID `104`; verify both identities are Invalid and DuplicateId points to the later ID.
-  - [ ] Parse one case with two identical test comments; verify Invalid identity and MultipleMetadata.
+  - [ ] Give two cases ID 104. Expect `duplicate_id` on the later ID with the first ID as a related location.
+  - [ ] Use one case with two identical test comments on its opening line. Expect `multiple_metadata`.
 
-## Documentation and source preservation
+- [ ] Ignore metadata-looking text in examples <!-- test id=33 -->
+  - [ ] Save the example below. Draft is valid with one unassigned case. Publish produces only `missing_id`. Compare the source before and after.
 
-- [ ] Ignore metadata examples in code <!-- test id=33 -->
-  - [ ] Parse a case with an inline-code example of a test comment, plus a fenced code example containing malformed metadata.
-  - [ ] Verify examples produce no identity assignment or diagnostics.
-  - [ ] Verify the source remains unchanged.
+````markdown
+- [ ] Explain `<!-- test id=104 -->`
 
-Cross-file duplicates, permanent deleted-ID reservations, and ID assignment are outside this increment. Do not interpret an empty diagnostics list as full catalog acceptance.
+```markdown
+<!-- test id=bad -->
+```
+````

@@ -1,44 +1,29 @@
-# Read-only validation CLI
+# Read-only validation
 
-Run commands from the repository root. See the [CLI contract](../../docs/cli.md) for output fields and the [catalog instructions](../README.md). For negative tests, create a temporary repository instead of corrupting this catalog.
+Use the [committed sample fixture](../setup.md#prepare-the-shared-fixture) and the candidate executable. Use a fresh lab copy for each negative example. See the [validation contract](../../docs/cli.md#exit-codes-and-streams) for report fields.
 
-## Both output formats
+- [ ] Validate an assigned catalog in human-readable form <!-- test id=13 -->
+  - [ ] Run `q validate --mode publish`. Expect exit 0 and a summary of two files, three cases, zero unassigned and zero errors.
+  - [ ] Compare the fixture against its committed bytes and confirm no files changed.
 
-- [ ] Validate this catalog in human-readable form <!-- test id=13 -->
-  - [ ] Run `cargo run --locked -- validate --managed-dir cases`.
-  - [ ] Verify exit code 0 and a summary containing file, case, and unassigned counts.
-  - [ ] Verify catalog files are unchanged and no IDs were assigned.
+- [ ] Validate the same catalog with machine-readable output <!-- test id=14 -->
+  - [ ] Run `q validate --mode publish --format json`. Stdout parses as one JSON object with `schema_version: 2`, `status: "valid"`, `scope: "managed_directory"` and `validation_context.source: "working_tree"`.
+  - [ ] Expect the same summary as the human output and empty `diagnostics` and `errors` arrays.
 
-- [ ] Validate this catalog with machine-readable output <!-- test id=14 -->
-  - [ ] Run `cargo run --locked -- validate --format json` and parse stdout as JSON.
-  - [ ] Verify schema_version is 2, status is valid, and scope is managed_directory.
-  - [ ] Verify summary counts match the human-readable command and both error arrays are empty.
+- [ ] Return usable source locations for semantic errors in both formats <!-- test id=15 -->
+  - [ ] Use ID 1 on the first case in each document. Add `- [ ] Broken <!-- test id= -->` to `a.md`.
+  - [ ] Run `q validate` and `q validate --format json`. Both exit 1. Find the malformed metadata and cross-file duplicate using managed-relative paths and one-based lines/columns. The duplicate identifies both occurrences.
 
-  Cargo may print build messages on stderr. They are separate from the executable's report.
-
-## Diagnostics and failures
-
-- [ ] Return validation diagnostics in both formats <!-- test id=15 -->
-  - [ ] Create a temporary managed catalog with duplicate numeric IDs across files and malformed metadata.
-  - [ ] Run validation with each output format and verify exit code 1.
-  - [ ] Verify diagnostics include paths and source locations; cross-file duplicates include the first occurrence.
-
-- [ ] Distinguish load and usage failures from invalid content <!-- test id=16 -->
-  - [ ] Validate a missing managed directory and verify exit code 2.
-  - [ ] Repeat with JSON output and verify status error, null summary, and an io_error entry.
-  - [ ] Supply an unknown option with `--format json`; verify valid JSON with usage_error and exit code 2.
+- [ ] Distinguish usage and load errors from invalid content <!-- test id=16 -->
+  - [ ] Run `q validate --managed-dir missing --format json`. Expect exit 2, `status: "error"`, a null summary and `io_error`.
+  - [ ] Run `q validate --unknown --format json`. Expect exit 2 and one JSON report on stdout with `usage_error`. Repeat without JSON and check that the usage error appears on stderr.
 
 ## Selection and completeness
 
-- [ ] Report selected-file scope without claiming whole-catalog validity <!-- test id=17 -->
-  - [ ] Run `cargo run --locked -- validate --file parser/discovery.md --format json`.
-  - [ ] Verify scope is selected_files and summary counts include only that document.
-  - [ ] Verify validation_context reports the unselected documents read for identity context.
+- [ ] Report selected-file scope and counts <!-- test id=17 -->
+  - [ ] Remove ID 3 from the shared fixture. Run `q validate --file a.md --mode publish --format json`. Expect exit 0, `scope: "selected_files"`, one selected file, two cases and one context file.
+  - [ ] Repeat without `--file` and expect `missing_id` for ID 3's case. Selecting `cases/a.md`, `missing.md`, or `a.md` twice returns exit 2 and `invalid_selection`.
 
 - [ ] Distinguish draft content from locally publish-ready content <!-- test id=18 -->
-  - [ ] Validate a temporary catalog containing a numeric-ID case, a placeholder, a case without a comment, and a nested step.
-  - [ ] Verify draft mode permits all unassigned cases.
-  - [ ] Verify publish mode returns missing_id errors only for the two unassigned cases, not the step.
-  - [ ] Verify syntax and duplicate errors remain errors in either mode and no files change.
-
-These commands validate current local content only. They do not execute tests, check ID allocation/history policies, or publish Git content. Selected publish validation requires complete IDs only within its selected scope.
+  - [ ] Use the shared draft variant with an implicit missing ID, a placeholder, and nested steps. Run `q validate --mode draft --format json`. Expect exit 0, three cases and two unassigned.
+  - [ ] Run `q validate --mode publish --format json`. Expect exit 1 and two `missing_id` diagnostics, pointing at the implicit checkbox and explicit placeholder. Compare source bytes across both calls.
