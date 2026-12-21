@@ -36,7 +36,7 @@ The execution model separates the working catalog, mutable execution state, and 
 
 Use the filesystem loader and complete publish validation on the working tree. Capture ID, opening-line label and original relative path from the same parsed input. Persist the run and its complete membership atomically. New runs carry no Git reference, source blobs, hashes, or byte ranges. Existing immutable Git reads remain useful for explicit revision validation.
 
-The extension should reuse Rust parsing and identity rules. Build a workspace-wide ID index covering unopened files and overlay unsaved editor buffers for live navigation. Reconcile moves, deletions and branch switches before reporting absence. An incomplete or ambiguous scan must preserve annotations and mark affected matches unresolved. Decide how to handle unsaved buffers at creation before implementing the extension.
+The read-only desktop extension invokes qar directly for the run list, results and full saved-file catalog index. The index covers unopened files and supplies UTF-16 editor ranges and text fingerprints. The extension joins exact IDs and paints rows only when the editor text matches the scanned file. It refreshes on managed Markdown saves and explicit refresh. An incomplete or ambiguous scan preserves stored annotations and marks affected matches unresolved. Unsaved buffer indexing and automatic result refresh are later increments.
 
 Join workspace locations to fixed run membership by ID. Keep ranges transient. Editing Markdown invalidates the workspace index without writing run data. Result writes depend on stored membership and run state. Agents and VS Code use qar operations so clients share revision and attribution rules.
 

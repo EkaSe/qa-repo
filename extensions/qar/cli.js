@@ -1,0 +1,74 @@
+const { execFile } = require("node:child_process");
+const fs = require("node:fs/promises");
+const { constants } = require("node:fs");
+const path = require("node:path");
+const { promisify } = require("node:util");
+
+const runProcess = promisify(execFile);
+
+async function executable(configured) {
+    if (configured) {
+        if (!path.isAbsolute(configured)) {
+            throw new Error("Set qar.executablePath to an absolute executable path.");
+        }
+        await fs.access(configured, constants.X_OK).catch(() => {
+            throw new Error("The executable in qar.executablePath is unavailable.");
+        });
+        return configured;
+    }
+
+    const filename = process.platform === "win32" ? "qar.exe" : "qar";
+    for (const directory of (process.env.PATH ?? "").split(path.delimiter)) {
+        const absolute = directory.replace(/^"(.*)"$/, "$1");
+        if (!path.isAbsolute(absolute)) {
+            continue;
+        }
+        const candidate = path.join(absolute, filename);
+        try {
+            if ((await fs.stat(candidate)).isFile()) {
+                await fs.access(candidate, constants.X_OK);
+                return candidate;
+            }
+        } catch {
+            // Continue searching the remaining PATH entries.
+        }
+    }
+    throw new Error("qar was not found on PATH. Install qar or set qar.executablePath.");
+}
+
+async function invoke(configured, root, args, signal) {
+    const binary = await executable(configured);
+    let response;
+    try {
+        response = await runProcess(binary, [...args, "--repo-root", root, "--format", "json"], {
+            cwd: root,
+            signal,
+            windowsHide: true,
+            timeout: 20000,
+            maxBuffer: 32 * 1024 * 1024,
+        });
+    } catch (error) {
+        if (error.name === "AbortError") {
+            throw error;
+        }
+        let message;
+        try {
+            const report = JSON.parse(error.stderr || error.stdout);
+            message = report.error?.message ?? report.errors?.[0]?.message;
+            if (args[0] === "catalog" && report.command !== "catalog index") {
+                message = "This qar executable does not support catalog index. Build or install the preview version.";
+            }
+        } catch {
+            // Older clients and process launch failures can return plain text.
+        }
+        throw new Error(message || error.stderr?.trim() || "Could not read from qar.");
+    }
+
+    const report = JSON.parse(response.stdout);
+    if (report.schema_version !== 1 || report.command !== args.slice(0, 2).join(" ") || !report.result) {
+        throw new Error("Unexpected qar response. Build or install a version with catalog index support.");
+    }
+    return report.result;
+}
+
+module.exports = { invoke };

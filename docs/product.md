@@ -20,6 +20,8 @@ Use `qar init` to configure the managed directory. Write checklists in your edit
 
 VS Code is the primary interactive interface. Activate one run per workspace folder. Switching or deactivating a run changes the annotations while preserving editor tabs and cursor positions. Edit and save the original Markdown as usual. Git handles review and publication.
 
+The desktop preview supports one local workspace folder, an existing-run picker, sidebar progress, Problems diagnostics, and read-only gutter statuses. Dirty files temporarily hide their statuses. Save to refresh the index and use **qar: Refresh Run** after external result writes or file moves. [Preview setup](development.md#vs-code-preview)
+
 Show status in the gutter, with comments, execution source, and writer details available on demand. Provide quick pass, status selection, comment editing, and keyboard navigation. The sidebar shows progress and navigates to cases by status. Surface validation in Problems and offer explicit ID assignment.
 
 | Workspace observation | Active run behavior |

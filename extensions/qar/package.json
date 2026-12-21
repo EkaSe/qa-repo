@@ -1,0 +1,95 @@
+{
+  "name": "qar",
+  "displayName": "qar",
+  "description": "Inspect a standalone qar run beside your Markdown checklist.",
+  "version": "0.1.0",
+  "publisher": "EkaSe",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Testing"
+  ],
+  "main": "./extension.js",
+  "extensionKind": [
+    "ui"
+  ],
+  "activationEvents": [
+    "onView:qar.run"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "qar runs the local qar executable to read the checkout and its run database."
+    },
+    "virtualWorkspaces": false
+  },
+  "scripts": {
+    "test": "node --check extension.js && node --check cli.js && node test/model.test.js"
+  },
+  "contributes": {
+    "configuration": {
+      "title": "qar",
+      "properties": {
+        "qar.executablePath": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "description": "Absolute path to the qar executable. Leave empty to use qar from PATH."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "qar.pickRun",
+        "title": "Select Run",
+        "category": "qar",
+        "icon": "$(list-selection)"
+      },
+      {
+        "command": "qar.refresh",
+        "title": "Refresh Run",
+        "category": "qar",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "qar.clearRun",
+        "title": "Deactivate Run",
+        "category": "qar"
+      }
+    ],
+    "views": {
+      "explorer": [
+        {
+          "id": "qar.run",
+          "name": "qar Run"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "qar.run",
+        "contents": "[Select a run](command:qar.pickRun)",
+        "when": "!qar.runActive"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "qar.pickRun",
+          "when": "view == qar.run",
+          "group": "navigation@1"
+        },
+        {
+          "command": "qar.refresh",
+          "when": "view == qar.run && qar.runActive",
+          "group": "navigation@2"
+        },
+        {
+          "command": "qar.clearRun",
+          "when": "view == qar.run && qar.runActive"
+        }
+      ]
+    }
+  }
+}

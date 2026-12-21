@@ -19,6 +19,7 @@ const HELP: &str = "qar repository setup and catalog validation
 Usage: qar validate [--repo-root PATH] [--managed-dir PATH] [--revision REV] [--file PATH ...] [--mode draft|publish] [--format human|json]
        qar init [--repo-root PATH] [--managed-dir PATH] [--format human|json]
        qar fix [--repo-root PATH] [--offline] [--format human|json]
+       qar catalog index [--repo-root PATH] [--format json]
        qar run create|list|cases|close|export ...
        qar result record|overwrite|comment|reset ...
        qar config identity ...
@@ -47,6 +48,9 @@ struct Options {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "catalog") {
+        return cli::catalog_index::run(&args);
+    }
     if args
         .first()
         .is_some_and(|arg| arg == "run" || arg == "result")

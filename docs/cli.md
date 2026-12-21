@@ -40,6 +40,14 @@ The archive is one UTF-8 JSON object with `format_version: 1`, `run` (the closed
 
 Read the archive with any JSON tool, independently of qar or Git history. Store it outside the managed catalog if you commit it. The archive can contain writer emails and free-form notes. Evidence references travel as text and remain separate from any files they point to. Case history, import, and static HTML reporting are future work.
 
+## Catalog index
+
+`qar catalog index [--repo-root PATH] [--format json]` reads the complete saved managed catalog for editor integration. It emits JSON by default and does not create a run or read its database.
+
+The version 1 response on stdout contains `command: "catalog index"` and `result` with the discovered `repository_root`, `managed_directory`, `absence_reliable`, and `files`. Each file contains a managed-relative `path`, a `sha256` of its UTF-8 text with the initial BOM removed and line endings normalized to LF, and arrays of `cases` and `diagnostics`. A case has a decimal string or null `id`, an `identity` of `assigned`, `missing`, `invalid`, or `duplicate`, and the checkbox marker `range`. Diagnostic entries carry `code`, `message`, and `range`. Positions use zero-based lines and UTF-16 character offsets.
+
+Semantic diagnostics accompany a successful index. A malformed, misplaced, or repeated identity comment makes `absence_reliable` false because it can hide an ID. Acquisition and usage failures return a versioned `error` object on stderr with exit 2 and no partial index.
+
 ## ID allocation
 
 `qar fix [--repo-root PATH] [--offline] [--format human|json]`

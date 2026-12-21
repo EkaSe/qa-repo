@@ -60,6 +60,18 @@ Replace `RUN` and `CASE_ID` with values returned by the commands. Use `qar init`
 
 
 
+## VS Code preview
+
+Build qar with `cargo build --locked` and create a run with `cargo run --locked -- run create --name Smoke`. Open a desktop Extension Development Host from the repository root.
+
+```powershell
+code . --extensionDevelopmentPath "$PWD/extensions/qar"
+```
+
+In the development host, use one trusted local workspace folder. Put qar on PATH or set the user setting `qar.executablePath` to the absolute path of the new binary under `target/debug/` (`qar.exe` on Windows). Run **qar: Select Run** and open a managed Markdown file. The Explorer's **qar Run** view shows progress. Gutter icons and Problems use saved file positions. Use **qar: Refresh Run** to reflect CLI result updates or external moves.
+
+Run `npm --prefix extensions/qar test` for extension checks and `cargo test --locked --test catalog_index` for the index contract. For a desktop smoke test, record a result with the CLI, refresh in VS Code, and see the gutter update. Move the case to another managed file and refresh to check that the status follows the ID. Duplicate the ID in an unopened file and refresh to check that the editor flags the ambiguity.
+
 ## Repository conventions
 
 
