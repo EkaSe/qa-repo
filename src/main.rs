@@ -19,8 +19,10 @@ const HELP: &str = "qar repository setup and catalog validation
 Usage: qar validate [--repo-root PATH] [--managed-dir PATH] [--revision REV] [--file PATH ...] [--mode draft|publish] [--format human|json]
        qar init [--repo-root PATH] [--managed-dir PATH] [--format human|json]
        qar fix [--repo-root PATH] [--offline] [--format human|json]
-       qar local start|list|open|run|result ...
+       qar run create|list|cases|close ...
+       qar result record|overwrite|comment|reset ...
        qar config identity ...
+       qar local start|list|open|run|result ... (legacy directory workflow)
 
 Managed directory: explicit --managed-dir, then root qar.toml, then cases/.
 Without --repo-root, discover the nearest checkout root; otherwise use the current directory.
@@ -46,6 +48,12 @@ struct Options {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if args
+        .first()
+        .is_some_and(|arg| arg == "run" || arg == "result")
+    {
+        return cli::execution::run(&args);
+    }
     if args.first().is_some_and(|s| s == "fix") {
         return match cli::fix::run(&args) {
             Ok(output) => emit(output.as_bytes(), false, 0),

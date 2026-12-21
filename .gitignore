@@ -12,3 +12,5 @@ Thumbs.db
 Desktop.ini
 .DS_Store
 /.qar/runs/
+/.qar/runs.db
+/.qar/runs.db-*

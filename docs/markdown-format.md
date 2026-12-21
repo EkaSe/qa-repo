@@ -30,7 +30,7 @@ This API is extraction only: it does not check malformed identity comments, and 
 
 ## Agreed behavior
 
-Inside the managed directory, outermost Markdown checkboxes automatically become cases. Nested checkboxes become steps. Both checked and unchecked boxes identify cases; execution results remain server-managed.
+Inside the managed directory, outermost Markdown checkboxes automatically become cases. Nested checkboxes become steps. Both checked and unchecked boxes identify cases. qar stores run results separately from the checkbox state.
 
 Identity metadata uses case-sensitive HTML comments on the case's opening line, after its checkbox. `<!-- test id=104 -->` assigns identity, while `<!-- test -->` or no comment means unassigned. IDs are positive ASCII decimal strings without leading zeros; no TC prefix or `new` value is accepted. Explicit `qar fix` implements allocation/minimal filesystem write-back; see the [CLI contract](cli.md#id-allocation).
 
@@ -48,7 +48,7 @@ Unclosed test comments are diagnosed through the current line, then scanning con
 
 Preserve original source and unrelated Markdown. Parsing continues through recoverable errors, returning recognizable cases and location-based diagnostics rather than failing the entire extraction. Recovery must not silently invent identities or boundaries. Exact recovery rules for ambiguous regions remain unresolved.
 
-Malformed test metadata and invalid/duplicate IDs block complete-catalog publish validation. Draft validation permits missing IDs/placeholders; creation and incoming Git snapshots require assigned unique IDs. An invalid selected snapshot stops creation, without falling back to an older valid catalog. Existing runs retain their saved source/annotations. Unrelated prose/comments are preserved. Future interactive editing must retain drafts and diagnostics without discarding or guessing existing annotations; its exact draft/save/execution boundary remains undecided, rather than automatically applying strict creation rules to every keystroke. See [editing behavior](product.md#source-editing-from-runs--future).
+Malformed test metadata and invalid or duplicate IDs block complete-catalog publish validation. Draft validation permits missing IDs and placeholders. Run creation validates the complete saved working catalog and requires assigned unique IDs. Existing SQLite runs retain their original labels, membership and results when source changes. Unrelated prose and comments are preserved. For the planned workspace overlay, see [VS Code execution](product.md#vs-code-execution).
 
 ## Illustrative syntax
 

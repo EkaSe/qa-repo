@@ -4,7 +4,7 @@ Rust modular monolith, explicit types/data flow, and shared domain operations ac
 
 ## Code structure and stack
 
-The Rust crate contains Markdown parsing and catalog validation, Git CLI reads, and portable run storage. The qar binary adapts those rules to the CLI. The interactive viewer uses Axum and Tokio on loopback with embedded assets. Browser control tests use Node.
+The Rust crate contains Markdown parsing and catalog validation, Git CLI reads, and SQLite execution storage. The qar binary adapts those rules to the CLI. The legacy directory viewer uses Axum and Tokio on loopback with embedded assets. Browser control tests use Node.
 
 ## Acquisition, parsing, and validation
 
@@ -28,15 +28,43 @@ Commands use argument arrays, not a shell. NUL-delimited records preserve filena
 
 No checkout, index/ref mutation, fetch/push, filters, or line-ending conversion occurs. Committed ranges may differ from worktree CRLF ranges. The managed tree must exist. Reject links/submodules, non-UTF-8 source/names, and backslash/colon/ambiguous managed components; regular/executable blobs are supported. Git subset reads are not implemented. Pruning causes failure; one subprocess per tree/blob favors simplicity over batching. Deadlines, cancellation, and resource bounds remain open.
 
-## Working documents and patch bases
+## Standalone run design
 
-Future increments requiring bounded approval: retain immutable starting and patch-base catalogs, initially identical. Run-specific immutable document-version overrides form the editable working copy without copying every starting document. Saves require expected document revisions and the run directory lock; annotation writes retain their own revision checks. Result membership currently comes from the starting catalog and must account for added and deleted working cases. Retain deleted/ambiguous annotations and last-known text. Draft persistence, invalid-save/execution boundaries, new IDs, and orphan display remain unresolved; never infer attachment by location/wording.
+The execution model separates the working catalog, mutable execution state, and planned portable closed-run records. The [product workflow](product.md#local-run-workflow) defines what users retain.
 
-Review/patch generation uses retained base/working bytes, preserving line endings/unrelated text and identifying the base commit. Initially the base is the starting commit. File additions/deletions/renames, path quoting, no-final-newline/NUL handling, and patch-engine choice need a bounded contract with Git-apply round-trip tests. Closure freezes documents and annotations together; patches remain downloadable. Until tested-version tracking exists, execution version remains unknown. Later manual freshness uses opening-row instruction text, excluding ID/path/offsets and surrounding prose/nested steps; commit publication alone is not its key.
+### Creation and workspace matching
 
-Explicit upstream integration completely validates an incoming snapshot, plans a three-way merge of patch base / working / incoming, and rechecks working state and openness before atomic application. Preserve newer annotations rather than copying stale result state from a merge plan. Conflicts/cancellation/concurrent edits leave old state/base unchanged. Only successful integration advances the patch base, never the starting commit. Identical published edits then disappear from pending diffs without making unchanged wording stale. Version portable formats when multiple bases/working documents arrive; never reinterpret legacy `commit_id` as a moving base.
+Use the filesystem loader and complete publish validation on the working tree. Capture ID, opening-line label and original relative path from the same parsed input. Persist the run and its complete membership atomically. New runs carry no Git reference, source blobs, hashes, or byte ranges. Existing immutable Git reads remain useful for explicit revision validation.
+
+The extension should reuse Rust parsing and identity rules. Build a workspace-wide ID index covering unopened files and overlay unsaved editor buffers for live navigation. Reconcile moves, deletions and branch switches before reporting absence. An incomplete or ambiguous scan must preserve annotations and mark affected matches unresolved. Decide how to handle unsaved buffers at creation before implementing the extension.
+
+Join workspace locations to fixed run membership by ID. Keep ranges transient. Editing Markdown invalidates the workspace index without writing run data. Result writes depend on stored membership and run state. Agents and VS Code use qar operations so clients share revision and attribution rules.
+
+### Local storage
+
+Use one Git-ignored SQLite database per checkout at `.qar/runs.db`. Linked worktrees keep independent runs. Offline allocation still shares its counter and lock in the Git common directory.
+
+| Record | Contents |
+| --- | --- |
+| Run | UUID, optional name, creation and closure timestamps |
+| Member | Run UUID and case ID as key, stored label and original path |
+| Result | Reference to a member, status, JSON details, revision, execution source, writer snapshot with update time |
+
+Reuse the domain checks in `result_policy.rs`. Serialize closure and writes through short immediate transactions, check openness, membership and expected revision, and update one result row. Concurrent first writes yield one winner. A stale write or failed transaction leaves saved state intact. Keep Markdown reads and parsing outside this path.
+
+The native executable bundles SQLite through `rusqlite`. The first increment uses rollback journaling, full synchronization and a two-second busy timeout. Case reads return progress and filtered annotations from one read transaction. Measure contention, query latency and WAL behavior on Windows and Linux before introducing change cursors or switching journal mode.
+
+### Export, history and migration
+
+Serialize closed state deterministically into one versioned JSON file with stable case ordering. Include all members, even those without results, plus run metadata and every retained result field. A static HTML renderer can use the same data without a checkout or running helper. Evaluate a single self-contained HTML file.
+
+For future history, deduplicate identical records by run UUID and content. Surface conflicting copies of a UUID for review. Decide how discovery and indexing handle changed or missing archives. Keep repository archives outside the managed catalog.
+
+The repository's retired, result-free directory run can be recreated from the working tree. A directory-run importer is outside scope. Keep offline counter and pending legacy seed reconciliation independent of execution storage. The remaining directory CLI and browser code can be retired after the closed JSON and report workflow is available.
 
 ## Standalone directories and portable data
+
+The legacy `qar local` workflow creates directory runs from validated commits. These storage and locking rules apply to that workflow until it is retired.
 
 `local_identity.rs` owns validated user configuration and self-declared writer snapshots. CLI/HTTP adapters resolve it per write, keeping ambient configuration out of pure run models. Native locks and atomic replacement protect configuration updates. The viewer attaches writer metadata from its local configuration. Export preserves validated legacy attribution.
 
@@ -53,6 +81,8 @@ A read-only legacy qar-local.json reader remains solely for offline allocation m
 `result_policy.rs` supplies pure writable/revision checks to memory and directory models; backends own locking/atomicity. Portable validation verifies hashes, reparses source in publish mode, and checks the complete case index, membership, positive signed-bigint-compatible revisions, timestamps, and unknown execution-version labels. It validates contents, not membership in a project's published history. Exports use the same bundle conversion and artifact confirmation helper. A reviewed fingerprint is rechecked under the file lock; no broad force flag bypasses stale confirmation. Identical exports are no-ops. Existing unrelated/corrupt destinations are refused rather than deleted.
 
 ## Viewer and live delivery
+
+The following describes the existing browser implementation. Future interactive work prioritizes the native VS Code editor.
 
 Offline exports generate an entry page and separate document pages. The interactive loopback viewer shares the Markdown renderer and reads only the selected source. State and live refresh use a locked manifest for counts and active-document annotations. A bounded WebSocket feed sends refresh hints when it observes a changed manifest. Save and close operations validate the run and use the same directory lock. The helper validates origin, numeric host and the per-process request token.
 

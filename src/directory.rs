@@ -440,12 +440,6 @@ pub(crate) fn legacy_allocation_seed(root: &Path) -> Result<Option<LegacyAllocat
     read_legacy_seed(&common)
 }
 
-pub fn create(root: &Path) -> Result<Bundle, Error> {
-    let checkout =
-        crate::git_worktree_root(root).map_err(|e| error("git_read_failed", e.to_string()))?;
-    crate::local_workflow::prepare_source(&checkout, None, None)
-}
-
 #[cfg(all(test, unix))]
 mod lock_tests {
     use super::*;

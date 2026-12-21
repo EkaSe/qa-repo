@@ -1,4 +1,4 @@
-# Repository setup and validation CLI
+# CLI reference
 
 ## Local user identity
 
@@ -10,7 +10,34 @@ Local CLI/browser result writes require configured identity. The viewer uses its
 
 Result metadata is optional `attribution: {writer: {name, email, kind}, updated_at, source: "self_declared"}`. Timestamp is UTC with microsecond precision. Every successful replacement, including comment edits/resets, replaces attribution; conflicts and closure preserve it. Hover the viewer's status control/cell for authorship. Archive export preserves original author metadata. Local write time/identity does not prove case wording was executed.
 
+## Standalone execution
+
+```text
+qar run create [--name NAME]
+qar run list [--state open|closed]
+qar run cases RUN [--id ID] [--status STATUS] [--file MANAGED_RELATIVE_PATH]
+qar result record RUN ID --status STATUS --execution-source SOURCE [--details-file PATH]
+qar result overwrite RUN ID --expected-revision REV --status STATUS --execution-source SOURCE [--details-file PATH]
+qar result comment RUN ID --expected-revision REV --comment TEXT
+qar result comment RUN ID --expected-revision REV --clear
+qar result reset RUN ID --expected-revision REV
+qar run close RUN
+```
+
+All commands accept `--repo-root PATH` and `--format human|json` after positionals. Run arguments are UUIDs, and case IDs are decimal strings. The CLI discovers the checkout from the current directory or the supplied path. Creation reads the saved working files from the configured managed directory (default `cases/`) and requires complete assigned-ID validation. It includes saved uncommitted changes. Each successful create captures the current IDs, opening-line labels and original paths in `.qar/runs.db`. It never assigns IDs or edits Markdown. Existing runs use their stored membership even when the working catalog changes or is unavailable.
+
+List returns newest first. Case filters combine by intersection and select existing membership. `--file` matches the exact original path with slash separators. It does not follow a moved file. A query with no matches returns an empty list. `not_run` includes absent and reset results. An absent result is JSON `null`; a reset result retains its record and revision. Case queries use metadata only. Read current checklist instructions in the working files by ID.
+
+Outcomes use `passed`, `failed`, `skipped`, or `blocked` and require `manual`, `agent`, or `automation` as execution source. First write requires absence. Explicit overwrite replaces the full outcome and details. Comment updates preserve status, execution source, and other JSON object fields. Opaque JSON details require explicit replacement. Reset keeps details, clears execution source, and advances the revision. Every successful write updates attribution from the configured identity. Closing freezes the run and its timestamp. A repeated close fails. Creation, reads, and close do not require identity.
+
+JSON success uses stdout with `schema_version: 1`, `command`, and `result`. Writes return the UUID, case ID and updated result. Result revisions are positive decimal **strings** so a client can round-trip them exactly. Failures use the same envelope on stderr with `error.code` and `error.message`; catalog diagnostics also include `error.diagnostics` and exit 1. Other failures exit 2. Important codes include `result_exists`, `result_missing`, `revision_conflict`, `run_closed`, `unknown_run`, `unknown_case`, and `storage_busy`. A timeout or lost response calls for a fresh read before another write.
+
+The legacy directory commands below are separate. Closed JSON export for SQLite runs and the VS Code interface are subsequent increments.
+
+
 ## Standalone runs and export
+
+The commands in this section operate on legacy directory runs.
 
 ```text
 qar local run create --repo-root PATH --out DIR [--branch NAME | --revision REV]
@@ -206,58 +233,3 @@ Git load errors have null path/scope and use `git_not_found`, `git_process_io`, 
 Test commands and extensible fixtures are documented in [development](development.md#checks-and-fixtures).
 
 Offline counter v2 reads and upgrades v1 and reconciles legacy `qar-local.json` once.
-
-## Proposed standalone execution commands
-
-The current CLI supports an initial agent-assisted trial. The commands in the proposed column are candidates for review.
-
-| Need | Current CLI | Proposed increment |
-| --- | --- | --- |
-| Discover open runs | `qar local list --repo-root PATH --format json` already emits the name, UUID, path, source, state and progress, newest first. It discovers UUID directories under that checkout's `.qar/runs`. Use a known path for custom locations. | Keep the current listing. Filter open runs in the caller. |
-| Select outstanding work | `qar local run show DIR --format json` returns the complete portable bundle. Join its manifest cases and results and filter in the caller. | `qar local case list DIR [--file PATH \| --directory PATH \| --id ID] [--status STATUS] --format json`. Return metadata and current revisions without reading Markdown bodies. |
-| Read context and review a conflict | Read the matching saved document in `sources` by its hash and use the case's UTF-8 byte range. | `qar local case show DIR ID --format json` returns the full saved document for that case, its byte span, and the current result. Fetch linked context with the full bundle when needed. |
-| Submit a result | `local result record` is first-write only. `overwrite` requires `--expected-revision`. Both accept `--details-file` and require `--execution-source` for outcomes. | Add optional `--expect-run UUID`. |
-| Interpret failures | The CLI writes text to stderr and exits 2. Domain errors already have codes internally. | For these query/write commands in JSON mode, keep stdout for success and emit one structured error on stderr. Preserve exit 2. |
-| Keep evidence | `details` already carries structured notes. Export preserves the JSON value. | Use references in `details`. Defer attaching or copying evidence files into the archive. |
-
-Filters select views of existing membership. File and directory paths are relative to the run's managed root. Directory matches use complete path components. The single path or ID selector can be combined with a status. `--status not_run` includes both absent and explicitly reset results. Preserve this distinction in the response. A valid filter with no matches returns an empty list. A direct show of an unknown ID returns `unknown_case`. Read the manifest under the existing lock. A focused show verifies the selected saved blob, using the same scoped reader as the viewer or an adaptation that chooses by case ID under one lock.
-
-Illustrative response to `qar local case list RUN --directory auth --status not_run --format json`
-
-```json
-{"run_id":"20a12cda-f43c-44f1-907a-07a82fe0600c","state":"open","cases":[
-  {"id":"41","document_path":"auth/sign-in.md","status":"not_run","revision":null},
-  {"id":"42","document_path":"auth/sign-in.md","status":"not_run","revision":3}
-]}
-```
-
-A missing revision means a first write is possible. Revision 3 indicates a reset result already exists. The default agent policy skips it unless the user asks to rerun reset cases.
-
-Illustrative response to `qar local case show RUN 41 --format json`
-
-```json
-{"run_id":"20a12cda-f43c-44f1-907a-07a82fe0600c","state":"open",
- "case":{"id":"41","document_path":"auth/sign-in.md","source_start":33,"source_end":80},
- "source":"# Sign-in\n\nUse the test tenant.\n\n- [ ] Sign in successfully <!-- test id=41 -->\n",
- "result":null}
-```
-
-Proposed submit command
-
-```text
-qar local result record RUN 41 --expect-run 20a12cda-f43c-44f1-907a-07a82fe0600c --status failed --execution-source agent --details-file result.json --format json
-```
-
-```json
-{"comment":"Valid staging credentials returned HTTP 500.",
- "expected":"The test account reaches the home page.",
- "actual":"The sign-in request returned HTTP 500.",
- "steps":["Open staging sign-in","Submit the assigned test account"],
- "evidence":[{"kind":"screenshot","ref":"evidence/sign-in-41.png"}]}
-```
-
-qar can keep the details schema open. Define the example relative to an agreed evidence directory and record its location in the execution handoff. Archive export carries the reference text. The referenced file travels separately. Keep secrets and sensitive account data out of evidence and notes.
-
-A proposed rejection returns `{"code":"result_exists","message":"Result already exists at revision 1; explicit overwrite is required"}` on stderr. Use stable codes for revision conflicts, a closed run, lock contention, a replaced run and invalid input. A lock rejection can be retried after a fresh read confirms the same run and eligible result. A timeout or lost output calls for reconciliation, including rereading the saved result. Treat an already-present matching result as observed state and do not infer who wrote it from equality. No automatic overwrite follows a conflict. For a specifically authorized rerun of an explicitly reset case, reread, require the matching run UUID and submit an overwrite using the observed revision.
-
-Check `--expect-run` inside the same directory lock as the write, using the run identity guard already available to the viewer. This closes the race between a CLI read and directory replacement. Rechecking before executing reduces overlap. It cannot reserve an application action, so coordinate case or account ownership with the human tester when actions cannot safely run twice. Defer work claiming and batch writes until the single-case workflow shows a concrete need.

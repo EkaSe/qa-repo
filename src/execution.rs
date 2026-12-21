@@ -1,0 +1,628 @@
+//! Metadata-only standalone execution. Markdown is read only when creating membership.
+use crate::{
+    Catalog, Identity, ResultStatus, RunError, RunState, ValidationMode,
+    local_identity::Attribution,
+    portable::{Error, ExecutionSource, error, now},
+    result_policy,
+};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use serde::Serialize;
+use serde_json::Value;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use uuid::Uuid;
+
+const SCHEMA: &str = "
+    CREATE TABLE runs (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT,
+        created_at TEXT NOT NULL,
+        closed_at TEXT
+    ) STRICT;
+    CREATE TABLE members (
+        run_id TEXT NOT NULL REFERENCES runs(id),
+        case_id TEXT NOT NULL,
+        label TEXT NOT NULL,
+        original_path TEXT NOT NULL,
+        PRIMARY KEY (run_id, case_id)
+    ) STRICT;
+    CREATE TABLE results (
+        run_id TEXT NOT NULL,
+        case_id TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('not_run','passed','failed','skipped','blocked')),
+        details TEXT,
+        revision INTEGER NOT NULL CHECK (revision > 0),
+        execution_source TEXT CHECK (execution_source IN ('manual','agent','automation')),
+        attribution TEXT NOT NULL,
+        PRIMARY KEY (run_id, case_id),
+        FOREIGN KEY (run_id, case_id) REFERENCES members(run_id, case_id),
+        CHECK ((status = 'not_run') = (execution_source IS NULL))
+    ) STRICT;
+    PRAGMA application_id = 1363235377;
+    PRAGMA user_version = 1;
+";
+const APPLICATION_ID: i32 = 1363235377; // QAR1
+
+#[derive(Debug)]
+pub enum CreateError {
+    InvalidCatalog(Box<Catalog>),
+    Failed(Error),
+}
+
+impl From<Error> for CreateError {
+    fn from(value: Error) -> Self {
+        Self::Failed(value)
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct RunSummary {
+    pub id: Uuid,
+    pub name: Option<String>,
+    pub created_at: String,
+    pub closed_at: Option<String>,
+    pub state: RunState,
+    pub case_count: i64,
+    pub completed: i64,
+    pub counts: Counts,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Counts {
+    pub passed: i64,
+    pub failed: i64,
+    pub skipped: i64,
+    pub blocked: i64,
+    pub not_run: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Case {
+    pub id: String,
+    pub label: String,
+    pub original_path: String,
+    pub result: Option<Result>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Result {
+    pub status: ResultStatus,
+    pub details: Option<Value>,
+    #[serde(serialize_with = "serialize_revision")]
+    pub revision: u64,
+    pub execution_source: Option<ExecutionSource>,
+    pub attribution: Attribution,
+}
+
+fn serialize_revision<S: serde::Serializer>(
+    revision: &u64,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    serializer.collect_str(revision)
+}
+
+type Outcome<T> = std::result::Result<T, Error>;
+
+#[derive(Debug)]
+pub enum Change {
+    Record {
+        status: ResultStatus,
+        source: ExecutionSource,
+        details: Option<Value>,
+    },
+    Overwrite {
+        expected: u64,
+        status: ResultStatus,
+        source: ExecutionSource,
+        details: Option<Value>,
+    },
+    Comment {
+        expected: u64,
+        comment: Option<String>,
+    },
+    Reset {
+        expected: u64,
+    },
+}
+
+fn sql_error(cause: rusqlite::Error) -> Error {
+    let code = match cause.sqlite_error_code() {
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) => {
+            "storage_busy"
+        }
+        _ => "storage_error",
+    };
+    error(code, cause.to_string())
+}
+
+fn io_error(cause: std::io::Error) -> Error {
+    error("storage_error", cause.to_string())
+}
+
+fn encode(value: &impl Serialize) -> Outcome<String> {
+    serde_json::to_string(value).map_err(|cause| error("storage_error", cause.to_string()))
+}
+
+fn decode<T: serde::de::DeserializeOwned>(stored: String) -> rusqlite::Result<T> {
+    serde_json::from_str(&stored).map_err(|cause| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(cause))
+    })
+}
+
+fn decode_enum<T: serde::de::DeserializeOwned>(stored: String) -> rusqlite::Result<T> {
+    T::deserialize(Value::String(stored)).map_err(|cause| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(cause))
+    })
+}
+
+fn regular_file(path: &Path) -> Outcome<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) if crate::filesystem::inspect(path).is_ok_and(|metadata| metadata.is_file()) => {
+            Ok(true)
+        }
+        Ok(_) => Err(error(
+            "unsafe_path",
+            format!("Expected a regular file at {}", path.display()),
+        )),
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(cause) => Err(io_error(cause)),
+    }
+}
+
+fn database_path(root: &Path, create: bool) -> Outcome<Option<PathBuf>> {
+    let parent = root.join(".qar");
+    if !create
+        && matches!(fs::symlink_metadata(&parent), Err(cause) if cause.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Ok(None);
+    }
+    if create {
+        // Treat AlreadyExists as a concurrent creator; inspect before opening anything.
+        match fs::create_dir(&parent) {
+            Ok(()) => (),
+            Err(cause) if cause.kind() == std::io::ErrorKind::AlreadyExists => (),
+            Err(cause) => return Err(io_error(cause)),
+        }
+    }
+    let parent = crate::directory::directory(&parent, false)?;
+    let path = parent.join("runs.db");
+    let exists = regular_file(&path)?;
+    for sidecar in ["runs.db-journal", "runs.db-wal", "runs.db-shm"] {
+        regular_file(&parent.join(sidecar))?;
+    }
+    if create {
+        let ignore = parent.join(".gitignore");
+        if !regular_file(&ignore)? {
+            use std::io::Write;
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(ignore)
+            {
+                Ok(mut file) => file
+                    .write_all(b"/.gitignore\n/runs.db\n/runs.db-*\n")
+                    .map_err(io_error)?,
+                Err(cause) if cause.kind() == std::io::ErrorKind::AlreadyExists => (),
+                Err(cause) => return Err(io_error(cause)),
+            }
+        }
+    }
+    Ok((create || exists).then_some(path))
+}
+
+fn open(root: &Path, create: bool) -> Outcome<Option<Connection>> {
+    let Some(path) = database_path(root, create)? else {
+        return Ok(None);
+    };
+    // Queries may need to recover a hot rollback journal after an interrupted write.
+    let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE;
+    if create {
+        flags |= OpenFlags::SQLITE_OPEN_CREATE;
+    }
+    let mut connection = Connection::open_with_flags(path, flags).map_err(sql_error)?;
+    connection
+        .busy_timeout(Duration::from_secs(2))
+        .map_err(sql_error)?;
+    connection
+        .pragma_update(None, "foreign_keys", true)
+        .map_err(sql_error)?;
+    connection
+        .pragma_update(None, "synchronous", "FULL")
+        .map_err(sql_error)?;
+    let identify = |db: &Connection| -> rusqlite::Result<(i32, i32)> {
+        db.query_row("SELECT application_id, user_version FROM pragma_application_id(), pragma_user_version()", [],
+            |r| Ok((r.get(0)?, r.get(1)?)))
+    };
+    let mut identity = identify(&connection).map_err(sql_error)?;
+    if create && identity != (APPLICATION_ID, 1) {
+        let tx = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        identity = identify(&tx).map_err(sql_error)?;
+        if identity == (0, 0) {
+            let empty = tx
+                .query_row("SELECT NOT EXISTS (SELECT 1 FROM sqlite_schema)", [], |r| {
+                    r.get::<_, bool>(0)
+                })
+                .map_err(sql_error)?;
+            if empty {
+                tx.execute_batch(SCHEMA).map_err(sql_error)?;
+                identity = (APPLICATION_ID, 1);
+            }
+        }
+        tx.commit().map_err(sql_error)?;
+    }
+    if identity != (APPLICATION_ID, 1) {
+        return Err(error(
+            "unsupported_run_database",
+            "Expected a qar run database with schema version 1",
+        ));
+    }
+    Ok(Some(connection))
+}
+
+pub fn create(root: &Path, name: Option<&str>) -> std::result::Result<RunSummary, CreateError> {
+    if name.is_some_and(|name| name.trim().is_empty() || name.chars().any(char::is_control)) {
+        return Err(error("invalid_name", "Run name must be a nonempty single line").into());
+    }
+    let config = crate::read_repository_config(root)
+        .map_err(|cause| error(cause.code, cause.to_string()))?;
+    let managed = config
+        .as_ref()
+        .map_or(Path::new("cases"), |c| c.managed_directory());
+    if managed
+        .components()
+        .next()
+        .is_some_and(|c| c.as_os_str().eq_ignore_ascii_case(".qar"))
+    {
+        return Err(error(
+            "invalid_managed_directory",
+            "The .qar directory is reserved for local run storage",
+        )
+        .into());
+    }
+    let mut catalog = crate::read_catalog(root, managed)
+        .map_err(|cause| error("catalog_load_failed", cause.to_string()))?;
+    catalog.validate(ValidationMode::Publish);
+    if !catalog.diagnostics.is_empty() {
+        return Err(CreateError::InvalidCatalog(Box::new(catalog)));
+    }
+    let mut members = Vec::new();
+    for document in catalog.documents {
+        let original_path = document
+            .path
+            .components()
+            .map(|component| component.as_os_str().to_str())
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| error("invalid_case_path", "Case paths must be UTF-8"))?
+            .join("/");
+        for candidate in document.parsed.cases {
+            let Identity::Assigned(id) = candidate.identity else {
+                return Err(error("invalid_catalog", "A case has no unique assigned ID").into());
+            };
+            let marker_end = document.parsed.items[candidate.item_index].marker_range.end;
+            let source = &document.source;
+            let line_end = marker_end
+                + source[marker_end..]
+                    .find(['\r', '\n'])
+                    .unwrap_or(source.len() - marker_end);
+            let mut label = source[marker_end..line_end].to_owned();
+            for range in candidate.comment_ranges.iter().rev() {
+                label.replace_range(range.start - marker_end..range.end - marker_end, "");
+            }
+            members.push((id, label.trim().to_owned(), original_path.clone()));
+        }
+    }
+
+    let id = Uuid::new_v4();
+    let mut connection = open(root, true)?.expect("creation always opens storage");
+    let tx = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(sql_error)?;
+    tx.execute(
+        "INSERT INTO runs (id, name, created_at) VALUES (?1, ?2, ?3)",
+        params![id.to_string(), name, now()],
+    )
+    .map_err(sql_error)?;
+    {
+        let mut insert = tx
+            .prepare("INSERT INTO members VALUES (?1, ?2, ?3, ?4)")
+            .map_err(sql_error)?;
+        for (case_id, label, path) in members {
+            insert
+                .execute(params![id.to_string(), case_id, label, path])
+                .map_err(sql_error)?;
+        }
+    }
+    let summary = summary(&tx, id)?;
+    tx.commit().map_err(sql_error)?;
+    Ok(summary)
+}
+
+const SUMMARIES: &str = "
+    SELECT r.id, name, created_at, closed_at, count(m.case_id),
+        count(CASE WHEN status = 'passed' THEN 1 END), count(CASE WHEN status = 'failed' THEN 1 END),
+        count(CASE WHEN status = 'skipped' THEN 1 END), count(CASE WHEN status = 'blocked' THEN 1 END)
+    FROM runs r LEFT JOIN members m ON r.id = m.run_id
+    LEFT JOIN results o ON m.run_id = o.run_id AND m.case_id = o.case_id
+    WHERE (?1 IS NULL OR r.id = ?1)
+      AND (?2 IS NULL OR (closed_at IS NOT NULL) = ?2)
+    GROUP BY r.id
+    ORDER BY created_at DESC, r.id DESC
+";
+
+fn read_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<RunSummary> {
+    let id = Uuid::parse_str(&row.get::<_, String>(0)?).map_err(|cause| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(cause))
+    })?;
+    let closed_at: Option<String> = row.get(3)?;
+    let state = if closed_at.is_some() {
+        RunState::Closed
+    } else {
+        RunState::Open
+    };
+    let (case_count, passed, failed, skipped, blocked) = (
+        row.get::<_, i64>(4)?,
+        row.get::<_, i64>(5)?,
+        row.get::<_, i64>(6)?,
+        row.get::<_, i64>(7)?,
+        row.get::<_, i64>(8)?,
+    );
+    let completed = passed + failed + skipped + blocked;
+    Ok(RunSummary {
+        id,
+        name: row.get(1)?,
+        created_at: row.get(2)?,
+        closed_at,
+        state,
+        case_count,
+        completed,
+        counts: Counts {
+            passed,
+            failed,
+            skipped,
+            blocked,
+            not_run: case_count.saturating_sub(completed),
+        },
+    })
+}
+
+fn unknown_run(id: Uuid) -> Error {
+    error("unknown_run", format!("Run {id} is not in this checkout"))
+}
+
+fn summary(db: &Connection, id: Uuid) -> Outcome<RunSummary> {
+    db.query_row(
+        SUMMARIES,
+        params![id.to_string(), None::<bool>],
+        read_summary,
+    )
+    .optional()
+    .map_err(sql_error)?
+    .ok_or_else(|| unknown_run(id))
+}
+
+pub fn list(root: &Path, state: Option<RunState>) -> Outcome<Vec<RunSummary>> {
+    let Some(db) = open(root, false)? else {
+        return Ok(Vec::new());
+    };
+    let mut statement = db.prepare(SUMMARIES).map_err(sql_error)?;
+    let rows = statement
+        .query_map(
+            params![None::<String>, state.map(|state| state == RunState::Closed)],
+            read_summary,
+        )
+        .map_err(sql_error)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(sql_error)
+}
+
+fn read_result(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<Result> {
+    Ok(Result {
+        status: decode_enum(row.get(offset)?)?,
+        details: row
+            .get::<_, Option<String>>(offset + 1)?
+            .map(decode)
+            .transpose()?,
+        revision: row.get::<_, i64>(offset + 2)? as u64,
+        execution_source: row
+            .get::<_, Option<String>>(offset + 3)?
+            .map(decode_enum)
+            .transpose()?,
+        attribution: decode(row.get(offset + 4)?)?,
+    })
+}
+
+pub fn cases(
+    root: &Path,
+    id: Uuid,
+    case_id: Option<&str>,
+    status: Option<ResultStatus>,
+    file: Option<&str>,
+) -> Outcome<(RunSummary, Vec<Case>)> {
+    let mut db = open(root, false)?.ok_or_else(|| unknown_run(id))?;
+    let tx = db.transaction().map_err(sql_error)?;
+    let summary = summary(&tx, id)?;
+    let mut statement = tx.prepare("
+        SELECT m.case_id, label, original_path, status, details, revision, execution_source, attribution
+        FROM members m LEFT JOIN results r ON m.run_id = r.run_id AND m.case_id = r.case_id
+        WHERE m.run_id = ?1 AND (?2 IS NULL OR m.case_id = ?2)
+          AND (?3 IS NULL OR coalesce(status, 'not_run') = ?3)
+          AND (?4 IS NULL OR original_path = ?4)
+        ORDER BY original_path, length(m.case_id), m.case_id
+    ").map_err(sql_error)?;
+    let rows = statement
+        .query_map(
+            params![
+                id.to_string(),
+                case_id,
+                status.map(ResultStatus::as_str),
+                file
+            ],
+            |row| {
+                Ok(Case {
+                    id: row.get(0)?,
+                    label: row.get(1)?,
+                    original_path: row.get(2)?,
+                    result: if row.get::<_, Option<i64>>(5)?.is_some() {
+                        Some(read_result(row, 3)?)
+                    } else {
+                        None
+                    },
+                })
+            },
+        )
+        .map_err(sql_error)?;
+    Ok((
+        summary,
+        rows.collect::<rusqlite::Result<_>>().map_err(sql_error)?,
+    ))
+}
+
+fn run_state(db: &Connection, id: Uuid) -> Outcome<RunState> {
+    let closed = db
+        .query_row(
+            "SELECT closed_at IS NOT NULL FROM runs WHERE id = ?1",
+            [id.to_string()],
+            |row| row.get::<_, bool>(0),
+        )
+        .optional()
+        .map_err(sql_error)?
+        .ok_or_else(|| unknown_run(id))?;
+    Ok(if closed {
+        RunState::Closed
+    } else {
+        RunState::Open
+    })
+}
+
+pub fn close(root: &Path, id: Uuid) -> Outcome<RunSummary> {
+    let mut db = open(root, false)?.ok_or_else(|| unknown_run(id))?;
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(sql_error)?;
+    let changed = tx
+        .execute(
+            "UPDATE runs SET closed_at = ?2 WHERE id = ?1 AND closed_at IS NULL",
+            params![id.to_string(), now()],
+        )
+        .map_err(sql_error)?;
+    if changed == 0 {
+        run_state(&tx, id)?;
+        return Err(RunError::Closed.into());
+    }
+    let summary = summary(&tx, id)?;
+    tx.commit().map_err(sql_error)?;
+    Ok(summary)
+}
+
+pub fn update(
+    root: &Path,
+    id: Uuid,
+    case_id: &str,
+    change: Change,
+    mut attribution: Attribution,
+) -> Outcome<Result> {
+    attribution.validate()?;
+    let mut db = open(root, false)?.ok_or_else(|| unknown_run(id))?;
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(sql_error)?;
+    let run_id = id.to_string();
+    let state = run_state(&tx, id)?;
+    let member = tx
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM members WHERE run_id = ?1 AND case_id = ?2)",
+            params![run_id, case_id],
+            |row| row.get(0),
+        )
+        .map_err(sql_error)?;
+    result_policy::writable(state, member, case_id)?;
+    let prior = tx.query_row(
+        "SELECT status, details, revision, execution_source, attribution FROM results WHERE run_id = ?1 AND case_id = ?2",
+        params![run_id, case_id], |row| read_result(row, 0)
+    ).optional().map_err(sql_error)?;
+    let expected = match &change {
+        Change::Record { .. } => None,
+        Change::Overwrite { expected, .. }
+        | Change::Comment { expected, .. }
+        | Change::Reset { expected } => Some(*expected),
+    };
+    let revision = result_policy::next_revision(
+        prior.as_ref().map(|r| r.revision),
+        expected,
+        i64::MAX as u64,
+    )?;
+    let (status, source, details) = match change {
+        Change::Record {
+            status,
+            source,
+            details,
+        }
+        | Change::Overwrite {
+            status,
+            source,
+            details,
+            ..
+        } => {
+            if status == ResultStatus::NotRun {
+                return Err(error(
+                    "invalid_status",
+                    "Use reset to mark an existing result as not run",
+                ));
+            }
+            (status, Some(source), details)
+        }
+        Change::Comment { comment, .. } => {
+            let prior = prior.ok_or(RunError::ResultMissing)?;
+            let absent = prior.details.is_none();
+            let mut details = match prior.details {
+                None => serde_json::Map::new(),
+                Some(Value::Object(fields)) => fields,
+                Some(_) => {
+                    return Err(error(
+                        "opaque_details",
+                        "Comment editing requires JSON object details; use explicit overwrite to replace them",
+                    ));
+                }
+            };
+            match comment {
+                Some(comment) => {
+                    details.insert("comment".into(), Value::String(comment));
+                }
+                None => {
+                    details.remove("comment");
+                }
+            }
+            let details = if absent && details.is_empty() {
+                None
+            } else {
+                Some(Value::Object(details))
+            };
+            (prior.status, prior.execution_source, details)
+        }
+        Change::Reset { .. } => (
+            ResultStatus::NotRun,
+            None,
+            prior.ok_or(RunError::ResultMissing)?.details,
+        ),
+    };
+    attribution.updated_at = now();
+    tx.execute("
+        INSERT INTO results (run_id, case_id, status, details, revision, execution_source, attribution)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        ON CONFLICT (run_id, case_id) DO UPDATE SET status = excluded.status, details = excluded.details,
+            revision = excluded.revision, execution_source = excluded.execution_source, attribution = excluded.attribution
+    ", params![run_id, case_id, status.as_str(), details.as_ref().map(encode).transpose()?, revision as i64,
+        source.map(ExecutionSource::as_str), encode(&attribution)?]).map_err(sql_error)?;
+    tx.commit().map_err(sql_error)?;
+    Ok(Result {
+        status,
+        details,
+        revision,
+        execution_source: source,
+        attribution,
+    })
+}

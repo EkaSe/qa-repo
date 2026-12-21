@@ -25,6 +25,7 @@ pub use git::{
     read_git_catalog,
 };
 pub mod directory;
+pub mod execution;
 mod http_error;
 mod identity;
 mod live_events;

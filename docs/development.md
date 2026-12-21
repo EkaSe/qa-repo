@@ -40,32 +40,25 @@ Run `cargo build-local` from the repository root with native Rust and Cargo. It 
 | Windows | `target/standalone/release/qar.exe` | `Compress-Archive -LiteralPath target/standalone/release/qar.exe -DestinationPath target/standalone/qar-local-windows.zip -Force` |
 | Linux | `target/standalone/release/qar` | `tar -czf target/standalone/qar-local-linux.tar.gz -C target/standalone/release qar` |
 
-Build on the OS and architecture where the executable will run. Copy the executable to a directory on PATH. The viewer assets are embedded. Git is used for repository discovery, ID allocation and run creation. The interactive viewer opens in a browser and uses a foreground loopback helper. Existing portable run directories can be opened by path without their source checkout.
-
-A clean checkout can start with `qar init`, `qar fix` and `qar validate --mode publish`. Review and commit the catalog and configuration. Configure authorship with `qar config identity --from-git` or provide your name and email explicitly. Then use `qar local start --branch main --name "Smoke"` with your branch name. Use `qar local list` and `qar local open PATH` for saved runs. A repository that explicitly sets online allocation requires `qar fix --offline` or a change to its allocation setting.
-
-Use `cargo test --locked` for the standalone suite. The [local testing plan](local-testing.md) covers release smoke, UI, manual and performance work.
+Build on the OS and architecture where the executable will run and copy it onto PATH. SQLite is bundled. Use Git for repository setup, ID allocation and explicit revision validation. The [local testing plan](local-testing.md) covers release and performance verification.
 
 ## Standalone runs
 
-After installing qar and configuring identity, set [local] default_branch = "main" in root qar.toml, then use qar local start --name "Smoke test". Each start resolves and validates the current local branch tip and always creates a new run. Override per call with --branch NAME or --revision REV (not both); creation never fetches or silently chooses HEAD. Only committed catalog content is used; relevant working changes are reported. Browser launch is automatic; stop its foreground helper with Ctrl+C. qar local list shows saved runs and qar local open offers a selection. qar local open PATH resumes without the original repository. Use --no-browser --format json for headless helpers. Defaults live in ignored .qar/runs/; export elsewhere deliberately before committing archives to Git.
-
-Use stable Rust 1.94 or newer. Native file locks coordinate CLI-only execution:
+Use stable Rust 1.94 or newer when building from source. From a Git checkout with assigned case IDs:
 
 ```powershell
-cargo run --locked -- config identity --from-git
-cargo run --locked -- local run create --repo-root . --branch main --out runs/my-run
-cargo run --locked -- local result record runs/my-run 1 --status passed --execution-source manual
-cargo run --locked -- local run show runs/my-run
-cargo run --locked -- local run close runs/my-run
-cargo run --locked -- local run export runs/my-run --out exports/my-run
+qar config identity --from-git
+qar run create --name "Smoke"
+qar run list --state open
+qar run cases RUN --status not_run
+qar result record RUN CASE_ID --status passed --execution-source manual
+qar run close RUN
 ```
 
-Commit case IDs/source changes before creation; current worktree drafts are excluded. Saved directories can be executed/read without the original repository. Manually add an export to Git if desired; qar never commits/pushes it. Keep archives outside `cases/`. Generated `.gitignore` excludes locks/temp files. Test with `cargo test --locked --test portable_directory`; see [transfer contracts](cli.md#standalone-runs-and-export).
+Replace `RUN` and `CASE_ID` with values returned by the commands. Use `qar init`, `qar validate`, and `qar fix` to prepare a new checkout before creating a run. Saved uncommitted Markdown participates. SQLite stores membership and results locally under `.qar/`. The [CLI reference](cli.md#standalone-execution) covers overwrite, comments and resets.
 
-To view a local run, use `qar local run view runs/my-run --out run.html`. Open the entry file and keep its generated sibling `qar-view-UUID/` folder alongside it. Choose files in the sidebar; only the selected document page loads. Regenerate under a new filename for updated results. `cargo run --locked --example viewer_demo` writes `target/viewer-demo.html` plus companion pages (supply a different output argument if it exists). Focused checks: `cargo test --locked --test viewer`; optional framework-free control checks: `node tests/viewer_ui.cjs`.
+For tests of the legacy browser code while it remains in the repository, use `cargo run --locked --example viewer_demo -- --serve`. Press Ctrl+C to stop the loopback helper. The SQLite execution workflow starts no helper.
 
-For an interactive directory run, execute `cargo run --locked -- local run serve runs/my-run` and open the printed URL. For a synthetic demo without setup, use `cargo run --locked --example viewer_demo -- --serve`; the example prints its generated run directory and UI URL. Stop with Ctrl+C; the run data remains under ignored `target/`. Pass/fail shortcuts and the other-status dropdown save immediately; comments save on blur. Use the small ✕ to discard a draft and Review to resolve conflicts. Native HTTP checks: `cargo test --locked --test live_viewer`; UI state checks: `node tests/viewer_live_ui.cjs`.
 
 ## Repository conventions
 

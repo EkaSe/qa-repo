@@ -1,0 +1,293 @@
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+};
+use tempfile::TempDir;
+
+struct Checkout {
+    dir: TempDir,
+    identity: PathBuf,
+}
+
+impl Checkout {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        // Discovery uses the checkout marker. No Git process, branch or commit is needed.
+        fs::create_dir(dir.path().join(".git")).unwrap();
+        fs::create_dir_all(dir.path().join("cases/auth")).unwrap();
+        let identity = dir.path().join("user.toml");
+        fs::write(&identity, "version = 1\n[user]\nname = 'Test Writer'\nemail = 'writer@example.invalid'\nkind = 'agent'\n").unwrap();
+        Self { dir, identity }
+    }
+
+    fn root(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn source(&self, source: &str) {
+        fs::write(self.root().join("cases/auth/sign-in.md"), source).unwrap();
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_qar"));
+        command
+            .current_dir(self.root().join("cases"))
+            .env("QAR_CONFIG_FILE", &self.identity)
+            .args(args)
+            .args(["--format", "json"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        command
+    }
+
+    fn run(&self, args: &[&str]) -> Value {
+        let output = self.command(args).output().unwrap();
+        success(&output)
+    }
+
+    fn create(&self) -> String {
+        self.run(&["run", "create", "--name", "Smoke"])["id"]
+            .as_str()
+            .unwrap()
+            .into()
+    }
+}
+
+fn success(output: &Output) -> Value {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["schema_version"], 1);
+    report["result"].clone()
+}
+
+fn rejected(output: &Output, code: i32, expected: &str) -> Value {
+    assert_eq!(output.status.code(), Some(code), "{output:?}");
+    assert!(output.stdout.is_empty());
+    let report: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(report["error"]["code"], expected, "{report}");
+    report["error"].clone()
+}
+
+#[test]
+fn catalog_validation_leaves_no_database_and_membership_uses_saved_files() {
+    let lab = Checkout::new();
+    assert_eq!(lab.run(&["run", "list"])["runs"], json!([]));
+    assert!(!lab.root().join(".qar").exists());
+    lab.source("- [ ] Missing identity\n- [ ] First <!-- test id=4 -->\n");
+    fs::write(
+        lab.root().join("cases/duplicate.md"),
+        "- [ ] Second <!-- test id=4 -->\n",
+    )
+    .unwrap();
+    let errors = rejected(
+        &lab.command(&["run", "create"]).output().unwrap(),
+        1,
+        "invalid_catalog",
+    );
+    let codes: Vec<_> = errors["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["code"].as_str().unwrap())
+        .collect();
+    assert!(codes.contains(&"missing_id"));
+    assert!(codes.contains(&"duplicate_id"));
+    assert!(!lab.root().join(".qar").exists());
+    fs::remove_file(lab.root().join("cases/duplicate.md")).unwrap();
+
+    lab.source("# Instructions\r\n\r\n- [x] Sign in 🧪 <!-- test id=4 -->\r\n  - [ ] Nested step\r\n- [ ] <!-- test id=5 -->\r\n");
+    let run = lab.create();
+    lab.source("- [ ] New <!-- test id=6 -->\n");
+    let first = lab.run(&[
+        "run",
+        "cases",
+        &run,
+        "--file",
+        "auth/sign-in.md",
+        "--status",
+        "not_run",
+    ]);
+    assert_eq!(first["run"]["case_count"], 2);
+    assert_eq!(first["run"]["counts"]["not_run"], 2);
+    assert_eq!(
+        first["cases"],
+        json!([
+            {"id":"4","label":"Sign in 🧪","original_path":"auth/sign-in.md","result":null},
+            {"id":"5","label":"","original_path":"auth/sign-in.md","result":null}
+        ])
+    );
+    assert_eq!(
+        lab.run(&["run", "cases", &lab.create()])["cases"][0]["id"],
+        "6"
+    );
+    assert!(lab.root().join(".qar/runs.db").is_file());
+    assert!(!lab.root().join(".qar/runs").exists());
+}
+
+#[test]
+fn results_work_without_source_and_preserve_an_independent_execution_source() {
+    let lab = Checkout::new();
+    lab.source("- [ ] Run suite <!-- test id=9 -->\n");
+    let run = lab.create();
+    fs::remove_file(lab.root().join("cases/auth/sign-in.md")).unwrap();
+    let details = lab.root().join("details.json");
+    fs::write(&details, r#"{"evidence":[1],"comment":"original"}"#).unwrap();
+    let details = details.to_str().unwrap();
+    let first = lab.run(&[
+        "result",
+        "record",
+        &run,
+        "9",
+        "--status",
+        "passed",
+        "--execution-source",
+        "automation",
+        "--details-file",
+        details,
+    ]);
+    assert_eq!(first["result"]["revision"], "1");
+    assert_eq!(first["result"]["attribution"]["writer"]["kind"], "agent");
+    assert_eq!(first["result"]["execution_source"], "automation");
+
+    fs::write(&lab.identity, "version = 1\n[user]\nname = 'Reviewer'\nemail = 'reviewer@example.invalid'\nkind = 'human'\n").unwrap();
+    let comment = lab.run(&[
+        "result",
+        "comment",
+        &run,
+        "9",
+        "--comment",
+        "reviewed",
+        "--expected-revision",
+        "1",
+    ]);
+    assert_eq!(
+        comment["result"]["details"],
+        json!({"evidence":[1],"comment":"reviewed"})
+    );
+    assert_eq!(comment["result"]["execution_source"], "automation");
+    assert_eq!(
+        comment["result"]["attribution"]["writer"]["name"],
+        "Reviewer"
+    );
+
+    let stale = lab
+        .command(&["result", "reset", &run, "9", "--expected-revision", "1"])
+        .output()
+        .unwrap();
+    rejected(&stale, 2, "revision_conflict");
+    let reset = lab.run(&["result", "reset", &run, "9", "--expected-revision", "2"]);
+    assert_eq!(reset["result"]["details"], comment["result"]["details"]);
+    assert_eq!(reset["result"]["execution_source"], Value::Null);
+    let outstanding = lab.run(&["run", "cases", &run, "--status", "not_run"]);
+    assert_eq!(outstanding["cases"][0]["result"]["revision"], "3");
+    assert_eq!(outstanding["run"]["completed"], 0);
+    rejected(
+        &lab.command(&[
+            "result",
+            "record",
+            &run,
+            "9",
+            "--status",
+            "passed",
+            "--execution-source",
+            "manual",
+        ])
+        .output()
+        .unwrap(),
+        2,
+        "result_exists",
+    );
+
+    let closed = lab.run(&["run", "close", &run]);
+    rejected(
+        &lab.command(&["run", "close", &run]).output().unwrap(),
+        2,
+        "run_closed",
+    );
+    rejected(
+        &lab.command(&[
+            "result",
+            "comment",
+            &run,
+            "9",
+            "--clear",
+            "--expected-revision",
+            "3",
+        ])
+        .output()
+        .unwrap(),
+        2,
+        "run_closed",
+    );
+    let saved = lab.run(&["run", "list", "--state", "closed"]);
+    assert_eq!(saved["runs"][0]["closed_at"], closed["closed_at"]);
+    assert_eq!(
+        lab.run(&["run", "cases", &run])["cases"][0]["result"],
+        reset["result"]
+    );
+}
+
+#[test]
+fn separate_processes_cannot_both_record_or_write_after_closure() {
+    let lab = Checkout::new();
+    lab.source("- [ ] Case <!-- test id=1 -->\n- [ ] Other <!-- test id=2 -->\n");
+    let run = lab.create();
+    let args = [
+        "result",
+        "record",
+        &run,
+        "1",
+        "--status",
+        "passed",
+        "--execution-source",
+        "manual",
+    ];
+    let left = lab.command(&args).spawn().unwrap();
+    let right = lab.command(&args).spawn().unwrap();
+    let mut outputs = [
+        left.wait_with_output().unwrap(),
+        right.wait_with_output().unwrap(),
+    ];
+    outputs.sort_by_key(|output| !output.status.success());
+    assert_eq!(success(&outputs[0])["result"]["revision"], "1");
+    rejected(&outputs[1], 2, "result_exists");
+
+    let block = rusqlite::Connection::open(lab.root().join(".qar/runs.db")).unwrap();
+    block.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let contender = lab
+        .command(&["result", "reset", &run, "1", "--expected-revision", "1"])
+        .output()
+        .unwrap();
+    rejected(&contender, 2, "storage_busy");
+    block.execute_batch("ROLLBACK").unwrap();
+
+    let writer = lab
+        .command(&[
+            "result",
+            "record",
+            &run,
+            "2",
+            "--status",
+            "failed",
+            "--execution-source",
+            "agent",
+        ])
+        .spawn()
+        .unwrap();
+    let closer = lab.command(&["run", "close", &run]).spawn().unwrap();
+    let write = writer.wait_with_output().unwrap();
+    let close = success(&closer.wait_with_output().unwrap());
+    if write.status.success() {
+        assert_eq!(close["completed"], 2);
+    } else {
+        rejected(&write, 2, "run_closed");
+        assert_eq!(close["completed"], 1);
+    }
+    assert_eq!(lab.run(&["run", "cases", &run])["run"], close);
+}

@@ -11,25 +11,26 @@
 - Inspect the repository and Git status; preserve existing user work.
 - Read README.md and relevant docs. `docs/product.md` owns behavior, `docs/architecture.md` technical choices, and `docs/roadmap.md` implementation/approval status and open decisions. Proposals are not approvals.
 - Direct user instructions and subsequent explicit approvals take precedence over earlier restrictions. Update the appropriate document when decisions change.
-- Run creation resolves and validates a local commit on each request. Preserve source bytes, stored runs, revisions, locking, and allocation high-water marks. Pending legacy hashes are allocation-only migration inputs. Results do not prove which wording was executed.
+- SQLite run creation validates the complete saved working catalog and captures fixed membership. Preserve source bytes, stored runs, revisions, and allocation high-water marks. Pending legacy hashes are allocation-only migration inputs. Results do not prove which wording was executed.
 - Source editing, tested-version tracking, and upstream merging require separate bounded approval.
 
 ## Implementation discipline
 
 - Work in small, independently verifiable increments: state the change, implement it, run relevant checks, and report limitations. Stop before expanding scope.
+- Remove code, documentation, and generated artifacts made obsolete by the current increment. Stop temporary processes started for verification.
 - Use a Rust modular monolith with simple explicit types/data flow. Conceptual boundaries do not require separate crates, traits, or layers.
 - Explain dependencies before adding them. Discuss frameworks, persistence choices, parser designs, and substantial schema/API changes before implementation.
 - Prefer tests of domain invariants and failure cases; identify what they protect.
 - Preserve Markdown bytes and unrelated content. Never normalize a whole connected document to edit one case.
 - Validate only the configured managed directory. Separate discovery from parsing/global checks; subsets still need unchanged identity context.
-- Preserve starting catalogs. Use the same run directory lock for result writes and closure; retain the latest result and require explicit revision-checked overwrite.
+- Serialize SQLite result writes and closure with short transactions. Retain the latest result and require explicit revision-checked overwrite. Legacy directory writes and closure share their run directory lock while that backend remains.
 - Follow the roadmap's current priorities. Preserve future source-editing requirements without implementing distant milestones.
 - Never automatically force-push or rewrite Git history.
 
 ## Environment
 
 - Support native Windows/PowerShell and Linux without mandatory WSL/Docker. Check tool availability; avoid unnecessary infrastructure/background processes.
-- Use Axum, Tokio, and Serde for the local viewer and portable data.
+- Use bundled SQLite for standalone execution and Serde for CLI and portable data. Axum and Tokio serve the legacy viewer while it remains.
 - The viewer listens on loopback and uses configured identity without login. Preserve legacy attribution when opening archived runs.
 - Keep local Git reads network-free and reject promisor repositories.
 

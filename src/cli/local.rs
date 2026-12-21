@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const HELP: &str = "Standalone commands:
+const HELP: &str = "Legacy directory commands:
   qar local start [--name NAME] [--out DIR] [--branch NAME | --revision REV] [--no-browser]
   qar local list [--repo-root PATH] [--format human|json]
   qar local open [DIR] [--no-browser]
