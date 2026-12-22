@@ -13,7 +13,7 @@ class QarError extends Error {
     }
 }
 
-async function executable(configured) {
+async function executable(configured, bundled) {
     if (configured) {
         if (!path.isAbsolute(configured)) {
             throw new Error("Set qar.executablePath to an absolute executable path.");
@@ -22,6 +22,19 @@ async function executable(configured) {
             throw new Error("The executable in qar.executablePath is unavailable.");
         });
         return configured;
+    }
+
+    if (bundled) {
+        try {
+            if ((await fs.stat(bundled)).isFile()) {
+                await fs.access(bundled, constants.X_OK);
+                return bundled;
+            }
+        } catch (error) {
+            if (error.code !== "ENOENT") {
+                throw new Error("The qar binary bundled with this extension is unavailable.");
+            }
+        }
     }
 
     const filename = process.platform === "win32" ? "qar.exe" : "qar";
@@ -43,17 +56,22 @@ async function executable(configured) {
     throw new Error("qar was not found on PATH. Install qar or set qar.executablePath.");
 }
 
-async function invoke(configured, root, args, signal) {
-    const binary = await executable(configured);
+async function invoke(configured, root, args, signal, input, bundled) {
+    const binary = await executable(configured, bundled);
     let response;
     try {
-        response = await runProcess(binary, [...args, "--repo-root", root, "--format", "json"], {
+        const pending = runProcess(binary, [...args, "--repo-root", root, "--format", "json"], {
             cwd: root,
             signal,
             windowsHide: true,
             timeout: 20000,
             maxBuffer: 32 * 1024 * 1024,
         });
+        if (input !== undefined) {
+            pending.child.stdin.on("error", () => {});
+            pending.child.stdin.end(JSON.stringify(input));
+        }
+        response = await pending;
     } catch (error) {
         if (error.name === "AbortError") {
             throw error;
@@ -76,6 +94,9 @@ async function invoke(configured, root, args, signal) {
     }
 
     const report = JSON.parse(response.stdout);
+    if (args[0] === "fix" && report.report_version === 1 && report.command === "fix" && report.result) {
+        return report.result;
+    }
     if (report.schema_version !== 1 || report.command !== args.slice(0, 2).join(" ") || !report.result) {
         throw new Error("Unexpected qar response. Build or install a version with catalog index support.");
     }

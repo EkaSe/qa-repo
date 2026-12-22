@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { fileKey, filesystemPath, fingerprint, workspaceModel } = require("../model");
+const { fileKey, filesystemPath, fingerprint, workspaceModel, bufferOverlays, detailIds, nextOutstanding, savedCase } = require("../model");
 
 const root = path.resolve("checkout");
 const original = "auth.md";
@@ -45,4 +45,23 @@ assert.equal(fingerprint("A\r\n🧪\rB"), fingerprint("A\n🧪\nB"));
 assert.notEqual(fingerprint("A\n🧪\nB"), fingerprint("B\n🧪\nA"));
 assert.equal(filesystemPath("\\\\?\\C:\\repo"), "C:\\repo");
 assert.equal(filesystemPath("\\\\?\\UNC\\server\\repo"), "\\\\server\\repo");
+const managed = path.join(root, "cases");
+const visible = path.join(managed, moved);
+assert.deepEqual(bufferOverlays(index, new Map([
+    [fileKey(visible), {getText: () => "dirty buffer"}],
+    [fileKey(path.join(root, "notes.md")), {getText: () => "outside"}],
+])), { [moved]: "dirty buffer" });
+assert.deepEqual(detailIds(index, managed, new Set([fileKey(visible)])), ["1", "99"]);
+assert.equal(savedCase(index, managed, fileKey(visible), "1"), true);
+assert.equal(savedCase(index, managed, fileKey(visible), "3"), false);
+assert.equal(savedCase(index, managed, fileKey(path.join(managed, "unopened.md")), "1"), false);
+
+const locations = [
+    { id: "1", absolute: visible, status: "not_run", range },
+    { id: "2", absolute: visible, status: "passed", range: {start:{line: 13}} },
+    { id: "3", absolute: visible, status: "not_run", range: {start:{line: 14}} },
+];
+assert.equal(nextOutstanding(locations, fileKey(visible), 12, 1).id, "3");
+assert.equal(nextOutstanding(locations, fileKey(visible), 14, 1).id, "1");
+assert.equal(nextOutstanding(locations, fileKey(visible), 14, -1).id, "1");
 console.log("qar VS Code model checks passed");

@@ -20,11 +20,13 @@ Use `qar init` to configure the managed directory. Write checklists in your edit
 
 VS Code is the primary interactive interface. Activate one run per workspace folder. Switching or deactivating a run changes the annotations while preserving editor tabs and cursor positions. Edit and save the original Markdown as usual. Git handles review and publication.
 
-The desktop preview supports one local workspace folder, an existing-run picker, sidebar progress, Problems diagnostics, and gutter statuses. Dirty files temporarily hide their statuses. Save to refresh the index and use **qar: Refresh Run** after external result writes or file moves. [Preview setup](development.md#vs-code-preview)
+In a local desktop workspace, use **qar: Start Run**, **qar: Select Run**, and **qar: Close Run** for each checkout folder. The sidebar follows the focused folder. Expand a status to navigate to a matching case, or use **qar: Next Outstanding Case** and **qar: Previous Outstanding Case**. The gutter and sidebar refresh as CLI writers record results or close a run. [Editor setup](development.md#install-the-vs-code-extension)
 
-With the cursor on a saved case row, **qar: Quick Pass** records Passed and **qar: Record Result...** offers all four outcomes. Both require an untouched case and an open run, and record the execution source as manual. An explicit reset counts as an existing result. A conflicting write or run closure refreshes the editor and preserves the saved state. Recording leaves the Markdown checkbox as written.
+With the cursor on a case row, **qar: Quick Pass** records Passed and **qar: Record Result...** offers all four outcomes. Both require an untouched case and an open run, and record the execution source as manual. An explicit reset counts as an existing result. A conflicting write or run closure refreshes the editor and preserves the saved state. Recording leaves the Markdown checkbox as written.
 
-Later editor increments add result replacement, resets, comment editing, writer and execution details, keyboard navigation, and explicit ID assignment.
+Use **qar: Edit Comment...** to edit or clear a saved single-line comment. Use **qar: Change Outcome...** to replace an outcome or reset to Not Run. An outcome change records a manual execution and keeps the saved details. A reset keeps the details and clears the execution source. Hover on the checkbox row for the comment, execution source and last writer. On a conflict, the saved result stays intact and the draft remains available for review during the editor session.
+
+Unsaved edits in existing managed files participate in gutter matching and Problems diagnostics. A write requires the same unique ID in the saved file and the current editor index. Save newly assigned or moved IDs before recording against them. **qar: Assign Missing IDs** runs the existing allocator explicitly after you save the managed files. Use **qar: Validate Catalog** to check the catalog without activating a run.
 
 | Workspace observation | Active run behavior |
 | --- | --- |

@@ -19,7 +19,10 @@ pub use catalog::{
     Catalog, CatalogDiagnostic, CatalogDiagnosticKind, CatalogDocument, ValidationMode,
     ValidationScope,
 };
-pub use filesystem::{CatalogReadError, CatalogReadErrorKind, read_catalog, read_selected_catalog};
+pub use filesystem::{
+    CatalogReadError, CatalogReadErrorKind, read_catalog, read_catalog_overlaid,
+    read_selected_catalog,
+};
 pub use git::{
     GitCatalog, GitReadError, GitReadErrorKind, git_worktree_root, read_configured_git_catalog,
     read_git_catalog,

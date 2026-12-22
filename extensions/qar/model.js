@@ -27,6 +27,44 @@ function fileKey(file) {
     return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
+function inside(directory, file) {
+    const relative = path.relative(fileKey(directory), fileKey(file));
+    return !!relative && relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
+}
+
+function bufferOverlays(index, dirty) {
+    const root = path.join(filesystemPath(index.repository_root), index.managed_directory);
+    return Object.fromEntries(index.files.flatMap((file) => {
+        const document = dirty.get(fileKey(path.join(root, ...file.path.split("/"))));
+        return document ? [[file.path, document.getText()]] : [];
+    }));
+}
+
+function detailIds(index, root, visible) {
+    return [...new Set(index.files.flatMap((file) =>
+        visible.has(fileKey(path.join(root, ...file.path.split("/"))))
+            ? file.cases.filter((entry) => entry.identity === "assigned").map((entry) => entry.id) : [],
+    ))];
+}
+
+function savedCase(index, root, file, id) {
+    return index.absence_reliable && index.files.some((entry) =>
+        fileKey(path.join(root, ...entry.path.split("/"))) === file &&
+        entry.cases.some((row) => row.id === id && row.identity === "assigned"),
+    );
+}
+
+function nextOutstanding(locations, currentFile, line, direction) {
+    const candidates = locations.filter((location) => location.status === "not_run");
+    const ordered = direction === 1 ? candidates : candidates.reverse();
+    return ordered.find((location) => {
+        const key = fileKey(location.absolute);
+        return currentFile && (key === currentFile
+            ? direction * (location.range.start.line - line) > 0
+            : direction * key.localeCompare(currentFile) > 0);
+    }) ?? ordered[0];
+}
+
 function workspaceModel(index, data) {
     const root = filesystemPath(index.repository_root);
     const managedRoot = path.join(root, ...index.managed_directory.split("/"));
@@ -34,6 +72,7 @@ function workspaceModel(index, data) {
     const occurrences = new Set();
     const ambiguous = new Set();
     const files = new Map();
+    const locations = [];
 
     for (const file of index.files) {
         const absolute = path.join(managedRoot, ...file.path.split("/"));
@@ -57,16 +96,33 @@ function workspaceModel(index, data) {
                 return { range: row.range, status: "outside", message: labels.outside };
             }
             const status = member.result?.status ?? "not_run";
-            return { range: row.range, status, message: `Case ${member.id} · ${labels[status]}` };
+            locations.push({
+                id: member.id, label: member.label, path: file.path, absolute, status, range: row.range,
+            });
+            const text = [`Case ${member.id} · ${labels[status]}`];
+            const result = member.result;
+            if (result?.execution_source) {
+                text.push(`Execution source: ${result.execution_source}`);
+            }
+            if (result?.attribution?.writer?.name) {
+                text.push(`Last writer: ${result.attribution.writer.name}`);
+            }
+            if (typeof result?.details?.comment === "string" && result.details.comment) {
+                text.push(result.details.comment);
+            }
+            return { range: row.range, status, message: text.join("\n") };
         });
         files.set(fileKey(absolute), { ...file, absolute, rows });
     }
 
     const absent = data.cases.filter((member) => !occurrences.has(member.id));
+    locations.sort((left, right) => fileKey(left.absolute).localeCompare(fileKey(right.absolute)) ||
+        left.range.start.line - right.range.start.line);
     return {
         run: data.run,
         members,
         files,
+        locations,
         managedRoot,
         root,
         absenceReliable: index.absence_reliable,
@@ -77,4 +133,6 @@ function workspaceModel(index, data) {
     };
 }
 
-module.exports = { labels, fingerprint, filesystemPath, fileKey, workspaceModel };
+module.exports = {
+    labels, fingerprint, filesystemPath, fileKey, workspaceModel, inside, bufferOverlays, detailIds, nextOutstanding, savedCase,
+};

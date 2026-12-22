@@ -16,8 +16,10 @@ Every saved result has `attribution: {writer: {name, email, kind}, updated_at, s
 qar run create [--name NAME]
 qar run list [--state open|closed]
 qar run cases RUN [--id ID] [--status STATUS] [--file MANAGED_RELATIVE_PATH]
+qar run view RUN --format json
 qar result record RUN ID --status STATUS --execution-source SOURCE [--details-file PATH]
 qar result overwrite RUN ID --expected-revision REV --status STATUS --execution-source SOURCE [--details-file PATH]
+qar result set-status RUN ID --expected-revision REV --status STATUS --execution-source SOURCE
 qar result comment RUN ID --expected-revision REV --comment TEXT
 qar result comment RUN ID --expected-revision REV --clear
 qar result reset RUN ID --expected-revision REV
@@ -28,7 +30,9 @@ All commands accept `--repo-root PATH` and `--format human|json` after positiona
 
 List returns newest first. Case filters combine by intersection and select existing membership. `--file` matches the exact original path with slash separators. It does not follow a moved file. A query with no matches returns an empty list. `not_run` includes absent and reset results. An absent result is JSON `null`; a reset result retains its record and revision. Case queries use metadata only. Read current checklist instructions in the working files by ID.
 
-Outcomes use `passed`, `failed`, `skipped`, or `blocked` and require `manual`, `agent`, or `automation` as execution source. First write requires absence. Explicit overwrite replaces the full outcome and details. Comment updates preserve status, execution source, and other JSON object fields. Opaque JSON details require explicit replacement. Reset keeps details, clears execution source, and advances the revision. Every successful write updates attribution from the configured identity. Closing freezes the run and its timestamp. A repeated close fails. Creation, reads, and close do not require identity.
+`run view` reads a JSON array of case IDs from stdin. It returns progress and every member's compact status and revision, with full result details and attribution only for the requested IDs. The run summary and rows come from one database read transaction. Use an empty array for compact results only.
+
+Outcomes use `passed`, `failed`, `skipped`, or `blocked` and require `manual`, `agent`, or `automation` as execution source. First write requires absence. Explicit overwrite replaces the full outcome and details. `set-status` changes the outcome and execution source of an existing result and leaves its details intact, including non-object details. Comment updates preserve status, execution source, and other JSON object fields. A comment update on non-object details returns `opaque_details`. Reset keeps details, clears execution source, and advances the revision. Every successful write updates attribution from the configured identity. Closing freezes the run and its timestamp. A repeated close fails. Creation, reads, and close do not require identity.
 
 JSON success uses stdout with `schema_version: 1`, `command`, and `result`. Writes return the UUID, case ID and updated result. Result revisions are positive decimal **strings** so a client can round-trip them exactly. Failures use the same envelope on stderr with `error.code` and `error.message`; catalog diagnostics also include `error.diagnostics` and exit 1. Other failures exit 2. Important codes include `result_exists`, `result_missing`, `revision_conflict`, `run_closed`, `unknown_run`, `unknown_case`, and `storage_busy`. A timeout or lost response calls for a fresh read before another write.
 
@@ -42,7 +46,7 @@ Read the archive with any JSON tool, independently of qar or Git history. Store 
 
 ## Catalog index
 
-`qar catalog index [--repo-root PATH] [--format json]` reads the complete saved managed catalog for editor integration. It emits JSON by default and does not create a run or read its database.
+`qar catalog index [--repo-root PATH] [--format json] [--overlays]` reads the complete managed catalog for editor integration. With `--overlays`, stdin supplies the `repository_root` and `managed_directory` from the saved-file index, and a `files` object mapping exact managed-relative Markdown paths to unsaved text. qar checks the catalog location before substituting text for existing discovered files. It never writes the supplied text or reads the run database.
 
 The version 1 response on stdout contains `command: "catalog index"` and `result` with the discovered `repository_root`, `managed_directory`, `absence_reliable`, and `files`. Each file contains a managed-relative `path`, a `sha256` of its UTF-8 text with the initial BOM removed and line endings normalized to LF, and arrays of `cases` and `diagnostics`. A case has a decimal string or null `id`, an `identity` of `assigned`, `missing`, `invalid`, or `duplicate`, and the checkbox marker `range`. Diagnostic entries carry `code`, `message`, and `range`. Positions use zero-based lines and UTF-16 character offsets.
 

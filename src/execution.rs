@@ -120,6 +120,11 @@ pub enum Change {
         source: ExecutionSource,
         details: Option<Value>,
     },
+    SetStatus {
+        expected: u64,
+        status: ResultStatus,
+        source: ExecutionSource,
+    },
     Comment {
         expected: u64,
         comment: Option<String>,
@@ -449,6 +454,51 @@ pub fn cases(
     Ok((summary, read_cases(&tx, id, case_id, status, file)?))
 }
 
+pub fn editor_view(
+    root: &Path,
+    id: Uuid,
+    detail_ids: &[String],
+) -> Outcome<(RunSummary, Vec<Value>)> {
+    let mut db = open(root, false)?.ok_or_else(|| unknown_run(id))?;
+    let tx = db.transaction().map_err(sql_error)?;
+    let summary = summary(&tx, id)?;
+    let mut statement = tx
+        .prepare(
+            "
+        WITH requested AS (SELECT value AS id FROM json_each(?2))
+        SELECT m.case_id, label, original_path, status,
+            CASE WHEN requested.id IS NOT NULL THEN details END, revision, execution_source,
+            CASE WHEN requested.id IS NOT NULL THEN attribution END
+        FROM members m LEFT JOIN results r ON m.run_id = r.run_id AND m.case_id = r.case_id
+        LEFT JOIN requested ON requested.id = m.case_id
+        WHERE m.run_id = ?1
+        ORDER BY original_path, length(m.case_id), m.case_id
+    ",
+        )
+        .map_err(sql_error)?;
+    let rows = statement.query_map(params![id.to_string(), encode(&detail_ids)?], |row| {
+        let revision: Option<i64> = row.get(5)?;
+        let attribution: Option<String> = row.get(7)?;
+        let result = if let Some(revision) = revision {
+            if attribution.is_some() {
+                serde_json::json!(read_result(row, 3)?)
+            } else {
+                serde_json::json!({"status":row.get::<_, String>(3)?, "revision":revision.to_string()})
+            }
+        } else {
+            Value::Null
+        };
+        Ok(serde_json::json!({
+            "id":row.get::<_, String>(0)?, "label":row.get::<_, String>(1)?,
+            "original_path":row.get::<_, String>(2)?, "result":result,
+        }))
+    }).map_err(sql_error)?;
+    Ok((
+        summary,
+        rows.collect::<rusqlite::Result<_>>().map_err(sql_error)?,
+    ))
+}
+
 fn read_cases(
     db: &Connection,
     id: Uuid,
@@ -607,6 +657,7 @@ pub fn update(
     let expected = match &change {
         Change::Record { .. } => None,
         Change::Overwrite { expected, .. }
+        | Change::SetStatus { expected, .. }
         | Change::Comment { expected, .. }
         | Change::Reset { expected } => Some(*expected),
     };
@@ -615,6 +666,15 @@ pub fn update(
         expected,
         i64::MAX as u64,
     )?;
+    let outcome = |status, source, details| {
+        if status == ResultStatus::NotRun {
+            return Err(error(
+                "invalid_status",
+                "Use reset to mark an existing result as not run",
+            ));
+        }
+        Ok((status, Some(source), details))
+    };
     let (status, source, details) = match change {
         Change::Record {
             status,
@@ -626,15 +686,12 @@ pub fn update(
             source,
             details,
             ..
-        } => {
-            if status == ResultStatus::NotRun {
-                return Err(error(
-                    "invalid_status",
-                    "Use reset to mark an existing result as not run",
-                ));
-            }
-            (status, Some(source), details)
-        }
+        } => outcome(status, source, details)?,
+        Change::SetStatus { status, source, .. } => outcome(
+            status,
+            source,
+            prior.ok_or(RunError::ResultMissing)?.details,
+        )?,
         Change::Comment { comment, .. } => {
             let prior = prior.ok_or(RunError::ResultMissing)?;
             let absent = prior.details.is_none();

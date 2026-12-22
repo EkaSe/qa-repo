@@ -10,8 +10,10 @@ const HELP: &str = "Standalone execution:
   qar run create [--name NAME]
   qar run list [--state open|closed]
   qar run cases RUN [--id ID] [--status STATUS] [--file MANAGED_RELATIVE_PATH]
+  qar run view RUN                     Read JSON array of case IDs for details from stdin
   qar result record RUN ID --status STATUS --execution-source SOURCE [--details-file PATH]
   qar result overwrite RUN ID --expected-revision REV --status STATUS --execution-source SOURCE [--details-file PATH]
+  qar result set-status RUN ID --expected-revision REV --status STATUS --execution-source SOURCE
   qar result comment RUN ID --expected-revision REV --comment TEXT
   qar result comment RUN ID --expected-revision REV --clear
   qar result reset RUN ID --expected-revision REV
@@ -166,9 +168,7 @@ fn expected(options: &mut Options<'_>) -> Result<u64, Error> {
         .ok_or_else(|| usage("Expected revision must be a positive signed 64-bit integer"))
 }
 
-fn outcome(
-    options: &mut Options<'_>,
-) -> Result<(ResultStatus, ExecutionSource, Option<Value>), Error> {
+fn outcome(options: &mut Options<'_>) -> Result<(ResultStatus, ExecutionSource), Error> {
     let status = status(options.require("--status")?)?;
     if status == ResultStatus::NotRun {
         return Err(usage(
@@ -177,7 +177,11 @@ fn outcome(
     }
     let source = serde_json::from_value(json!(options.require("--execution-source")?))
         .map_err(|_| usage("Execution source must be manual, agent, or automation"))?;
-    let details = options
+    Ok((status, source))
+}
+
+fn details(options: &mut Options<'_>) -> Result<Option<Value>, Error> {
+    options
         .take("--details-file")
         .map(|path| {
             let bytes = std::fs::read(path)
@@ -185,8 +189,7 @@ fn outcome(
             serde_json::from_slice(&bytes)
                 .map_err(|cause| usage(format!("Invalid JSON in details file {path}: {cause}")))
         })
-        .transpose()?;
-    Ok((status, source, details))
+        .transpose()
 }
 
 fn one_line(run: &execution::RunSummary) -> String {
@@ -297,26 +300,46 @@ fn execute(args: &[OsString]) -> Result<(Value, String), CreateError> {
             }
             Ok((json!({"run":run,"cases":cases}), human))
         }
+        ["run", "view", run] => {
+            options.finish()?;
+            let mut ids: Vec<String> = super::read_editor_input().map_err(usage)?;
+            for value in &ids {
+                case_id(value)?;
+            }
+            ids.sort_unstable();
+            ids.dedup();
+            let (run, cases) = execution::editor_view(&root, id(run)?, &ids)?;
+            Ok((json!({"run":run,"cases":cases}), one_line(&run)))
+        }
         ["result", operation, run, case] => {
             let run = id(run)?;
             let case = case_id(case)?;
             let change = match *operation {
                 "record" => {
-                    let (status, source, details) = outcome(&mut options)?;
+                    let (status, source) = outcome(&mut options)?;
                     Change::Record {
                         status,
                         source,
-                        details,
+                        details: details(&mut options)?,
                     }
                 }
                 "overwrite" => {
                     let expected = expected(&mut options)?;
-                    let (status, source, details) = outcome(&mut options)?;
+                    let (status, source) = outcome(&mut options)?;
                     Change::Overwrite {
                         expected,
                         status,
                         source,
-                        details,
+                        details: details(&mut options)?,
+                    }
+                }
+                "set-status" => {
+                    let expected = expected(&mut options)?;
+                    let (status, source) = outcome(&mut options)?;
+                    Change::SetStatus {
+                        expected,
+                        status,
+                        source,
                     }
                 }
                 "comment" => {

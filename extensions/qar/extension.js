@@ -1,12 +1,63 @@
 const path = require("node:path");
 const vscode = require("vscode");
 const { invoke } = require("./cli");
-const { labels, fingerprint, fileKey, workspaceModel } = require("./model");
-const { captureTarget, recordFirstResult } = require("./record");
+const { labels, fingerprint, filesystemPath, fileKey, workspaceModel, inside, bufferOverlays, detailIds, nextOutstanding, savedCase } = require("./model");
+const { captureTarget, captureExistingTarget, recordFirstResult, editExistingResult } = require("./record");
 
 const outcomeOptions = ["passed", "failed", "skipped", "blocked"].map((status) => ({
     label: labels[status], status,
 }));
+
+async function chooseEdit(target, kind, draft) {
+    const saved = target.result;
+    const title = `Case ${target.caseId} · ${labels[saved.status]} · Revision ${saved.revision}`;
+    const discard = draft ? [{ label: "Discard Unsaved Draft", discard: true }] : [];
+    if (kind === "outcome") {
+        const options = [...outcomeOptions, { label: "Reset to Not Run", status: "not_run" }]
+            .filter(({ status }) => status !== saved.status)
+            .map(({ label, status }) => ({
+                label,
+                description: draft?.status === status ? "Unsaved draft" : undefined,
+                edit: { kind, status },
+            }));
+        return vscode.window.showQuickPick([...options, ...discard], { title });
+    }
+
+    const details = saved.details;
+    if (details !== null && (typeof details !== "object" || Array.isArray(details))) {
+        throw new Error("This result has non-object details. Edit its details from the CLI.");
+    }
+    const comment = details?.comment;
+    const commentOptions = [
+        {
+            label: comment === undefined ? "Add Comment" : "Edit Text",
+            description: draft && draft.comment !== null ? "Resume unsaved draft" : undefined,
+            detail: typeof comment === "string" ? `Saved: ${comment}` : undefined,
+        },
+        ...(comment === undefined ? [] : [{
+            label: "Clear Comment",
+            description: draft?.comment === null ? "Unsaved draft" : undefined,
+            edit: { kind, comment: null },
+        }]),
+        ...discard,
+    ];
+    const choice = await vscode.window.showQuickPick(commentOptions, { title });
+    if (!choice || choice.discard || choice.edit) {
+        return choice;
+    }
+    if (comment !== undefined && (typeof comment !== "string" || /[\r\n]/.test(comment))) {
+        throw new Error("Edit a multiline or structured comment with qar result comment in the CLI.");
+    }
+    const value = await vscode.window.showInputBox({
+        title,
+        prompt: "Edit the comment and press Enter to save",
+        value: draft?.comment ?? comment ?? "",
+        validateInput: (text) => text.trim() ? undefined : "Choose Clear Comment to remove the saved text.",
+    });
+    if (value !== undefined && value !== comment) {
+        return { edit: { kind, comment: value } };
+    }
+}
 
 function markerRange(range) {
     return new vscode.Range(range.start.line, range.start.character, range.end.line, range.end.character);
@@ -22,24 +73,50 @@ function activate(context) {
             gutterIconSize: "contain",
         }),
     ]));
-    let selected;
-    let snapshot;
-    let problem;
-    let request;
-    let recording = false;
+    const states = new Map();
+    const drafts = new Map();
+    const prior = context.workspaceState.get("qar.activeRun");
+    const saved = context.workspaceState.get("qar.activeRuns") ?? (prior ? { [prior.folder]: prior.id } : {});
     let disposed = false;
-
-    const activeFolder = () => {
-        const folders = vscode.workspace.workspaceFolders ?? [];
-        return folders.length === 1 && folders[0].uri.scheme === "file" && !vscode.env.remoteName
-            ? folders[0].uri : undefined;
-    };
-    const call = (folder, args, signal) => invoke(
+    let focused;
+    let recording = false;
+    let editorVersion = 0;
+    const bundled = context.asAbsolutePath(path.join("bin", process.platform === "win32" ? "qar.exe" : "qar"));
+    const folders = () => vscode.env.remoteName ? [] : (vscode.workspace.workspaceFolders ?? [])
+        .filter((folder) => folder.uri.scheme === "file");
+    const keyOf = (folder) => folder.uri.toString();
+    const call = (state, args, signal, input) => invoke(
         vscode.workspace.getConfiguration("qar").get("executablePath"),
-        folder.fsPath,
-        args,
-        signal,
+        state.folder.uri.fsPath, args, signal, input, bundled,
     );
+
+    function stateFor(uri) {
+        if (uri?.scheme !== "file") {
+            return;
+        }
+        const folder = vscode.workspace.getWorkspaceFolder(uri);
+        return folder && states.get(keyOf(folder));
+    }
+
+    function activeState() {
+        return stateFor(vscode.window.activeTextEditor?.document.uri) ?? states.get(focused) ??
+            (states.size === 1 ? states.values().next().value : undefined);
+    }
+
+    async function chooseState() {
+        if (activeState()) {
+            return activeState();
+        }
+        const choices = [...states.values()].map((state) => ({
+            label: state.folder.name, description: state.folder.uri.fsPath, state,
+        }));
+        if (choices.length === 0) {
+            vscode.window.showInformationMessage("Open a local Git checkout in VS Code to use qar.");
+            return;
+        }
+        return (await vscode.window.showQuickPick(choices, { placeHolder: "Choose a qar workspace folder" }))?.state;
+    }
+
     const tree = vscode.window.createTreeView("qar.run", {
         treeDataProvider: {
             onDidChangeTreeData: changed.event,
@@ -49,27 +126,43 @@ function activate(context) {
     });
 
     function treeItems() {
-        if (problem) {
+        const state = activeState();
+        const warnings = [];
+        if (state?.problem) {
             const item = new vscode.TreeItem("qar could not refresh");
-            item.description = problem;
-            item.tooltip = problem;
-            return [item];
+            item.description = state.problem;
+            item.tooltip = state.problem;
+            warnings.push(item);
         }
+        const snapshot = state?.snapshot;
         if (!snapshot) {
-            return selected ? [new vscode.TreeItem("Loading run…")] : [];
+            return warnings.length ? warnings : state?.runId ? [new vscode.TreeItem("Loading run…")] : [];
         }
         const run = snapshot.run;
         const progress = new vscode.TreeItem(`${run.completed}/${run.case_count} executed`);
         progress.description = run.state === "closed" ? "Closed" : "Open";
         const counts = Object.entries(run.counts).map(([status, count]) => {
-            const item = new vscode.TreeItem(labels[status]);
-            item.description = String(count);
-            return item;
+            const group = new vscode.TreeItem(labels[status], vscode.TreeItemCollapsibleState.Collapsed);
+            group.id = `${run.id}:${status}`;
+            group.description = String(count);
+            group.children = snapshot.locations.filter((location) => location.status === status)
+                .map((location) => {
+                    const item = new vscode.TreeItem(location.label || `Case ${location.id}`);
+                    item.id = `${run.id}:case:${location.id}`;
+                    item.description = location.path;
+                    item.command = { command: "qar.revealCase", title: "Open Checklist Case", arguments: [keyOf(state.folder), run.id, location.id] };
+                    return item;
+                });
+            if (!group.children.length) {
+                group.collapsibleState = vscode.TreeItemCollapsibleState.None;
+            }
+            return group;
         });
-        const items = [progress, ...counts];
+        const items = [...warnings, progress, ...counts];
         for (const [label, members] of [["Orphaned", snapshot.orphaned], ["Unresolved", snapshot.unresolved]]) {
             if (members.length > 0) {
                 const group = new vscode.TreeItem(label, vscode.TreeItemCollapsibleState.Collapsed);
+                group.id = `${run.id}:${label}`;
                 group.description = String(members.length);
                 group.children = members.map((member) => {
                     const item = new vscode.TreeItem(member.label || `Case ${member.id}`);
@@ -84,19 +177,21 @@ function activate(context) {
     }
 
     function matches(document, file) {
-        return !document.isDirty && file.sha256 === fingerprint(document.getText());
+        return file.sha256 === fingerprint(document.getText());
     }
 
     function paint(editor) {
         const document = editor.document;
-        const file = document.uri.scheme === "file" ? snapshot?.files.get(fileKey(document.uri.fsPath)) : undefined;
+        const file = stateFor(document.uri)?.snapshot?.files.get(fileKey(document.uri.fsPath));
         const byStatus = new Map();
         if (file && matches(document, file)) {
             for (const row of file.rows) {
                 if (!byStatus.has(row.status)) {
                     byStatus.set(row.status, []);
                 }
-                byStatus.get(row.status).push({ range: markerRange(row.range), hoverMessage: row.message });
+                const hoverMessage = new vscode.MarkdownString();
+                hoverMessage.appendText(row.message);
+                byStatus.get(row.status).push({ range: markerRange(row.range), hoverMessage });
             }
         }
         for (const [status, icon] of icons) {
@@ -104,241 +199,521 @@ function activate(context) {
         }
     }
 
-    function publishFileProblems(file, document) {
-        const uri = document?.uri ?? vscode.Uri.file(file.absolute);
-        if (document && !matches(document, file)) {
-            problems.delete(uri);
-            return;
-        }
-        const entries = file.diagnostics.map((issue) => {
-            const diagnostic = new vscode.Diagnostic(markerRange(issue.range), issue.message);
-            diagnostic.code = issue.code;
-            diagnostic.source = "qar";
-            return diagnostic;
-        });
-        problems.set(uri, entries);
-    }
-
     function publishProblems() {
         problems.clear();
-        if (!snapshot) {
-            return;
-        }
         const open = new Map(vscode.workspace.textDocuments
             .filter((document) => document.uri.scheme === "file")
             .map((document) => [fileKey(document.uri.fsPath), document]));
-        for (const [key, file] of snapshot.files) {
-            if (file.diagnostics.length > 0) {
-                publishFileProblems(file, open.get(key));
+        for (const state of states.values()) {
+            if (!state.index || state.problem) {
+                continue;
+            }
+            const root = path.join(filesystemPath(state.index.repository_root), state.index.managed_directory);
+            for (const file of state.index.files) {
+                if (!file.diagnostics.length) {
+                    continue;
+                }
+                const absolute = path.join(root, ...file.path.split("/"));
+                const document = open.get(fileKey(absolute));
+                if (document && !matches(document, file)) {
+                    continue;
+                }
+                const diagnostics = file.diagnostics.map((issue) => {
+                    const item = new vscode.Diagnostic(markerRange(issue.range), issue.message);
+                    item.code = issue.code;
+                    item.source = "qar";
+                    return item;
+                });
+                problems.set(document?.uri ?? vscode.Uri.file(absolute), diagnostics);
             }
         }
     }
 
     function render() {
-        tree.description = snapshot ? snapshot.run.name || snapshot.run.id.slice(0, 8) : undefined;
-        changed.fire(undefined);
-        for (const editor of vscode.window.visibleTextEditors) {
-            paint(editor);
+        if (disposed) {
+            return;
         }
+        const state = activeState();
+        const run = state?.snapshot?.run;
+        tree.description = run ? run.name || run.id.slice(0, 8) : undefined;
+        void vscode.commands.executeCommand("setContext", "qar.runActive", !!state?.runId);
+        void vscode.commands.executeCommand("setContext", "qar.runOpen", run?.state === "open");
+        changed.fire(undefined);
+        vscode.window.visibleTextEditors.forEach(paint);
         publishProblems();
     }
 
-    async function refresh() {
-        request?.abort();
-        const folder = activeFolder();
-        if (!folder || !selected || selected.folder !== folder.toString()) {
+    function schedule(state, source) {
+        if (disposed || !state.watching) {
             return;
         }
-        const controller = new AbortController();
-        request = controller;
-        const runId = selected.id;
-        try {
-            const [index, run] = await Promise.all([
-                call(folder, ["catalog", "index"], controller.signal),
-                call(folder, ["run", "cases", runId], controller.signal),
-            ]);
-            if (request === controller && !disposed) {
-                snapshot = workspaceModel(index, run);
-                problem = undefined;
-                render();
-            }
-        } catch (error) {
-            if (request === controller && !controller.signal.aborted && !disposed) {
-                controller.abort();
-                snapshot = undefined;
-                problem = error.message;
-                render();
-            }
-        }
+        state.needsIndex ||= source;
+        clearTimeout(state.timer);
+        state.timer = setTimeout(() => { void refresh(state); }, 140);
     }
 
-    async function select(run) {
-        request?.abort();
-        request = undefined;
-        selected = run;
-        snapshot = undefined;
-        problem = undefined;
-        await vscode.commands.executeCommand("setContext", "qar.runActive", !!run);
+    function watch(state) {
+        const root = filesystemPath(state.index.repository_root);
+        const managed = path.join(root, state.index.managed_directory);
+        const signature = JSON.stringify([root, managed]);
+        if (state.signature === signature) {
+            return;
+        }
+        state.watchers.forEach((item) => item.dispose());
+        state.signature = signature;
+        state.watchers = [
+            [managed, "**/*.md", true],
+            [root, "qar.toml", true],
+            [path.join(root, ".qar"), "runs.db", false],
+        ].map(([directory, glob, source]) => {
+            const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(directory), glob));
+            for (const event of [watcher.onDidCreate, watcher.onDidChange, watcher.onDidDelete]) {
+                event(() => schedule(state, source));
+            }
+            return watcher;
+        });
+    }
+
+    async function readIndex(state, signal, read = (args, input) => call(state, args, signal, input)) {
+        const disk = await read(["catalog", "index"]);
+        const root = path.join(filesystemPath(disk.repository_root), disk.managed_directory);
+        const dirty = new Map(vscode.workspace.textDocuments
+            .filter((document) => document.uri.scheme === "file" && document.isDirty)
+            .map((document) => [fileKey(document.uri.fsPath), document]));
+        const overlays = bufferOverlays(disk, dirty);
+        // Keep the index tied to the exact buffers sent to qar.
+        const index = Object.keys(overlays).length ? await read(["catalog", "index", "--overlays"], {
+            repository_root: disk.repository_root,
+            managed_directory: disk.managed_directory,
+            files: overlays,
+        }) : disk;
+        return { disk, index, root };
+    }
+
+    function visibleIds(index) {
+        const root = path.join(filesystemPath(index.repository_root), index.managed_directory);
+        const visible = new Set(vscode.window.visibleTextEditors
+            .filter((editor) => editor.document.uri.scheme === "file")
+            .map((editor) => fileKey(editor.document.uri.fsPath)));
+        return detailIds(index, root, visible);
+    }
+
+    async function refresh(state, source = false) {
+        if (!state || disposed) {
+            return;
+        }
+        state.watching = true;
+        state.needsIndex ||= source || !state.index;
+        state.queued = true;
+        if (state.pending) {
+            return state.pending;
+        }
+        state.pending = (async () => {
+            while (state.queued && !disposed && states.get(keyOf(state.folder)) === state) {
+                state.queued = false;
+                const controller = new AbortController();
+                state.request = controller;
+                const runId = state.runId;
+                const source = state.needsIndex;
+                state.needsIndex = false;
+                try {
+                    let index = state.index;
+                    let catalogProblem;
+                    if (source) {
+                        try {
+                            index = (await readIndex(state, controller.signal)).index;
+                        } catch (error) {
+                            index = undefined;
+                            catalogProblem = error.message;
+                            state.needsIndex = true;
+                        }
+                    }
+                    if (controller.signal.aborted) {
+                        continue;
+                    }
+                    state.index = index;
+                    if (index) {
+                        watch(state);
+                    }
+                    const run = runId && await call(state, ["run", "view", runId],
+                        controller.signal, index ? visibleIds(index) : []);
+                    if (!controller.signal.aborted) {
+                        const positions = index ?? {
+                            repository_root: state.folder.uri.fsPath, managed_directory: "",
+                            files: [], absence_reliable: false,
+                        };
+                        state.snapshot = run ? workspaceModel(positions, run) : undefined;
+                        state.problem = catalogProblem;
+                    }
+                } catch (error) {
+                    if (!controller.signal.aborted) {
+                        state.snapshot = undefined;
+                        state.problem = error.message;
+                        if (source) {
+                            state.needsIndex = true;
+                        }
+                    }
+                }
+                render();
+            }
+        })().finally(() => {
+            state.pending = undefined;
+            if (state.queued && !disposed && states.get(keyOf(state.folder)) === state) {
+                void refresh(state);
+            }
+        });
+        return state.pending;
+    }
+
+    async function select(state, id) {
+        state.request?.abort();
+        state.runId = id;
+        state.selection += 1;
+        state.snapshot = undefined;
+        state.problem = undefined;
+        if (id) {
+            saved[keyOf(state.folder)] = id;
+        } else {
+            delete saved[keyOf(state.folder)];
+        }
+        focused = keyOf(state.folder);
         render();
-        await context.workspaceState.update("qar.activeRun", run);
-        if (run) {
-            await refresh();
+        await context.workspaceState.update("qar.activeRuns", { ...saved });
+        if (state.runId === id && (id || state.index)) {
+            await refresh(state, true);
         }
     }
 
-    async function pickRun() {
-        const folder = activeFolder();
-        if (!folder) {
-            vscode.window.showInformationMessage("Open one local Git checkout in VS Code to select a qar run.");
+    async function runCommand(action) {
+        const state = await chooseState();
+        if (!state) {
             return;
         }
         try {
-            const data = await call(folder, ["run", "list"]);
-            if (data.runs.length === 0) {
-                vscode.window.showInformationMessage("No qar runs yet. Create one with qar run create.");
-                return;
-            }
-            const choices = data.runs.map((run) => ({
-                label: run.name || "Unnamed run",
-                description: `${run.completed}/${run.case_count} · ${run.state}`,
-                detail: `${run.created_at} · ${run.id}`,
-                run,
-            }));
-            const choice = await vscode.window.showQuickPick(choices, {
-                placeHolder: "Select an existing qar run",
-                matchOnDescription: true,
-                matchOnDetail: true,
-            });
-            if (choice && activeFolder()?.toString() === folder.toString()) {
-                await select({ folder: folder.toString(), id: choice.run.id });
+            if (action === "refresh") {
+                await refresh(state, true);
+            } else if (action === "deactivate") {
+                await select(state, undefined);
+            } else if (action === "pick") {
+                const data = await call(state, ["run", "list"]);
+                const choices = data.runs.map((run) => ({
+                    label: run.name || "Unnamed run",
+                    description: `${run.completed}/${run.case_count} · ${run.state}`,
+                    detail: `${run.created_at} · ${run.id}`,
+                    run,
+                }));
+                if (!choices.length) {
+                    vscode.window.showInformationMessage("No qar runs yet. Use qar: Start Run.");
+                    return;
+                }
+                const choice = await vscode.window.showQuickPick(choices, {
+                    placeHolder: "Select an existing qar run", matchOnDescription: true, matchOnDetail: true,
+                });
+                if (choice && states.get(keyOf(state.folder)) === state) {
+                    await select(state, choice.run.id);
+                }
+            } else if (action === "close") {
+                const run = state.snapshot?.run;
+                if (run?.state !== "open") {
+                    return;
+                }
+                const confirm = await vscode.window.showWarningMessage(
+                    `Close ${run.name || run.id}?`, { modal: true, detail: "Closure freezes its outcomes and annotations." }, "Close Run",
+                );
+                if (confirm === "Close Run" && state.runId === run.id && states.get(keyOf(state.folder)) === state) {
+                    try {
+                        await call(state, ["run", "close", run.id]);
+                    } finally {
+                        await refresh(state);
+                    }
+                }
+            } else {
+                const requireSaved = async () => {
+                    const disk = await call(state, ["catalog", "index"]);
+                    if (disposed || states.get(keyOf(state.folder)) !== state) {
+                        throw new Error("The selected workspace folder is no longer open.");
+                    }
+                    const root = filesystemPath(disk.repository_root);
+                    const managed = path.join(root, disk.managed_directory);
+                    if (vscode.workspace.textDocuments.some((document) =>
+                        document.uri.scheme === "file" && document.isDirty &&
+                        (inside(managed, document.uri.fsPath) || fileKey(document.uri.fsPath) === fileKey(path.join(root, "qar.toml"))))) {
+                        throw new Error("Save the managed Markdown files and qar.toml before continuing.");
+                    }
+                };
+                await requireSaved();
+                if (action === "start") {
+                    const name = await vscode.window.showInputBox({
+                        title: "Start qar Run", prompt: "Run name (optional)", validateInput: (text) =>
+                            text && !text.trim() ? "Enter a name or leave this blank." : undefined,
+                    });
+                    if (name === undefined) {
+                        return;
+                    }
+                    await requireSaved();
+                    const run = await call(state, ["run", "create", ...(name ? ["--name", name] : [])]);
+                    await select(state, run.id);
+                } else {
+                    const confirm = await vscode.window.showWarningMessage("Assign missing qar case IDs?",
+                        { modal: true, detail: "qar fix updates saved Markdown files in the managed directory." }, "Assign IDs");
+                    if (confirm !== "Assign IDs") {
+                        return;
+                    }
+                    await requireSaved();
+                    try {
+                        const report = await call(state, ["fix"]);
+                        vscode.window.showInformationMessage(`qar assigned ${report.assigned} IDs in ${report.changed_files.length} files.`);
+                    } finally {
+                        await refresh(state, true);
+                    }
+                }
             }
         } catch (error) {
             vscode.window.showErrorMessage(error.message);
+            if (action === "start") {
+                await refresh(state, true);
+            }
         }
     }
 
-    async function recordResult(quickPass) {
+    async function revealCase(folderKey, runId, id) {
+        const state = states.get(folderKey);
+        const location = state?.snapshot?.locations.find((entry) => entry.id === id);
+        if (!location || state.runId !== runId) {
+            return;
+        }
+        const document = await vscode.workspace.openTextDocument(vscode.Uri.file(location.absolute));
+        const file = state.snapshot?.files.get(fileKey(location.absolute));
+        if (state.runId !== runId || !file || !matches(document, file)) {
+            schedule(state, true);
+            vscode.window.showInformationMessage("The checklist changed. Try navigating again after refresh.");
+            return;
+        }
+        const range = markerRange(location.range);
+        await vscode.window.showTextDocument(document, { selection: new vscode.Range(range.start, range.start) });
+    }
+
+    async function navigate(direction) {
+        const state = activeState();
+        const editor = vscode.window.activeTextEditor;
+        const location = nextOutstanding(state?.snapshot?.locations ?? [],
+            editor && fileKey(editor.document.uri.fsPath), editor?.selection.active.line, direction);
+        if (location) {
+            await revealCase(keyOf(state.folder), state.runId, location.id);
+        } else {
+            vscode.window.showInformationMessage("This run has no located outstanding cases.");
+        }
+    }
+
+    async function updateResult(action, editorContext) {
         if (recording) {
             return;
         }
-        const editor = vscode.window.activeTextEditor;
+        const contextual = editorContext?.uri?.scheme === "file" && Number.isInteger(editorContext.lineNumber);
+        const editor = contextual
+            ? vscode.window.visibleTextEditors.find((item) => item.document.uri.toString() === editorContext.uri.toString())
+            : vscode.window.activeTextEditor;
         const document = editor?.document;
-        const activeRun = selected;
-        const folder = activeFolder();
-        if (!snapshot || !activeRun || folder?.toString() !== activeRun.folder) {
-            vscode.window.showInformationMessage("Select a qar run and wait for it to load.");
-            return;
-        }
-        if (document?.uri.scheme !== "file" || document.isDirty) {
-            vscode.window.showInformationMessage("Open a saved Markdown checklist and place the cursor on a case row.");
+        const state = stateFor(document?.uri);
+        const activeRun = state?.runId;
+        if (!state?.snapshot || !activeRun) {
+            vscode.window.showInformationMessage("Select a qar run and place the cursor on a case row.");
             return;
         }
 
-        const line = editor.selection.active.line;
+        const line = contextual ? editorContext.lineNumber - 1 : editor.selection.active.line;
         const version = document.version;
         const executable = vscode.workspace.getConfiguration("qar").get("executablePath");
-        const sameRun = () => !disposed && selected === activeRun && activeFolder()?.toString() === activeRun.folder;
-        const sameTarget = () => sameRun() && vscode.window.activeTextEditor === editor &&
-            editor.selection.active.line === line && document.version === version && !document.isDirty &&
+        const selection = state.selection;
+        const sameRun = () => !disposed && states.get(keyOf(state.folder)) === state && state.selection === selection;
+        let checkedVersion;
+        const sameTarget = () => sameRun() && vscode.window.visibleTextEditors.includes(editor) &&
+            (contextual || (vscode.window.activeTextEditor === editor && editor.selection.active.line === line)) &&
+            document.version === version && (checkedVersion === undefined || editorVersion === checkedVersion) &&
             vscode.workspace.getConfiguration("qar").get("executablePath") === executable;
         let attempted = false;
+        let draft;
         recording = true;
         try {
-            const target = captureTarget(snapshot, fileKey(document.uri.fsPath), line, fingerprint(document.getText()));
-            const status = quickPass ? "passed" : (await vscode.window.showQuickPick(outcomeOptions, {
-                placeHolder: `Record a result for case ${target.caseId}`,
-            }))?.status;
-            if (!status || !sameTarget()) {
-                return;
-            }
+            let target;
+            const file = fileKey(document.uri.fsPath);
+            const sha256 = fingerprint(document.getText());
+            const read = (args, input) => invoke(executable, state.folder.uri.fsPath, args, undefined, input, bundled);
+            const callForTarget = async (args) => {
+                if (args[0] !== "catalog") {
+                    return read(args);
+                }
+                checkedVersion = editorVersion;
+                const { disk, index, root } = await readIndex(state, undefined, read);
+                if (!savedCase(disk, root, target.fileKey, target.caseId)) {
+                    throw new Error("Save the case with a unique ID and resolve any saved catalog errors before recording.");
+                }
+                return index;
+            };
 
-            attempted = true;
-            await recordFirstResult(
-                (args) => invoke(executable, folder.fsPath, args),
-                target,
-                status,
-                sameTarget,
-            );
+            if (action === "comment" || action === "outcome") {
+                const initial = captureExistingTarget(state.snapshot, file, line, sha256);
+                const observed = await read(["run", "cases", activeRun, "--id", initial.caseId]);
+                if (!sameTarget()) {
+                    return;
+                }
+                target = captureExistingTarget(workspaceModel(state.index, observed), file, line, sha256);
+                const key = `${keyOf(state.folder)}:${target.runId}:${target.caseId}:${action}`;
+                const choice = await chooseEdit(target, action, drafts.get(key));
+                if (choice?.discard) {
+                    drafts.delete(key);
+                    return;
+                }
+                draft = choice?.edit;
+                if (!draft) {
+                    return;
+                }
+                drafts.set(key, draft);
+                if (sameTarget()) {
+                    attempted = true;
+                    if (await editExistingResult(callForTarget, target, draft, sameTarget)) {
+                        drafts.delete(key);
+                    }
+                }
+            } else {
+                target = captureTarget(state.snapshot, file, line, sha256);
+                const status = action === "pass" ? "passed" : (await vscode.window.showQuickPick(outcomeOptions, {
+                    placeHolder: `Record a result for case ${target.caseId}`,
+                }))?.status;
+                if (status && sameTarget()) {
+                    attempted = true;
+                    await recordFirstResult(callForTarget, target, status, sameTarget);
+                }
+            }
         } catch (error) {
             if (sameRun()) {
                 if (error.code === "result_exists") {
                     vscode.window.showWarningMessage("This case already has a saved result. qar kept it.");
                 } else if (error.code === "run_closed") {
-                    vscode.window.showWarningMessage("This run is closed. qar did not record a result.");
+                    if (draft?.kind === "comment" && draft.comment !== null) {
+                        void vscode.window.showWarningMessage("This run is closed. The comment was not saved.", "Copy Draft")
+                            .then((choice) => choice === "Copy Draft" && vscode.env.clipboard.writeText(draft.comment))
+                            .catch(() => vscode.window.showWarningMessage("VS Code could not copy the draft."));
+                    } else {
+                        vscode.window.showWarningMessage("This run is closed. The result was not changed.");
+                    }
                 } else if (error.code === "identity_not_configured") {
                     vscode.window.showWarningMessage("Configure your writer with qar config identity --from-git or set a name and email explicitly.");
+                } else if (draft) {
+                    vscode.window.showWarningMessage(`${error.message} Reopen the edit to review the saved result and your draft.`);
                 } else {
                     vscode.window.showWarningMessage(error.message);
                 }
             }
         } finally {
             if (attempted && sameRun()) {
-                await refresh();
+                await refresh(state, true);
             }
             recording = false;
         }
     }
 
+    function stop(state) {
+        clearTimeout(state.timer);
+        state.request?.abort();
+        state.watchers.forEach((watcher) => watcher.dispose());
+    }
+
+    function syncFolders() {
+        const available = folders();
+        const keys = new Set(available.map(keyOf));
+        for (const [key, state] of states) {
+            if (!keys.has(key)) {
+                stop(state);
+                states.delete(key);
+            }
+        }
+        for (const folder of available) {
+            const key = keyOf(folder);
+            if (!states.has(key)) {
+                const state = { folder, runId: saved[key], watchers: [], selection: 0 };
+                states.set(key, state);
+                if (state.runId) {
+                    void refresh(state, true);
+                }
+            }
+        }
+        render();
+    }
+
+    function editorChanged(document) {
+        const state = stateFor(document.uri);
+        if (state && (path.extname(document.fileName) === ".md" || path.basename(document.fileName) === "qar.toml")) {
+            editorVersion += 1;
+            schedule(state, true);
+        }
+    }
+
+    const timer = setInterval(() => {
+        for (const state of states.values()) {
+            if (state.runId && !state.pending && (!state.snapshot || state.snapshot.run.state === "open")) {
+                void refresh(state);
+            }
+        }
+    }, 3500);
+
     context.subscriptions.push(
         changed, problems, tree, ...icons.values(),
-        { dispose() { disposed = true; request?.abort(); } },
-        vscode.commands.registerCommand("qar.pickRun", pickRun),
-        vscode.commands.registerCommand("qar.refresh", refresh),
-        vscode.commands.registerCommand("qar.clearRun", () => select(undefined)),
-        vscode.commands.registerCommand("qar.quickPass", () => recordResult(true)),
-        vscode.commands.registerCommand("qar.recordResult", () => recordResult(false)),
-        vscode.workspace.onDidChangeWorkspaceFolders(() => {
-            if (selected && activeFolder()?.toString() !== selected.folder) {
-                void select(undefined);
+        { dispose() { disposed = true; clearInterval(timer); states.forEach(stop); } },
+        ...Object.entries({
+            pickRun: "pick", refresh: "refresh", clearRun: "deactivate", startRun: "start",
+            closeRun: "close", assignIds: "fix", validateCatalog: "refresh",
+        }).map(([name, action]) => vscode.commands.registerCommand(`qar.${name}`, () => runCommand(action))),
+        ...Object.entries({ quickPass: "pass", recordResult: "first", editComment: "comment", changeOutcome: "outcome" })
+            .map(([name, action]) => vscode.commands.registerCommand(`qar.${name}`, (context) => updateResult(action, context))),
+        vscode.commands.registerCommand("qar.revealCase", revealCase),
+        vscode.commands.registerCommand("qar.nextOutstanding", () => navigate(1)),
+        vscode.commands.registerCommand("qar.previousOutstanding", () => navigate(-1)),
+        vscode.workspace.onDidChangeWorkspaceFolders(syncFolders),
+        vscode.workspace.onDidChangeConfiguration((event) => {
+            if (event.affectsConfiguration("qar.executablePath")) {
+                for (const state of states.values()) {
+                    if (state.watching) {
+                        state.request?.abort();
+                        void refresh(state, true);
+                    }
+                }
             }
         }),
-        vscode.workspace.onDidChangeConfiguration((event) => {
-            if (event.affectsConfiguration("qar.executablePath") && selected) {
-                void refresh();
+        vscode.window.onDidChangeActiveTextEditor((editor) => {
+            const state = stateFor(editor?.document.uri);
+            if (state) {
+                focused = keyOf(state.folder);
             }
+            render();
         }),
         vscode.window.onDidChangeVisibleTextEditors((editors) => {
-            for (const editor of editors) {
-                paint(editor);
-                const file = snapshot?.files.get(fileKey(editor.document.uri.fsPath));
-                if (editor.document.uri.scheme === "file" && file?.diagnostics.length) {
-                    publishFileProblems(file, editor.document);
+            render();
+            for (const state of new Set(editors.map((editor) => stateFor(editor.document.uri)))) {
+                if (state?.runId) {
+                    schedule(state, false);
                 }
             }
         }),
-        vscode.workspace.onDidChangeTextDocument(({ document }) => {
-            const file = snapshot?.files.get(fileKey(document.uri.fsPath));
-            if (document.uri.scheme !== "file" || !file) {
-                return;
+        vscode.window.onDidChangeWindowState(({ focused }) => {
+            if (focused) {
+                states.forEach((state) => schedule(state, true));
             }
-            for (const editor of vscode.window.visibleTextEditors) {
-                if (editor.document === document) {
-                    paint(editor);
+        }),
+        vscode.workspace.onDidChangeTextDocument(({ document, contentChanges }) => {
+            if (contentChanges.length) {
+                editorChanged(document);
+                for (const editor of vscode.window.visibleTextEditors) {
+                    if (editor.document === document) {
+                        paint(editor);
+                    }
                 }
             }
-            if (file.diagnostics.length > 0) {
-                publishFileProblems(file, document);
-            }
         }),
-        vscode.workspace.onDidSaveTextDocument((document) => {
-            if (!selected || document.uri.scheme !== "file") {
-                return;
-            }
-            const file = fileKey(document.uri.fsPath);
-            const managed = !snapshot || file.startsWith(fileKey(snapshot.managedRoot) + path.sep);
-            const config = snapshot
-                ? file === fileKey(path.join(snapshot.root, "qar.toml"))
-                : path.basename(document.fileName) === "qar.toml";
-            if (config || (managed && path.extname(document.fileName) === ".md")) {
-                void refresh();
-            }
-        }),
+        vscode.workspace.onDidSaveTextDocument(editorChanged),
+        vscode.workspace.onDidCloseTextDocument(editorChanged),
     );
-
-    const saved = context.workspaceState.get("qar.activeRun");
-    if (saved && saved.folder === activeFolder()?.toString()) {
-        void select(saved);
-    }
+    syncFolders();
 }
 
 module.exports = { activate };

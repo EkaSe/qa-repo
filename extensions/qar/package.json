@@ -36,7 +36,7 @@
           "type": "string",
           "default": "",
           "scope": "application",
-          "description": "Absolute path to the qar executable. Leave empty to use qar from PATH."
+          "description": "Absolute path to the qar executable. Leave empty to use the bundled binary, or PATH in a development checkout."
         }
       }
     },
@@ -62,13 +62,59 @@
         "command": "qar.quickPass",
         "title": "Quick Pass",
         "category": "qar",
-        "enablement": "qar.runActive && editorLangId == markdown"
+        "enablement": "qar.runOpen && editorLangId == markdown"
       },
       {
         "command": "qar.recordResult",
         "title": "Record Result...",
         "category": "qar",
-        "enablement": "qar.runActive && editorLangId == markdown"
+        "enablement": "qar.runOpen && editorLangId == markdown"
+      },
+      {
+        "command": "qar.editComment",
+        "title": "Edit Comment...",
+        "category": "qar",
+        "enablement": "qar.runOpen && editorLangId == markdown"
+      },
+      {
+        "command": "qar.changeOutcome",
+        "title": "Change Outcome...",
+        "category": "qar",
+        "enablement": "qar.runOpen && editorLangId == markdown"
+      },
+      {
+        "command": "qar.startRun",
+        "title": "Start Run...",
+        "category": "qar",
+        "icon": "$(add)"
+      },
+      {
+        "command": "qar.closeRun",
+        "title": "Close Run...",
+        "category": "qar",
+        "enablement": "qar.runOpen"
+      },
+      {
+        "command": "qar.assignIds",
+        "title": "Assign Missing IDs...",
+        "category": "qar"
+      },
+      {
+        "command": "qar.validateCatalog",
+        "title": "Validate Catalog",
+        "category": "qar"
+      },
+      {
+        "command": "qar.nextOutstanding",
+        "title": "Next Outstanding Case",
+        "category": "qar",
+        "enablement": "qar.runActive"
+      },
+      {
+        "command": "qar.previousOutstanding",
+        "title": "Previous Outstanding Case",
+        "category": "qar",
+        "enablement": "qar.runActive"
       }
     ],
     "views": {
@@ -101,6 +147,41 @@
         {
           "command": "qar.clearRun",
           "when": "view == qar.run && qar.runActive"
+        },
+        {
+          "command": "qar.startRun",
+          "when": "view == qar.run",
+          "group": "navigation@0"
+        },
+        {
+          "command": "qar.closeRun",
+          "when": "view == qar.run && qar.runOpen"
+        },
+        {
+          "command": "qar.assignIds",
+          "when": "view == qar.run"
+        }
+      ],
+      "editor/lineNumber/context": [
+        {
+          "command": "qar.quickPass",
+          "when": "qar.runOpen && editorLangId == markdown",
+          "group": "qar"
+        },
+        {
+          "command": "qar.recordResult",
+          "when": "qar.runOpen && editorLangId == markdown",
+          "group": "qar"
+        },
+        {
+          "command": "qar.editComment",
+          "when": "qar.runOpen && editorLangId == markdown",
+          "group": "qar"
+        },
+        {
+          "command": "qar.changeOutcome",
+          "when": "qar.runOpen && editorLangId == markdown",
+          "group": "qar"
         }
       ]
     }

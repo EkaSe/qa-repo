@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fmt, fs, io,
     path::{Component, Path, PathBuf},
 };
@@ -66,6 +66,15 @@ pub fn read_catalog(
     repository_root: &Path,
     managed_directory: &Path,
 ) -> Result<Catalog, CatalogReadError> {
+    read_catalog_overlaid(repository_root, managed_directory, BTreeMap::new())
+}
+
+/// Substitute editor text for existing managed Markdown files after discovery.
+pub fn read_catalog_overlaid(
+    repository_root: &Path,
+    managed_directory: &Path,
+    mut overlays: BTreeMap<PathBuf, String>,
+) -> Result<Catalog, CatalogReadError> {
     let components: Vec<_> = managed_directory.components().collect();
     if components.is_empty()
         || components
@@ -102,11 +111,20 @@ pub fn read_catalog(
                 kind: CatalogReadErrorKind::UnsupportedFileType,
             });
         }
-        let source = fs::read_to_string(&path).map_err(|error| io_error(&path, error))?;
+        let source = match overlays.remove(&relative) {
+            Some(source) => source,
+            None => fs::read_to_string(&path).map_err(|error| io_error(&path, error))?,
+        };
 
         documents.push(SourceDocument {
             path: relative,
             source,
+        });
+    }
+    if let Some((path, _)) = overlays.into_iter().next() {
+        return Err(CatalogReadError {
+            path,
+            kind: CatalogReadErrorKind::InvalidSelection,
         });
     }
     Ok(parse_catalog(documents))

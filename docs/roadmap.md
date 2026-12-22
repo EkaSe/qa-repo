@@ -7,21 +7,20 @@
 - Markdown checklist parsing, source-preserving ID insertion, offline allocation, and draft/publish validation of working files or Git commits.
 - Working-tree run creation and fixed membership in SQLite. The standalone CLI lists runs, queries cases, records revision-checked outcomes and comments, resets results, and closes runs.
 - Deterministic closed-run JSON export. SQLite is the sole execution backend.
-- Native VS Code preview with a catalog index, run picker, sidebar progress, saved-file gutter statuses, and first-result commands.
+- Native VS Code execution with per-folder run lifecycle, live CLI refresh, saved and unsaved indexing, gutter and sidebar navigation, revision-checked result editing, and explicit ID assignment.
 - Windows/Linux CI, managed self-test catalog, and standalone release build.
 
 The shared-execution implementation and its documentation are preserved on [codex/shared-execution](https://github.com/EkaSe/qa-repo/tree/codex/shared-execution).
 
 ## Current priority
 
-Dogfood editor recording alongside a CLI writer before adding replacement and comment controls. The [standalone test plan](local-testing.md) tracks release checks, recovery and performance baselines.
+Dogfood editor recording and editing alongside a CLI writer. The [standalone test plan](local-testing.md) tracks release checks, recovery and performance baselines.
 
 ## Remaining increments and approvals
 
 | Deliverable | Decisions and verification still needed |
 | --- | --- |
 | Static archive report | Read-only view generated from closed JSON |
-| Native VS Code execution | Revision-checked result replacement, resets, comments, unsaved buffers and automatic refresh after concurrent CLI writes |
 | Case history | Archive discovery, conflicting UUIDs, and history lookup |
 | Batch results and housekeeping | Atomic conflicts, unknown IDs, idempotency/retries, retention/GC and admin recovery |
 | Integrations and hardening | Providers, resource measurements |

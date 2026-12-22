@@ -3,14 +3,21 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     ffi::OsString,
     ops::Range,
     path::PathBuf,
     process::ExitCode,
 };
 
-const HELP: &str = "qar catalog index [--repo-root PATH] [--format json]";
+const HELP: &str = "qar catalog index [--repo-root PATH] [--format json] [--overlays]";
+
+#[derive(serde::Deserialize)]
+struct EditorOverlays {
+    repository_root: PathBuf,
+    managed_directory: PathBuf,
+    files: BTreeMap<PathBuf, String>,
+}
 
 #[derive(Serialize)]
 struct Position {
@@ -97,8 +104,15 @@ fn index(args: &[OsString]) -> Result<Value, (&'static str, String)> {
     }
     let mut root = None;
     let mut format_seen = false;
+    let mut overlay_input = false;
     let mut remaining = &args[2..];
-    while let [flag, value, rest @ ..] = remaining {
+    while let Some((flag, rest)) = remaining.split_first() {
+        if flag == "--overlays" && !overlay_input {
+            overlay_input = true;
+            remaining = rest;
+            continue;
+        }
+        let (value, rest) = rest.split_first().ok_or_else(usage)?;
         if flag == "--repo-root" && root.is_none() {
             root = Some(PathBuf::from(value));
         } else if flag == "--format" && value == "json" && !format_seen {
@@ -107,9 +121,6 @@ fn index(args: &[OsString]) -> Result<Value, (&'static str, String)> {
             return Err(usage());
         }
         remaining = rest;
-    }
-    if !remaining.is_empty() {
-        return Err(usage());
     }
     let anchor = root
         .map_or_else(std::env::current_dir, Ok)
@@ -129,7 +140,20 @@ fn index(args: &[OsString]) -> Result<Value, (&'static str, String)> {
         .map_or(std::path::Path::new("cases"), |config| {
             config.managed_directory()
         });
-    let mut catalog = qar::read_catalog(&root, managed)
+    let overlays = if overlay_input {
+        let input: EditorOverlays =
+            super::read_editor_input().map_err(|message| ("invalid_editor_input", message))?;
+        if input.repository_root != root || input.managed_directory != managed {
+            return Err((
+                "catalog_moved",
+                "The saved catalog path changed during the editor scan".into(),
+            ));
+        }
+        input.files
+    } else {
+        BTreeMap::new()
+    };
+    let mut catalog = qar::read_catalog_overlaid(&root, managed, overlays)
         .map_err(|cause| ("catalog_load_failed", cause.to_string()))?;
     let root = root.to_str().ok_or_else(|| {
         (

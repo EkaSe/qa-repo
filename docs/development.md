@@ -60,6 +60,18 @@ Replace `RUN` and `CASE_ID` with values returned by the commands. Use `qar init`
 
 
 
+## Install the VS Code extension
+
+From the repository root, run the installer with PowerShell 7, Rust, and the VS Code Desktop CLI available.
+
+```powershell
+pwsh -NoProfile -File ./scripts/install-vscode.ps1
+```
+
+The script builds the native qar binary, writes a platform-specific VSIX under `target/vscode/`, installs it with `code --install-extension`, and verifies the installed version. It supports x64 and arm64 on Windows and Linux. Use `-PackageOnly` to build the VSIX without installing it. Use `-CodeCommand` for another CLI path or `-VsCodeProfile` for a named VS Code profile.
+
+Reload open VS Code windows after installation. The installed extension uses its bundled qar binary by default. An explicit `qar.executablePath` setting takes precedence.
+
 ## VS Code preview
 
 Build qar with `cargo build --locked` and create a run with `cargo run --locked -- run create --name Smoke`. Open a desktop Extension Development Host from the repository root.
@@ -68,11 +80,15 @@ Build qar with `cargo build --locked` and create a run with `cargo run --locked 
 code . --extensionDevelopmentPath "$PWD/extensions/qar"
 ```
 
-In the development host, use one trusted local workspace folder. Put qar on PATH or set the user setting `qar.executablePath` to the absolute path of the new binary under `target/debug/` (`qar.exe` on Windows). Run **qar: Select Run** and open a managed Markdown file. The Explorer's **qar Run** view shows progress. Gutter icons and Problems use saved file positions. Use **qar: Refresh Run** to reflect CLI result updates or external moves.
+In the development host, open trusted local checkout folders. Put qar on PATH or set `qar.executablePath` to the new binary under `target/debug/` (`qar.exe` on Windows). Use **qar: Start Run** or **qar: Select Run**. The Explorer's **qar Run** view follows the focused folder. Expand status groups to jump to cases, or bind **qar: Next Outstanding Case** and **qar: Previous Outstanding Case** to shortcuts. Right-click a checkbox row's line number to open its result commands.
 
 Configure a writer with `qar config identity --from-git` or set the name and email explicitly. Put the cursor on an untouched case in an open run. Use **qar: Quick Pass** to record Passed directly, or **qar: Record Result...** to choose any outcome. Check that the gutter and progress update and that the CLI reports the same result. A saved outcome or reset prevents a first write.
 
-Run `npm --prefix extensions/qar test` for extension checks and `cargo test --locked --test catalog_index` for the index contract. Run `cargo build-local` followed by `npm --prefix extensions/qar run test:execution` for the CLI integration checks, including a concurrent writer and closure during a save. The integration script also accepts an absolute executable path after `--`.
+On a case with a saved result, use **qar: Edit Comment...** to edit or clear a single-line comment and **qar: Change Outcome...** to choose a new outcome or reset it. Use the CLI for multiline or structured comments. If a save conflicts, reopen the same editor command to see the saved result and resume or discard the draft. Drafts are held for the current VS Code session.
+
+The extension refreshes after CLI writes and indexes unsaved edits in existing Markdown files. A case must also have a unique ID in the saved file before you can record or edit its result. Save all managed files before **qar: Start Run** or **qar: Assign Missing IDs**. Use **qar: Validate Catalog** for Problems diagnostics and **qar: Close Run** to freeze an open run.
+
+Run `npm --prefix extensions/qar test` for extension checks and `cargo test --locked --test catalog_index` for the index contract. Run `cargo build-local` followed by `npm --prefix extensions/qar run test:execution` for the CLI integration checks, including concurrent edits, closure during a save, and preservation of evidence and execution source. The integration script also accepts an absolute executable path after `--`.
 
 ## Repository conventions
 
