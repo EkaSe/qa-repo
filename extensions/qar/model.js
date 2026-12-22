@@ -133,6 +133,7 @@ function workspaceModel(index, data) {
         left.range.start.line - right.range.start.line);
     return {
         run: data.run,
+        executionSources: data.execution_sources,
         members,
         files,
         locations,

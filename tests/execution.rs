@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
@@ -72,6 +73,75 @@ fn rejected(output: &Output, code: i32, expected: &str) -> Value {
     let report: Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(report["error"]["code"], expected, "{report}");
     report["error"].clone()
+}
+
+#[test]
+fn editor_counts_current_execution_sources_across_unrequested_cases() {
+    let lab = Checkout::new();
+    lab.source("- [ ] First <!-- test id=1 -->\n- [ ] Second <!-- test id=2 -->\n- [ ] Third <!-- test id=3 -->\n");
+    let run = lab.create();
+    for (id, source) in [("1", "manual"), ("2", "agent"), ("3", "automation")] {
+        lab.run(&[
+            "result",
+            "record",
+            &run,
+            id,
+            "--status",
+            "passed",
+            "--execution-source",
+            source,
+        ]);
+    }
+    let view = || {
+        let mut child = lab
+            .command(&["run", "view", &run])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(b"[]").unwrap();
+        success(&child.wait_with_output().unwrap())
+    };
+    let before = view();
+    assert_eq!(
+        before["execution_sources"],
+        json!({"manual":1,"agent":1,"automation":1})
+    );
+    assert_eq!(
+        before["cases"][2]["result"],
+        json!({"status":"passed","revision":"1"})
+    );
+    lab.run(&[
+        "result",
+        "comment",
+        &run,
+        "2",
+        "--expected-revision",
+        "1",
+        "--comment",
+        "Human edit",
+    ]);
+    assert_eq!(view()["execution_sources"], before["execution_sources"]);
+    lab.run(&["result", "reset", &run, "3", "--expected-revision", "1"]);
+    assert_eq!(
+        view()["execution_sources"],
+        json!({"manual":1,"agent":1,"automation":0})
+    );
+    lab.run(&[
+        "result",
+        "set-status",
+        &run,
+        "2",
+        "--expected-revision",
+        "2",
+        "--status",
+        "failed",
+        "--execution-source",
+        "manual",
+    ]);
+    assert_eq!(
+        view()["execution_sources"],
+        json!({"manual":2,"agent":0,"automation":0})
+    );
 }
 
 #[test]

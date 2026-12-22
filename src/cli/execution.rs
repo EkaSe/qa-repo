@@ -322,8 +322,11 @@ fn execute(args: &[OsString]) -> Result<(Value, String), CreateError> {
             }
             ids.sort_unstable();
             ids.dedup();
-            let (run, cases) = execution::editor_view(&root, id(run)?, &ids)?;
-            Ok((json!({"run":run,"cases":cases}), one_line(&run)))
+            let (run, cases, execution_sources) = execution::editor_view(&root, id(run)?, &ids)?;
+            Ok((
+                json!({"run":run,"cases":cases,"execution_sources":execution_sources}),
+                one_line(&run),
+            ))
         }
         ["result", "import-junit", run] => {
             let run = id(run)?;

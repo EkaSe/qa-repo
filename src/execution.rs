@@ -82,6 +82,13 @@ pub struct Counts {
 }
 
 #[derive(Debug, Serialize)]
+pub struct ExecutionCounts {
+    pub manual: i64,
+    pub agent: i64,
+    pub automation: i64,
+}
+
+#[derive(Debug, Serialize)]
 pub struct Case {
     pub id: String,
     pub label: String,
@@ -459,10 +466,26 @@ pub fn editor_view(
     root: &Path,
     id: Uuid,
     detail_ids: &[String],
-) -> Outcome<(RunSummary, Vec<Value>)> {
+) -> Outcome<(RunSummary, Vec<Value>, ExecutionCounts)> {
     let mut db = open(root, false)?.ok_or_else(|| unknown_run(id))?;
     let tx = db.transaction().map_err(sql_error)?;
     let summary = summary(&tx, id)?;
+    let execution_sources = tx
+        .query_row(
+            "SELECT count(*) FILTER (WHERE execution_source = 'manual'),
+                    count(*) FILTER (WHERE execution_source = 'agent'),
+                    count(*) FILTER (WHERE execution_source = 'automation')
+             FROM results WHERE run_id = ?1",
+            [id.to_string()],
+            |row| {
+                Ok(ExecutionCounts {
+                    manual: row.get(0)?,
+                    agent: row.get(1)?,
+                    automation: row.get(2)?,
+                })
+            },
+        )
+        .map_err(sql_error)?;
     let mut statement = tx
         .prepare(
             "
@@ -497,6 +520,7 @@ pub fn editor_view(
     Ok((
         summary,
         rows.collect::<rusqlite::Result<_>>().map_err(sql_error)?,
+        execution_sources,
     ))
 }
 

@@ -207,8 +207,23 @@ function activate(context) {
         const run = snapshot.run;
         const progress = new vscode.TreeItem(`${run.completed}/${run.case_count} executed`);
         progress.description = run.state === "closed" ? "Closed" : "Open";
+        const items = [...warnings, progress];
+        if (snapshot.executionSources) {
+            const { automation, manual, agent } = snapshot.executionSources;
+            const sources = new vscode.TreeItem("Execution sources", vscode.TreeItemCollapsibleState.Collapsed);
+            sources.id = `${run.id}:execution-sources`;
+            sources.description = `Automation ${automation} · Manual ${manual} · Agent ${agent}`;
+            sources.tooltip = sources.description;
+            sources.children = [["Automation", automation], ["Manual", manual], ["Agent", agent]]
+                .map(([label, count]) => {
+                    const item = new vscode.TreeItem(label);
+                    item.description = String(count);
+                    return item;
+                });
+            items.push(sources);
+        }
         const current = editorCase(state);
-        if (!current) return [...warnings, progress, new vscode.TreeItem("Place the cursor on a case checkbox row")];
+        if (!current) return [...items, new vscode.TreeItem("Place the cursor on a case checkbox row")];
         const { member, target } = current;
         const selected = new vscode.TreeItem(`#${member.id} · ${member.label || "Case"}`, vscode.TreeItemCollapsibleState.Expanded);
         selected.id = `${run.id}:case:${member.id}`;
@@ -225,7 +240,7 @@ function activate(context) {
             }
         }
         selected.children.push(caseHistoryItem(state, run.id, member.id));
-        return [...warnings, progress, selected];
+        return [...items, selected];
     }
 
     function matches(document, file) {
