@@ -80,15 +80,30 @@ Build qar with `cargo build --locked` and create a run with `cargo run --locked 
 code . --extensionDevelopmentPath "$PWD/extensions/qar"
 ```
 
-In the development host, open trusted local checkout folders. Put qar on PATH or set `qar.executablePath` to the new binary under `target/debug/` (`qar.exe` on Windows). Use **qar: Start Run** or **qar: Select Run**. The Explorer's **qar Run** view follows the focused folder. Expand status groups to jump to cases, or bind **qar: Next Outstanding Case** and **qar: Previous Outstanding Case** to shortcuts. Right-click a checkbox row's line number to open its result commands.
+In the development host, open trusted local checkout folders. Put qar on PATH or set `qar.executablePath` to the new binary under `target/debug/` (`qar.exe` on Windows). Use **qar: Start Run** or **qar: Select Run**. Open **Testing** to browse the run by file. Bind **qar: Next Outstanding Case** and **qar: Previous Outstanding Case** to shortcuts for navigation.
 
-Configure a writer with `qar config identity --from-git` or set the name and email explicitly. Put the cursor on an untouched case in an open run. Use **qar: Quick Pass** to record Passed directly, or **qar: Record Result...** to choose any outcome. Check that the gutter and progress update and that the CLI reports the same result. A saved outcome or reset prevents a first write.
+Configure a writer with `qar config identity --from-git` or set the name and email explicitly. Click **✓ Pass** or **✗ Fail** above an untouched case to record the outcome immediately, or click the native gutter icon to choose an outcome. You can also use **Test: Run Test at Cursor** from inside the checkbox. A saved outcome or reset prevents a first write.
 
-On a case with a saved result, use **qar: Edit Comment...** to edit or clear a single-line comment and **qar: Change Outcome...** to choose a new outcome or reset it. Use the CLI for multiline or structured comments. If a save conflicts, reopen the same editor command to see the saved result and resume or discard the draft. Drafts are held for the current VS Code session.
+On a case with a saved result, use **qar: Edit Comment...** to edit a single-line comment and **qar: Change Outcome...** to choose a new outcome or reset it. Press Enter to save, submit an empty field to clear the comment, or press Esc to cancel. Use the CLI for multiline or structured comments. If a save conflicts, reopening the comment editor restores your draft. To discard it, submit the current saved text. Drafts are held for the current VS Code session.
+
+Put the cursor anywhere on the case checkbox line to see status, comment, execution source, last writer and update time in **Explorer → qar Run**. In an open run, use **Record Status…** on an untouched case or **Change Status…** and **Edit Comment…** on a saved result. The dotted underline under the Markdown checkbox marks the editor hover target. Under **Recent case history**, choose **Load recent history** to find that ID in up to ten other closed runs in the checkout. Expand a run entry for its final status and comment.
 
 The extension refreshes after CLI writes and indexes unsaved edits in existing Markdown files. A case must also have a unique ID in the saved file before you can record or edit its result. Save all managed files before **qar: Start Run** or **qar: Assign Missing IDs**. Use **qar: Validate Catalog** for Problems diagnostics and **qar: Close Run** to freeze an open run.
 
 Run `npm --prefix extensions/qar test` for extension checks and `cargo test --locked --test catalog_index` for the index contract. Run `cargo build-local` followed by `npm --prefix extensions/qar run test:execution` for the CLI integration checks, including concurrent edits, closure during a save, and preservation of evidence and execution source. The integration script also accepts an absolute executable path after `--`.
+
+### Testing settings
+
+These VS Code settings make the gutter open the Run profile, preserve unsaved buffers and keep focus in the editor. They apply to other testing extensions in the workspace.
+
+```json
+{
+  "testing.gutterEnabled": true,
+  "testing.defaultGutterClickAction": "run",
+  "testing.saveBeforeTest": false,
+  "testing.automaticallyOpenTestResults": "neverOpen"
+}
+```
 
 ## Repository conventions
 

@@ -7,7 +7,7 @@
 - Markdown checklist parsing, source-preserving ID insertion, offline allocation, and draft/publish validation of working files or Git commits.
 - Working-tree run creation and fixed membership in SQLite. The standalone CLI lists runs, queries cases, records revision-checked outcomes and comments, resets results, and closes runs.
 - Deterministic closed-run JSON export. SQLite is the sole execution backend.
-- Native VS Code execution with per-folder run lifecycle, live CLI refresh, saved and unsaved indexing, gutter and sidebar navigation, revision-checked result editing, and explicit ID assignment.
+- Native VS Code execution with per-folder run lifecycle, live CLI refresh, saved and unsaved indexing, Test Explorer, Pass and Fail CodeLens actions, revision-checked edits, and a case sidebar with recent local history.
 - Windows/Linux CI, managed self-test catalog, and standalone release build.
 
 The shared-execution implementation and its documentation are preserved on [codex/shared-execution](https://github.com/EkaSe/qa-repo/tree/codex/shared-execution).
@@ -21,19 +21,19 @@ Dogfood editor recording and editing alongside a CLI writer. The [standalone tes
 | Deliverable | Decisions and verification still needed |
 | --- | --- |
 | Static archive report | Read-only view generated from closed JSON |
-| Case history | Archive discovery, conflicting UUIDs, and history lookup |
+| History from archives | Archive discovery, conflicting UUIDs, and integration into case history |
 | Batch results and housekeeping | Atomic conflicts, unknown IDs, idempotency/retries, retention/GC and admin recovery |
 | Integrations and hardening | Providers, resource measurements |
 | Run selection — lowest priority | Files/directories/IDs, combination rules, unknown selectors and membership |
 
-The [target standalone workflow](product.md#local-run-workflow) supersedes the earlier patch and merge plan. Static reports and case history remain separate increments.
+The [target standalone workflow](product.md#local-run-workflow) supersedes the earlier patch and merge plan. Static reports and archive-backed history remain separate increments.
 
 ## Deferred details
 
 - Richer Markdown/long-case boundaries and navigation.
 - Historical ID reuse policy, coordination across independent clones, and reservation administration; no smart restoration.
 - Manual label editing and workspace handling of reused IDs.
-- Artifact replacement generation guards and recent case history across runs. Overwrite history is not required.
+- Artifact replacement generation guards. Overwrite history is not required.
 - Reopening, attempts/audit logs, timeout reconciliation, retention/deletion/GC, hostile filesystem races and validation-cache versioning.
 - Separately versioned suites and cross-repository runs remain outside scope.
 

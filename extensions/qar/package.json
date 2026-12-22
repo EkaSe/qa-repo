@@ -2,7 +2,7 @@
   "name": "qar",
   "displayName": "qar",
   "description": "Inspect and record results for a standalone qar run beside your Markdown checklist.",
-  "version": "0.1.0",
+  "version": "0.1.3",
   "publisher": "EkaSe",
   "engines": {
     "vscode": "^1.85.0"
@@ -25,7 +25,7 @@
     "virtualWorkspaces": false
   },
   "scripts": {
-    "test": "node --check extension.js && node --check cli.js && node --check record.js && node test/model.test.js",
+    "test": "node --check extension.js && node --check cli.js && node --check record.js && node test/model.test.js && node test/testing.test.js",
     "test:execution": "node test/record.test.js"
   },
   "contributes": {
@@ -61,6 +61,12 @@
       {
         "command": "qar.quickPass",
         "title": "Quick Pass",
+        "category": "qar",
+        "enablement": "qar.runOpen && editorLangId == markdown"
+      },
+      {
+        "command": "qar.quickFail",
+        "title": "Quick Fail",
         "category": "qar",
         "enablement": "qar.runOpen && editorLangId == markdown"
       },
@@ -165,6 +171,11 @@
       "editor/lineNumber/context": [
         {
           "command": "qar.quickPass",
+          "when": "qar.runOpen && editorLangId == markdown",
+          "group": "qar"
+        },
+        {
+          "command": "qar.quickFail",
           "when": "qar.runOpen && editorLangId == markdown",
           "group": "qar"
         },

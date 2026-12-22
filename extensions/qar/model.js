@@ -10,6 +10,29 @@ const labels = {
     outside: "Outside run",
     unresolved: "Unresolved",
 };
+const recentHistoryLimit = 10;
+
+function resultFields(result) {
+    const fields = [["Status", labels[result?.status ?? "not_run"]]];
+    if (result?.execution_source) fields.push(["Execution source", result.execution_source]);
+    if (result?.attribution?.writer?.name) fields.push(["Last writer", result.attribution.writer.name]);
+    if (result?.attribution?.updated_at) fields.push(["Updated", result.attribution.updated_at]);
+    if (typeof result?.details?.comment === "string" && result.details.comment) {
+        fields.push(["Comment", result.details.comment]);
+    }
+    return fields;
+}
+
+async function recentCaseHistory(read, caseId, currentRunId) {
+    const { runs } = await read(["run", "list", "--state", "closed"]);
+    const entries = [];
+    for (const run of runs.filter(({ id }) => id !== currentRunId).slice(0, recentHistoryLimit)) {
+        const { cases } = await read(["run", "cases", run.id, "--id", caseId]);
+        const member = cases.find(({ id }) => id === caseId);
+        if (member) entries.push({ run, member });
+    }
+    return entries;
+}
 
 function fingerprint(text) {
     return crypto.createHash("sha256").update(text.replace(/\r\n?/g, "\n"), "utf8").digest("hex");
@@ -99,17 +122,7 @@ function workspaceModel(index, data) {
             locations.push({
                 id: member.id, label: member.label, path: file.path, absolute, status, range: row.range,
             });
-            const text = [`Case ${member.id} · ${labels[status]}`];
-            const result = member.result;
-            if (result?.execution_source) {
-                text.push(`Execution source: ${result.execution_source}`);
-            }
-            if (result?.attribution?.writer?.name) {
-                text.push(`Last writer: ${result.attribution.writer.name}`);
-            }
-            if (typeof result?.details?.comment === "string" && result.details.comment) {
-                text.push(result.details.comment);
-            }
+            const text = [`Case ${member.id}`, ...resultFields(member.result).map(([field, value]) => `${field}: ${value}`)];
             return { range: row.range, status, message: text.join("\n") };
         });
         files.set(fileKey(absolute), { ...file, absolute, rows });
@@ -135,4 +148,5 @@ function workspaceModel(index, data) {
 
 module.exports = {
     labels, fingerprint, filesystemPath, fileKey, workspaceModel, inside, bufferOverlays, detailIds, nextOutstanding, savedCase,
+    resultFields, recentCaseHistory, recentHistoryLimit,
 };

@@ -108,7 +108,7 @@ try {
     try {
         Add-PackageText $archive 'extension.vsixmanifest' $vsixManifest
         Add-PackageText $archive '[Content_Types].xml' $contentTypes
-        foreach ($file in @('package.json', 'extension.js', 'cli.js', 'model.js', 'record.js')) {
+        foreach ($file in @('package.json', 'extension.js', 'cli.js', 'model.js', 'record.js', 'testing.js')) {
             [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
                 $archive, (Join-Path $extension $file), "extension/$file"
             ) | Out-Null

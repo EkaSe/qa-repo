@@ -1,14 +1,16 @@
 const path = require("node:path");
 const vscode = require("vscode");
 const { invoke } = require("./cli");
-const { labels, fingerprint, filesystemPath, fileKey, workspaceModel, inside, bufferOverlays, detailIds, nextOutstanding, savedCase } = require("./model");
+const { labels, fingerprint, filesystemPath, fileKey, workspaceModel, inside, bufferOverlays, detailIds, nextOutstanding, savedCase,
+    resultFields, recentCaseHistory, recentHistoryLimit } = require("./model");
 const { captureTarget, captureExistingTarget, recordFirstResult, editExistingResult } = require("./record");
+const { createTestingPrototype } = require("./testing");
 
 const outcomeOptions = ["passed", "failed", "skipped", "blocked"].map((status) => ({
     label: labels[status], status,
 }));
 
-async function chooseEdit(target, kind, draft) {
+async function chooseEdit(target, kind, draft, token, offerComment = false) {
     const saved = target.result;
     const title = `Case ${target.caseId} · ${labels[saved.status]} · Revision ${saved.revision}`;
     const discard = draft ? [{ label: "Discard Unsaved Draft", discard: true }] : [];
@@ -20,7 +22,8 @@ async function chooseEdit(target, kind, draft) {
                 description: draft?.status === status ? "Unsaved draft" : undefined,
                 edit: { kind, status },
             }));
-        return vscode.window.showQuickPick([...options, ...discard], { title });
+        const comment = offerComment ? [{ label: "Edit Comment…", comment: true }] : [];
+        return vscode.window.showQuickPick([...options, ...comment, ...discard], { title }, token);
     }
 
     const details = saved.details;
@@ -28,35 +31,18 @@ async function chooseEdit(target, kind, draft) {
         throw new Error("This result has non-object details. Edit its details from the CLI.");
     }
     const comment = details?.comment;
-    const commentOptions = [
-        {
-            label: comment === undefined ? "Add Comment" : "Edit Text",
-            description: draft && draft.comment !== null ? "Resume unsaved draft" : undefined,
-            detail: typeof comment === "string" ? `Saved: ${comment}` : undefined,
-        },
-        ...(comment === undefined ? [] : [{
-            label: "Clear Comment",
-            description: draft?.comment === null ? "Unsaved draft" : undefined,
-            edit: { kind, comment: null },
-        }]),
-        ...discard,
-    ];
-    const choice = await vscode.window.showQuickPick(commentOptions, { title });
-    if (!choice || choice.discard || choice.edit) {
-        return choice;
-    }
     if (comment !== undefined && (typeof comment !== "string" || /[\r\n]/.test(comment))) {
         throw new Error("Edit a multiline or structured comment with qar result comment in the CLI.");
     }
     const value = await vscode.window.showInputBox({
-        title,
-        prompt: "Edit the comment and press Enter to save",
-        value: draft?.comment ?? comment ?? "",
-        validateInput: (text) => text.trim() ? undefined : "Choose Clear Comment to remove the saved text.",
-    });
-    if (value !== undefined && value !== comment) {
-        return { edit: { kind, comment: value } };
-    }
+        title: `Comment · ${title}`,
+        prompt: "Enter saves (empty clears the comment). Esc cancels.",
+        value: draft ? draft.comment ?? "" : comment ?? "",
+    }, token);
+    if (value === undefined) return;
+    const updated = value.trim() ? value : null;
+    if (updated === (comment ?? null)) return draft ? { discard: true } : undefined;
+    return { edit: { kind, comment: updated } };
 }
 
 function markerRange(range) {
@@ -65,8 +51,9 @@ function markerRange(range) {
 
 function activate(context) {
     const changed = new vscode.EventEmitter();
+    const lensesChanged = new vscode.EventEmitter();
     const problems = vscode.languages.createDiagnosticCollection("qar");
-    const icons = new Map(Object.keys(labels).map((status) => [
+    const icons = new Map(["outside", "unresolved"].map((status) => [
         status,
         vscode.window.createTextEditorDecorationType({
             gutterIconPath: vscode.Uri.joinPath(context.extensionUri, "icons", `${status}.png`),
@@ -74,6 +61,12 @@ function activate(context) {
         }),
     ]));
     const states = new Map();
+    const metadataHover = vscode.window.createTextEditorDecorationType({
+        backgroundColor: new vscode.ThemeColor("editor.hoverHighlightBackground"),
+        borderColor: new vscode.ThemeColor("textLink.foreground"),
+        borderStyle: "dotted",
+        borderWidth: "0 0 1px 0",
+    });
     const drafts = new Map();
     const prior = context.workspaceState.get("qar.activeRun");
     const saved = context.workspaceState.get("qar.activeRuns") ?? (prior ? { [prior.folder]: prior.id } : {});
@@ -81,6 +74,7 @@ function activate(context) {
     let focused;
     let recording = false;
     let editorVersion = 0;
+    let panelCursor;
     const bundled = context.asAbsolutePath(path.join("bin", process.platform === "win32" ? "qar.exe" : "qar"));
     const folders = () => vscode.env.remoteName ? [] : (vscode.workspace.workspaceFolders ?? [])
         .filter((folder) => folder.uri.scheme === "file");
@@ -121,9 +115,81 @@ function activate(context) {
         treeDataProvider: {
             onDidChangeTreeData: changed.event,
             getTreeItem: (item) => item,
-            getChildren: (item) => item ? item.children : treeItems(),
+            getChildren: (item) => item ? item.children ?? [] : treeItems(),
         },
     });
+
+    function editorCase(state) {
+        const editor = vscode.window.activeTextEditor;
+        const snapshot = state?.snapshot;
+        if (!snapshot || !editor || stateFor(editor.document.uri) !== state) return;
+        const file = snapshot.files.get(fileKey(editor.document.uri.fsPath));
+        if (!file || !matches(editor.document, file)) return;
+        const line = editor.selection.active.line;
+        const row = file.cases.find((entry) => entry.identity === "assigned" && entry.range.start.line === line);
+        const member = row && snapshot.members.get(row.id);
+        if (member) {
+            return {
+                member,
+                target: { uri: editor.document.uri, lineNumber: line + 1, caseId: member.id, runId: snapshot.run.id },
+            };
+        }
+    }
+
+    function resultItems(result) {
+        return resultFields(result).map(([field, value]) => {
+            const firstLine = value.split(/\r?\n/, 1)[0];
+            const item = new vscode.TreeItem(`${field}: ${firstLine}${firstLine === value ? "" : "…"}`);
+            item.tooltip = value;
+            return item;
+        });
+    }
+
+    function caseHistoryItem(state, runId, caseId) {
+        const shown = state.history?.runId === runId && state.history.caseId === caseId ? state.history : undefined;
+        const history = new vscode.TreeItem("Recent case history", vscode.TreeItemCollapsibleState.Expanded);
+        history.id = `${runId}:case:${caseId}:history`;
+        history.tooltip = `Final results from up to ${recentHistoryLimit} other closed runs in this checkout`;
+        const load = new vscode.TreeItem(shown?.loading ? "Loading recent runs…" : shown ? "Refresh history" : "Load recent history");
+        if (!shown?.loading) {
+            load.command = { command: "qar.loadCaseHistory", title: load.label, arguments: [keyOf(state.folder), runId, caseId] };
+        }
+        history.children = [];
+        if (shown?.error) {
+            const error = new vscode.TreeItem("Could not load history");
+            error.tooltip = shown.error;
+            history.children.push(error);
+        } else if (shown?.entries) {
+            for (const { run, member } of shown.entries) {
+                const item = new vscode.TreeItem(run.name || run.id.slice(0, 8), vscode.TreeItemCollapsibleState.Collapsed);
+                item.id = `${history.id}:${run.id}`;
+                item.description = `${labels[member.result?.status ?? "not_run"]} · ${run.closed_at.slice(0, 10)}`;
+                item.tooltip = [member.label, member.original_path, `Closed: ${run.closed_at}`].join("\n");
+                item.children = resultItems(member.result);
+                history.children.push(item);
+            }
+            if (!shown.entries.length) history.children.push(new vscode.TreeItem("No matching case in the recent closed runs"));
+        }
+        history.children.push(load);
+        return history;
+    }
+
+    async function loadCaseHistory(folder, runId, caseId) {
+        const state = states.get(folder);
+        if (!state || state.runId !== runId || editorCase(state)?.member.id !== caseId) return;
+        state.history?.request.abort();
+        const history = { runId, caseId, request: new AbortController(), loading: true };
+        state.history = history;
+        changed.fire(undefined);
+        try {
+            history.entries = await recentCaseHistory((args) => call(state, args, history.request.signal), caseId, runId);
+        } catch (error) {
+            if (!history.request.signal.aborted) history.error = error.message;
+        } finally {
+            history.loading = false;
+            if (!disposed && state.history === history) changed.fire(undefined);
+        }
+    }
 
     function treeItems() {
         const state = activeState();
@@ -141,39 +207,25 @@ function activate(context) {
         const run = snapshot.run;
         const progress = new vscode.TreeItem(`${run.completed}/${run.case_count} executed`);
         progress.description = run.state === "closed" ? "Closed" : "Open";
-        const counts = Object.entries(run.counts).map(([status, count]) => {
-            const group = new vscode.TreeItem(labels[status], vscode.TreeItemCollapsibleState.Collapsed);
-            group.id = `${run.id}:${status}`;
-            group.description = String(count);
-            group.children = snapshot.locations.filter((location) => location.status === status)
-                .map((location) => {
-                    const item = new vscode.TreeItem(location.label || `Case ${location.id}`);
-                    item.id = `${run.id}:case:${location.id}`;
-                    item.description = location.path;
-                    item.command = { command: "qar.revealCase", title: "Open Checklist Case", arguments: [keyOf(state.folder), run.id, location.id] };
-                    return item;
-                });
-            if (!group.children.length) {
-                group.collapsibleState = vscode.TreeItemCollapsibleState.None;
-            }
-            return group;
-        });
-        const items = [...warnings, progress, ...counts];
-        for (const [label, members] of [["Orphaned", snapshot.orphaned], ["Unresolved", snapshot.unresolved]]) {
-            if (members.length > 0) {
-                const group = new vscode.TreeItem(label, vscode.TreeItemCollapsibleState.Collapsed);
-                group.id = `${run.id}:${label}`;
-                group.description = String(members.length);
-                group.children = members.map((member) => {
-                    const item = new vscode.TreeItem(member.label || `Case ${member.id}`);
-                    item.description = `#${member.id} · ${labels[member.result?.status ?? "not_run"]}`;
-                    item.tooltip = member.original_path;
-                    return item;
-                });
-                items.push(group);
+        const current = editorCase(state);
+        if (!current) return [...warnings, progress, new vscode.TreeItem("Place the cursor on a case checkbox row")];
+        const { member, target } = current;
+        const selected = new vscode.TreeItem(`#${member.id} · ${member.label || "Case"}`, vscode.TreeItemCollapsibleState.Expanded);
+        selected.id = `${run.id}:case:${member.id}`;
+        selected.children = resultItems(member.result);
+        if (run.state === "open" && snapshot.absenceReliable) {
+            const actions = member.result
+                ? [["Change Status…", "qar.changeOutcome"], ["Edit Comment…", "qar.editComment"]]
+                : [["Record Status…", "qar.recordResult"]];
+            for (const [label, command] of actions) {
+                const item = new vscode.TreeItem(label);
+                item.iconPath = new vscode.ThemeIcon("edit");
+                item.command = { command, title: label, arguments: [target] };
+                selected.children.push(item);
             }
         }
-        return items;
+        selected.children.push(caseHistoryItem(state, run.id, member.id));
+        return [...warnings, progress, selected];
     }
 
     function matches(document, file) {
@@ -184,19 +236,26 @@ function activate(context) {
         const document = editor.document;
         const file = stateFor(document.uri)?.snapshot?.files.get(fileKey(document.uri.fsPath));
         const byStatus = new Map();
+        const hoverOnly = [];
         if (file && matches(document, file)) {
             for (const row of file.rows) {
+                const hoverMessage = new vscode.MarkdownString();
+                hoverMessage.appendText(row.message);
+                const option = { range: markerRange(row.range), hoverMessage };
+                if (!icons.has(row.status)) {
+                    hoverOnly.push(option);
+                    continue;
+                }
                 if (!byStatus.has(row.status)) {
                     byStatus.set(row.status, []);
                 }
-                const hoverMessage = new vscode.MarkdownString();
-                hoverMessage.appendText(row.message);
-                byStatus.get(row.status).push({ range: markerRange(row.range), hoverMessage });
+                byStatus.get(row.status).push(option);
             }
         }
         for (const [status, icon] of icons) {
             editor.setDecorations(icon, byStatus.get(status) ?? []);
         }
+        editor.setDecorations(metadataHover, hoverOnly);
     }
 
     function publishProblems() {
@@ -229,16 +288,36 @@ function activate(context) {
         }
     }
 
+    function outcomeLenses(document) {
+        const snapshot = stateFor(document.uri)?.snapshot;
+        const file = snapshot?.files.get(fileKey(document.uri.fsPath));
+        if (snapshot?.run.state !== "open" || !snapshot.absenceReliable || !file || !matches(document, file)) {
+            return [];
+        }
+        return file.cases.filter((row) =>
+            row.identity === "assigned" && snapshot.members.get(row.id)?.result === null,
+        ).flatMap((row) => {
+            const target = { uri: document.uri, lineNumber: row.range.start.line + 1, caseId: row.id, runId: snapshot.run.id };
+            const range = markerRange(row.range);
+            return [
+                new vscode.CodeLens(range, { title: "✓ Pass", command: "qar.quickPass", arguments: [target] }),
+                new vscode.CodeLens(range, { title: "✗ Fail", command: "qar.quickFail", arguments: [target] }),
+            ];
+        });
+    }
+
     function render() {
         if (disposed) {
             return;
         }
         const state = activeState();
         const run = state?.snapshot?.run;
+        testing.sync(states);
         tree.description = run ? run.name || run.id.slice(0, 8) : undefined;
         void vscode.commands.executeCommand("setContext", "qar.runActive", !!state?.runId);
         void vscode.commands.executeCommand("setContext", "qar.runOpen", run?.state === "open");
         changed.fire(undefined);
+        lensesChanged.fire(undefined);
         vscode.window.visibleTextEditors.forEach(paint);
         publishProblems();
     }
@@ -367,6 +446,8 @@ function activate(context) {
 
     async function select(state, id) {
         state.request?.abort();
+        state.history?.request.abort();
+        state.history = undefined;
         state.runId = id;
         state.selection += 1;
         state.snapshot = undefined;
@@ -490,7 +571,7 @@ function activate(context) {
             return;
         }
         const range = markerRange(location.range);
-        await vscode.window.showTextDocument(document, { selection: new vscode.Range(range.start, range.start) });
+        return vscode.window.showTextDocument(document, { selection: new vscode.Range(range.start, range.start) });
     }
 
     async function navigate(direction) {
@@ -505,7 +586,7 @@ function activate(context) {
         }
     }
 
-    async function updateResult(action, editorContext) {
+    async function updateResult(action, editorContext, token, nativeCase) {
         if (recording) {
             return;
         }
@@ -520,6 +601,9 @@ function activate(context) {
             vscode.window.showInformationMessage("Select a qar run and place the cursor on a case row.");
             return;
         }
+        const expectedRun = nativeCase?.runId ?? editorContext?.runId;
+        const expectedCase = nativeCase?.id ?? editorContext?.caseId;
+        if (expectedRun && expectedRun !== activeRun) return;
 
         const line = contextual ? editorContext.lineNumber - 1 : editor.selection.active.line;
         const version = document.version;
@@ -527,7 +611,7 @@ function activate(context) {
         const selection = state.selection;
         const sameRun = () => !disposed && states.get(keyOf(state.folder)) === state && state.selection === selection;
         let checkedVersion;
-        const sameTarget = () => sameRun() && vscode.window.visibleTextEditors.includes(editor) &&
+        const sameTarget = () => !token?.isCancellationRequested && sameRun() && vscode.window.visibleTextEditors.includes(editor) &&
             (contextual || (vscode.window.activeTextEditor === editor && editor.selection.active.line === line)) &&
             document.version === version && (checkedVersion === undefined || editorVersion === checkedVersion) &&
             vscode.workspace.getConfiguration("qar").get("executablePath") === executable;
@@ -551,15 +635,36 @@ function activate(context) {
                 return index;
             };
 
+            let observedModel = state.snapshot;
+            if (nativeCase) {
+                const location = observedModel.locations.find((row) =>
+                    row.id === nativeCase.id && fileKey(row.absolute) === file && row.range.start.line === line);
+                if (!location || !sameTarget()) return;
+                const observed = await read(["run", "cases", activeRun, "--id", nativeCase.id]);
+                if (!sameTarget()) return;
+                observedModel = workspaceModel(state.index, observed);
+                action = observedModel.members.get(nativeCase.id)?.result ? "outcome" : "first";
+            }
             if (action === "comment" || action === "outcome") {
-                const initial = captureExistingTarget(state.snapshot, file, line, sha256);
-                const observed = await read(["run", "cases", activeRun, "--id", initial.caseId]);
+                if (!nativeCase) {
+                    const initial = captureExistingTarget(observedModel, file, line, sha256);
+                    if (expectedCase && initial.caseId !== expectedCase) return;
+                    const observed = await read(["run", "cases", activeRun, "--id", initial.caseId]);
+                    if (!sameTarget()) return;
+                    observedModel = workspaceModel(state.index, observed);
+                }
                 if (!sameTarget()) {
                     return;
                 }
-                target = captureExistingTarget(workspaceModel(state.index, observed), file, line, sha256);
-                const key = `${keyOf(state.folder)}:${target.runId}:${target.caseId}:${action}`;
-                const choice = await chooseEdit(target, action, drafts.get(key));
+                target = captureExistingTarget(observedModel, file, line, sha256);
+                if (expectedCase && target.caseId !== expectedCase) return;
+                const prefix = `${keyOf(state.folder)}:${target.runId}:${target.caseId}:`;
+                let key = prefix + action;
+                let choice = await chooseEdit(target, action, drafts.get(key), token, !!nativeCase);
+                if (choice?.comment && sameTarget()) {
+                    key = prefix + "comment";
+                    choice = await chooseEdit(target, "comment", drafts.get(key), token);
+                }
                 if (choice?.discard) {
                     drafts.delete(key);
                     return;
@@ -576,10 +681,15 @@ function activate(context) {
                     }
                 }
             } else {
-                target = captureTarget(state.snapshot, file, line, sha256);
-                const status = action === "pass" ? "passed" : (await vscode.window.showQuickPick(outcomeOptions, {
-                    placeHolder: `Record a result for case ${target.caseId}`,
-                }))?.status;
+                target = captureTarget(observedModel, file, line, sha256);
+                if (expectedCase && target.caseId !== expectedCase) return;
+                if (editorContext?.caseId) editor.selection = new vscode.Selection(line, 0, line, 0);
+                let status = { pass: "passed", fail: "failed" }[action];
+                if (!status) {
+                    status = (await vscode.window.showQuickPick(outcomeOptions, {
+                        placeHolder: `Record a result for case ${target.caseId}`,
+                    }, token))?.status;
+                }
                 if (status && sameTarget()) {
                     attempted = true;
                     await recordFirstResult(callForTarget, target, status, sameTarget);
@@ -616,6 +726,7 @@ function activate(context) {
     function stop(state) {
         clearTimeout(state.timer);
         state.request?.abort();
+        state.history?.request.abort();
         state.watchers.forEach((watcher) => watcher.dispose());
     }
 
@@ -649,6 +760,20 @@ function activate(context) {
         }
     }
 
+    const testing = createTestingPrototype(vscode, async (row, token) => {
+        const editor = await revealCase(row.folder, row.runId, row.id);
+        if (editor && !token.isCancellationRequested) {
+            await updateResult("first", {
+                uri: editor.document.uri, lineNumber: editor.selection.active.line + 1,
+            }, token, row);
+        }
+    }, (state, location) => {
+        const file = fileKey(location.absolute);
+        const document = vscode.workspace.textDocuments.find((item) =>
+            item.uri.scheme === "file" && fileKey(item.uri.fsPath) === file);
+        return !document || matches(document, state.snapshot.files.get(file));
+    });
+
     const timer = setInterval(() => {
         for (const state of states.values()) {
             if (state.runId && !state.pending && (!state.snapshot || state.snapshot.run.state === "open")) {
@@ -658,15 +783,20 @@ function activate(context) {
     }, 3500);
 
     context.subscriptions.push(
-        changed, problems, tree, ...icons.values(),
-        { dispose() { disposed = true; clearInterval(timer); states.forEach(stop); } },
+        changed, lensesChanged, problems, tree, metadataHover, ...icons.values(),
+        vscode.languages.registerCodeLensProvider({ scheme: "file", language: "markdown" }, {
+            onDidChangeCodeLenses: lensesChanged.event,
+            provideCodeLenses: outcomeLenses,
+        }),
+        { dispose() { disposed = true; testing.dispose(); clearInterval(timer); states.forEach(stop); } },
         ...Object.entries({
             pickRun: "pick", refresh: "refresh", clearRun: "deactivate", startRun: "start",
             closeRun: "close", assignIds: "fix", validateCatalog: "refresh",
         }).map(([name, action]) => vscode.commands.registerCommand(`qar.${name}`, () => runCommand(action))),
-        ...Object.entries({ quickPass: "pass", recordResult: "first", editComment: "comment", changeOutcome: "outcome" })
+        ...Object.entries({ quickPass: "pass", quickFail: "fail", recordResult: "first", editComment: "comment", changeOutcome: "outcome" })
             .map(([name, action]) => vscode.commands.registerCommand(`qar.${name}`, (context) => updateResult(action, context))),
         vscode.commands.registerCommand("qar.revealCase", revealCase),
+        vscode.commands.registerCommand("qar.loadCaseHistory", loadCaseHistory),
         vscode.commands.registerCommand("qar.nextOutstanding", () => navigate(1)),
         vscode.commands.registerCommand("qar.previousOutstanding", () => navigate(-1)),
         vscode.workspace.onDidChangeWorkspaceFolders(syncFolders),
@@ -687,6 +817,13 @@ function activate(context) {
             }
             render();
         }),
+        vscode.window.onDidChangeTextEditorSelection(({ textEditor, selections }) => {
+            if (textEditor !== vscode.window.activeTextEditor) return;
+            const cursor = `${textEditor.document.uri}:${selections[0]?.active.line}`;
+            if (cursor === panelCursor) return;
+            panelCursor = cursor;
+            changed.fire(undefined);
+        }),
         vscode.window.onDidChangeVisibleTextEditors((editors) => {
             render();
             for (const state of new Set(editors.map((editor) => stateFor(editor.document.uri)))) {
@@ -703,6 +840,7 @@ function activate(context) {
         vscode.workspace.onDidChangeTextDocument(({ document, contentChanges }) => {
             if (contentChanges.length) {
                 editorChanged(document);
+                testing.sync(states);
                 for (const editor of vscode.window.visibleTextEditors) {
                     if (editor.document === document) {
                         paint(editor);

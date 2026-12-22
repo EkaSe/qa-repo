@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { fileKey, filesystemPath, fingerprint, workspaceModel, bufferOverlays, detailIds, nextOutstanding, savedCase } = require("../model");
+const { fileKey, filesystemPath, fingerprint, workspaceModel, bufferOverlays, detailIds, nextOutstanding, savedCase,
+    resultFields, recentCaseHistory, recentHistoryLimit } = require("../model");
 
 const root = path.resolve("checkout");
 const original = "auth.md";
@@ -64,4 +65,38 @@ const locations = [
 assert.equal(nextOutstanding(locations, fileKey(visible), 12, 1).id, "3");
 assert.equal(nextOutstanding(locations, fileKey(visible), 14, 1).id, "1");
 assert.equal(nextOutstanding(locations, fileKey(visible), 14, -1).id, "1");
-console.log("qar VS Code model checks passed");
+
+assert.deepEqual(resultFields(null), [["Status", "Not run"]]);
+assert.deepEqual(resultFields({
+    status: "failed", execution_source: "agent",
+    attribution: { writer: { name: "Writer" }, updated_at: "2026-01-02T03:04:05Z" },
+    details: { comment: "First line\nSecond line" },
+}), [
+    ["Status", "Failed"], ["Execution source", "agent"], ["Last writer", "Writer"],
+    ["Updated", "2026-01-02T03:04:05Z"], ["Comment", "First line\nSecond line"],
+]);
+
+async function checkHistory() {
+    const calls = [];
+    const runs = [{ id: "current" }, ...Array.from({ length: recentHistoryLimit + 2 }, (_, index) =>
+        ({ id: `run-${index}` }))];
+    const comment = { id: "1", result: { status: "failed", details: { comment: "Saved in an older run" } } };
+    const history = await recentCaseHistory(async (args) => {
+        calls.push(args);
+        if (args[1] === "list") return { runs };
+        if (args[2] === "run-0") return { cases: [comment] };
+        if (args[2] === "run-3") return { cases: [{ id: "1", result: null }] };
+        return { cases: [] };
+    }, "1", "current");
+    assert.deepEqual(calls[0], ["run", "list", "--state", "closed"]);
+    assert.deepEqual(calls.slice(1), runs.slice(1, recentHistoryLimit + 1).map(({ id }) =>
+        ["run", "cases", id, "--id", "1"]));
+    assert.deepEqual(history.map(({ run }) => run.id), ["run-0", "run-3"]);
+    assert.equal(history[0].member.result.details.comment, "Saved in an older run");
+    assert.equal(history[1].member.result, null);
+}
+
+checkHistory().then(() => console.log("qar VS Code model checks passed")).catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+});

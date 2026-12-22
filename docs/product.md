@@ -53,4 +53,4 @@ Execution source records how the current outcome was obtained. An agent performi
 
 Export a closed run to one versioned JSON file. Users may commit it outside the managed catalog. The archive contains the full execution record, including orphaned members, and can be read without Git history or the original workspace. It preserves labels, not complete instructions. A future static HTML report can display the archived state.
 
-Future case history combines closed runs stored locally or recovered from repository archives. Show each run’s label, original path, date, and outcome to help identify possible ID reuse. Matching IDs alone cannot prove continuity. History uses each run’s final result.
+The VS Code **qar Run** view shows the current case’s status and comment and can load its final results from recent closed runs in the checkout. Each history entry includes the run label, original case path, date and outcome to help identify possible ID reuse. The case ID links the entries. Repository archive discovery is a later increment.

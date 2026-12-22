@@ -42,7 +42,7 @@ Run `qar run export RUN --out FILE.json` after closing the run. The parent direc
 
 The archive is one UTF-8 JSON object with `format_version: 1`, `run` (the closed run summary), and `cases` (every member with its saved label, original path and final result). Case order is original path, then numeric ID. An untouched member has a null result. A reset member has a revisioned `not_run` record. Outcomes retain their details, execution source, writer, and timestamps. Revisions are decimal strings, like the CLI. Repeated exports of the same closed run produce identical bytes. The JSON command response reports the run ID and output path.
 
-Read the archive with any JSON tool, independently of qar or Git history. Store it outside the managed catalog if you commit it. The archive can contain writer emails and free-form notes. Evidence references travel as text and remain separate from any files they point to. Case history, import, and static HTML reporting are future work.
+Read the archive with any JSON tool, independently of qar or Git history. Store it outside the managed catalog if you commit it. The archive can contain writer emails and free-form notes. Evidence references travel as text and remain separate from any files they point to. Archive-backed history, import, and static HTML reporting are future work.
 
 ## Catalog index
 
