@@ -79,7 +79,7 @@ fn reads_only_managed_markdown_in_sorted_order_without_mutation() {
     );
 }
 
-#[test]
+#[qar_test::qar_test(5)]
 fn reports_cross_file_duplicates_and_document_errors_with_locations() {
     let repo = repository();
     write(

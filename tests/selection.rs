@@ -18,20 +18,30 @@ fn write(repo: &TempDir, file: &str, text: &str) {
     fs::write(path, text).unwrap();
 }
 
-#[test]
+#[qar_test::qar_test(8)]
 fn detects_conflicts_with_context_in_both_path_orders_and_keeps_selected_location() {
     for selected in ["a.md", "z.md"] {
         let repo = repo();
         write(&repo, "a.md", "- [ ] A <!-- test id=1 -->");
         write(&repo, "z.md", "- [ ] Z <!-- test id=1 -->");
+        write(&repo, "valid.md", "- [ ] Valid <!-- test id=2 -->");
         let catalog =
             read_selected_catalog(repo.path(), Path::new("cases"), &[selected.into()]).unwrap();
         assert_eq!(catalog.diagnostics.len(), 1);
         assert_eq!(catalog.diagnostics[0].path, Path::new(selected));
-        assert!(matches!(
-            catalog.diagnostics[0].kind,
-            CatalogDiagnosticKind::DuplicateId { .. }
-        ));
+        let CatalogDiagnosticKind::DuplicateId { first_path, .. } = &catalog.diagnostics[0].kind
+        else {
+            panic!("Expected a duplicate ID");
+        };
+        assert_eq!(
+            first_path,
+            Path::new(if selected == "a.md" { "z.md" } else { "a.md" })
+        );
+        let unrelated =
+            read_selected_catalog(repo.path(), Path::new("cases"), &["valid.md".into()]).unwrap();
+        assert!(unrelated.diagnostics.is_empty());
+        let full = qar::read_catalog(repo.path(), Path::new("cases")).unwrap();
+        assert_eq!(full.diagnostics.len(), 1);
     }
 }
 

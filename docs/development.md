@@ -105,6 +105,23 @@ These VS Code settings make the gutter open the Run profile, preserve unsaved bu
 }
 ```
 
+## Record automated checks
+
+Linked Rust tests use `#[qar_test::qar_test(ID)]` in place of `#[test]`. The test runner sees the case ID in each generated name. The report annotation command copies it into `qar.case_id` for QAR import.
+
+With [nextest](https://nexte.st/docs/installation/pre-built-binaries/) installed, run the linked tests and produce an annotated report:
+
+```text
+cargo nextest run --locked --profile qar --no-fail-fast -E 'test(/^qar_case_/)'
+cargo run --locked -p qar-test --bin qar-junit-annotate -- target/nextest/qar/junit.xml target/qar-pilot.xml
+```
+
+Run the annotation step after nextest produces a complete report, including when tests failed. Use a fresh annotated output path on each run. Pass the resulting XML to [`qar result import-junit`](cli.md#junit-xml-results) with the UUID of an open run whose pilot cases are untouched. Preview with `--dry-run` before recording.
+
+The [`qar-test` package](../crates/qar-test/README.md) can be used as a path development dependency in another Rust repository. Its exporter accepts and annotates JUnit XML independently of QAR's database.
+
+Set `QAR_EXTENSION_JUNIT` to an absolute, unused XML path before running the extension's `test:execution` command. It reports case 86 from the editor-to-CLI comment check. The report only contains checks the script reached. Import it into the same local run with `qar result import-junit`.
+
 ## Repository conventions
 
 

@@ -115,7 +115,7 @@ fn supports_nested_paths_spaces_unicode_tags_and_bare_repositories() {
     );
 }
 
-#[test]
+#[qar_test::qar_test(47)]
 fn rejects_promisor_repositories_before_object_reads() {
     let root = repository();
     fs::write(root.path().join("cases/a.md"), "- [ ] Case\n").unwrap();
@@ -267,7 +267,7 @@ fn cli_reports_git_provenance_and_operational_errors() {
     }
 }
 
-#[test]
+#[qar_test::qar_test(57)]
 fn cli_without_git_keeps_working_file_validation_available() {
     let root = tempdir().unwrap();
     fs::create_dir(root.path().join("cases")).unwrap();

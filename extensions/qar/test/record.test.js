@@ -14,6 +14,18 @@ const markdown = "- [ ] Sign in <!-- test id=1 -->\n- [ ] Sign out <!-- test id=
 const alwaysCurrent = () => true;
 const isWrite = ([command, action]) => command === "result" && action === "record";
 const code = (expected) => (error) => error.code === expected;
+const junitCases = [];
+
+async function linkedCheck(id, name, check) {
+    let result = "<failure/>";
+    try {
+        const value = await check();
+        result = "";
+        return value;
+    } finally {
+        junitCases.push(`  <testcase classname="qar.editor" name="${name}"><properties><property name="qar.case_id" value="${id}"/></properties>${result}</testcase>`);
+    }
+}
 
 async function testExecution() {
     const temporaryDirectory = await fs.realpath(os.tmpdir());
@@ -154,12 +166,16 @@ async function testExecution() {
         assert.deepEqual(compact.cases[0].result, {status:"failed", revision:"1"});
 
         const captureEdit = (line = 0) => target(editing, line, captureExistingTarget);
-        const comment = await editExistingResult(call, await captureEdit(), { kind: "comment", comment: "Editor note" }, alwaysCurrent);
-        assert.equal(comment.result.status, "failed");
-        assert.equal(comment.result.execution_source, "agent");
-        assert.equal(comment.result.attribution.writer.name, "Editor test");
-        assert.equal(comment.result.details.evidence.log, "run.log");
-        assert.equal(comment.result.details.comment, "Editor note");
+        const comment = await linkedCheck("86", "comment_preserves_execution_source", async () => {
+            const prior = (await getRun(editing.id)).cases[0].result;
+            const saved = await editExistingResult(call, await captureEdit(), { kind: "comment", comment: "Editor note" }, alwaysCurrent);
+            assert.equal(saved.result.status, prior.status);
+            assert.equal(saved.result.execution_source, prior.execution_source);
+            assert.equal(saved.result.attribution.writer.name, "Editor test");
+            assert.equal(saved.result.revision, "2");
+            assert.deepEqual(saved.result.details, { ...prior.details, comment: "Editor note" });
+            return saved;
+        });
 
         const outcome = await editExistingResult(call, await captureEdit(), { kind: "outcome", status: "passed" }, alwaysCurrent);
         assert.equal(outcome.result.execution_source, "manual");
@@ -234,7 +250,13 @@ async function testExecution() {
     }
 }
 
-testExecution().then(() => console.log("qar editor recording integration checks passed")).catch((error) => {
+testExecution().finally(async () => {
+    const report = process.env.QAR_EXTENSION_JUNIT;
+    if (report) {
+        await fs.writeFile(report, ['<?xml version="1.0" encoding="UTF-8"?>',
+            '<testsuite name="qar editor integration">', ...junitCases, '</testsuite>', ''].join("\n"), { flag: "wx" });
+    }
+}).then(() => console.log("qar editor recording integration checks passed")).catch((error) => {
     console.error(error);
     process.exitCode = 1;
 });

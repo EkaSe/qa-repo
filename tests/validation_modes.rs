@@ -10,10 +10,24 @@ fn repo(source: &str) -> TempDir {
     repo
 }
 
-#[test]
+#[qar_test::qar_test(18)]
 fn publish_requires_case_ids_but_not_step_ids_and_preserves_source() {
     let source = "- [ ] Assigned <!-- test id=104 -->\r\n  - [ ] Step\r\n- [ ] Placeholder <!-- test -->\r\n- [ ] Missing\r\n";
     let repo = repo(source);
+    for (mode, exit) in [("draft", 0), ("publish", 1)] {
+        let output = Command::new(env!("CARGO_BIN_EXE_qar"))
+            .current_dir(repo.path())
+            .args(["validate", "--mode", mode, "--format", "json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(exit));
+        let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(json["summary"]["cases"], 3);
+        assert_eq!(json["summary"]["unassigned_cases"], 2);
+        let diagnostics = json["diagnostics"].as_array().unwrap();
+        assert_eq!(diagnostics.len(), if mode == "draft" { 0 } else { 2 });
+        assert!(diagnostics.iter().all(|d| d["code"] == "missing_id"));
+    }
     let mut catalog = read_catalog(repo.path(), Path::new("cases")).unwrap();
     assert_eq!(catalog.mode, ValidationMode::Draft);
     assert!(catalog.diagnostics.is_empty());

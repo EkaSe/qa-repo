@@ -360,8 +360,8 @@ fn results_work_without_source_and_preserve_an_independent_execution_source() {
     );
 }
 
-#[test]
-fn separate_processes_cannot_both_record_or_write_after_closure() {
+#[qar_test::qar_test(62)]
+fn separate_processes_cannot_both_record_the_same_case() {
     let lab = Checkout::new();
     lab.source("- [ ] Case <!-- test id=1 -->\n- [ ] Other <!-- test id=2 -->\n");
     let run = lab.create();
@@ -384,7 +384,25 @@ fn separate_processes_cannot_both_record_or_write_after_closure() {
     outputs.sort_by_key(|output| !output.status.success());
     assert_eq!(success(&outputs[0])["result"]["revision"], "1");
     rejected(&outputs[1], 2, "result_exists");
+    let saved = lab.run(&["run", "cases", &run, "--id", "1"]);
+    assert_eq!(saved["cases"][0]["result"], success(&outputs[0])["result"]);
+}
 
+#[test]
+fn separate_processes_cannot_both_record_or_write_after_closure() {
+    let lab = Checkout::new();
+    lab.source("- [ ] Case <!-- test id=1 -->\n- [ ] Other <!-- test id=2 -->\n");
+    let run = lab.create();
+    lab.run(&[
+        "result",
+        "record",
+        &run,
+        "1",
+        "--status",
+        "passed",
+        "--execution-source",
+        "manual",
+    ]);
     let block = rusqlite::Connection::open(lab.root().join(".qar/runs.db")).unwrap();
     block.execute_batch("BEGIN IMMEDIATE").unwrap();
     let contender = lab
@@ -419,7 +437,7 @@ fn separate_processes_cannot_both_record_or_write_after_closure() {
     assert_eq!(lab.run(&["run", "cases", &run])["run"], close);
 }
 
-#[test]
+#[qar_test::qar_test(97)]
 fn closed_archive_is_deterministic_complete_and_never_replaces_a_file() {
     let lab = Checkout::new();
     lab.source(

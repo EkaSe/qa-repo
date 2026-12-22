@@ -5,6 +5,9 @@ edition = "2024"
 rust-version = "1.94"
 publish = false
 
+[workspace]
+members = ["crates/qar-test"]
+
 [dependencies]
 pulldown-cmark = { version = "0.13.5", default-features = false }
 serde_json = "1"
@@ -16,3 +19,6 @@ uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 tempfile = "3.27"
 roxmltree = "0.21.3"
+
+[dev-dependencies]
+qar-test = { path = "crates/qar-test" }
