@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="Mixed results">
+    <properties><property name="qar.case_id" value="9"/></properties>
+    <testcase name="unmapped despite suite property"/>
+    <testcase classname="Authentication" name="sign in">
+      <properties><property name="qar.case_id" value="1"/></properties>
+    </testcase>
+    <testsuite name="Invalid accounts">
+      <testcase name="reject invalid password">
+        <properties><property name="qar.case_id" value="&#50;"/></properties>
+        <failure>Expected authentication to fail</failure>
+      </testcase>
+      <testcase name="external provider">
+        <properties><property name="qar.case_id" value="3"/></properties>
+        <skipped/>
+      </testcase>
+      <testcase name="expired session">
+        <properties><property name="qar.case_id" value="4"/></properties>
+        <error>Test ended with an error</error>
+      </testcase>
+    </testsuite>
+    <testcase name="unmapped with a different property">
+      <properties><property name="case_id" value="9"/></properties>
+      <failure/>
+    </testcase>
+  </testsuite>
+</testsuites>

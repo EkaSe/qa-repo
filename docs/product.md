@@ -49,6 +49,8 @@ Configure identity once outside the repository. Writes snapshot the latest write
 
 Execution source records how the current outcome was obtained. An agent performing an interactive check records `agent`. An agent running a deterministic test records `automation`. A human recording a manual outcome uses `manual`. Editing a comment updates the writer while preserving the execution source. Reset clears the source.
 
+To record a completed automated suite, import its [JUnit XML report](cli.md#junit-xml-results) into the open local run. Each imported test carries its QAR case ID as a property. Tests without an ID are ignored. Existing results are preserved, and a conflict stops the import before any changes are saved.
+
 ## Archives and history
 
 Export a closed run to one versioned JSON file. Users may commit it outside the managed catalog. The archive contains the full execution record, including orphaned members, and can be read without Git history or the original workspace. It preserves labels, not complete instructions. A future static HTML report can display the archived state.

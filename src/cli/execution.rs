@@ -6,12 +6,15 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf, process::ExitCode};
 use uuid::Uuid;
 
+mod junit;
+
 const HELP: &str = "Standalone execution:
   qar run create [--name NAME]
   qar run list [--state open|closed]
   qar run cases RUN [--id ID] [--status STATUS] [--file MANAGED_RELATIVE_PATH]
   qar run view RUN                     Read JSON array of case IDs for details from stdin
   qar result record RUN ID --status STATUS --execution-source SOURCE [--details-file PATH]
+  qar result import-junit RUN --report FILE.xml [--dry-run]
   qar result overwrite RUN ID --expected-revision REV --status STATUS --execution-source SOURCE [--details-file PATH]
   qar result set-status RUN ID --expected-revision REV --status STATUS --execution-source SOURCE
   qar result comment RUN ID --expected-revision REV --comment TEXT
@@ -73,6 +76,7 @@ pub fn run(args: &[OsString]) -> ExitCode {
 struct Options<'a> {
     values: BTreeMap<&'a str, &'a str>,
     clear: bool,
+    dry_run: bool,
 }
 
 impl<'a> Options<'a> {
@@ -80,13 +84,19 @@ impl<'a> Options<'a> {
         let mut options = Self {
             values: BTreeMap::new(),
             clear: false,
+            dry_run: false,
         };
         while let Some((flag, rest)) = args.split_first() {
-            if *flag == "--clear" {
-                if options.clear {
-                    return Err(usage("--clear was supplied more than once"));
+            if matches!(*flag, "--clear" | "--dry-run") {
+                let present = if *flag == "--clear" {
+                    &mut options.clear
+                } else {
+                    &mut options.dry_run
+                };
+                if *present {
+                    return Err(usage(format!("{flag} was supplied more than once")));
                 }
-                options.clear = true;
+                *present = true;
                 args = rest;
                 continue;
             }
@@ -104,6 +114,7 @@ impl<'a> Options<'a> {
                     | "--details-file"
                     | "--comment"
                     | "--out"
+                    | "--report"
             ) {
                 return Err(usage(format!("Unexpected argument {flag}")));
             }
@@ -130,6 +141,9 @@ impl<'a> Options<'a> {
     fn finish(self) -> Result<(), Error> {
         if self.clear {
             return Err(usage("--clear applies only to result comment"));
+        }
+        if self.dry_run {
+            return Err(usage("--dry-run applies only to result import-junit"));
         }
         if let Some(flag) = self.values.keys().next() {
             return Err(usage(format!("{flag} does not apply to this command")));
@@ -310,6 +324,33 @@ fn execute(args: &[OsString]) -> Result<(Value, String), CreateError> {
             ids.dedup();
             let (run, cases) = execution::editor_view(&root, id(run)?, &ids)?;
             Ok((json!({"run":run,"cases":cases}), one_line(&run)))
+        }
+        ["result", "import-junit", run] => {
+            let run = id(run)?;
+            let report = options.require("--report")?;
+            let dry_run = std::mem::take(&mut options.dry_run);
+            options.finish()?;
+            let (outcomes, ignored) = junit::read(std::path::Path::new(report))?;
+            let attribution = (!dry_run && !outcomes.is_empty())
+                .then(qar::local_identity::for_write)
+                .transpose()?;
+            execution::record_automation(&root, run, &outcomes, attribution)?;
+            let recorded = if dry_run { 0 } else { outcomes.len() };
+            let mut human = if dry_run {
+                format!("Would record {} automation results.", outcomes.len())
+            } else {
+                format!("Recorded {recorded} automation results.")
+            };
+            human.push_str(&format!(" Ignored {ignored} unmapped tests."));
+            if dry_run {
+                for (id, status) in &outcomes {
+                    human.push_str(&format!("\nCase {id}: {}", status.as_str()));
+                }
+            }
+            Ok((
+                json!({"run_id":run,"dry_run":dry_run,"recorded":recorded,"ignored_unmapped":ignored,"outcomes":outcomes}),
+                human,
+            ))
         }
         ["result", operation, run, case] => {
             let run = id(run)?;

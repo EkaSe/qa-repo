@@ -75,6 +75,133 @@ fn rejected(output: &Output, code: i32, expected: &str) -> Value {
 }
 
 #[test]
+fn imports_only_explicit_junit_case_ids_and_previews_without_identity() {
+    let lab = Checkout::new();
+    lab.source(
+        "- [ ] First <!-- test id=1 -->\n- [ ] Second <!-- test id=2 -->\n- [ ] Third <!-- test id=3 -->\n- [ ] Fourth <!-- test id=4 -->\n",
+    );
+    let run = lab.create();
+    let xml = lab.root().join("report.xml");
+    fs::write(&xml, include_str!("fixtures/automation/junit.xml")).unwrap();
+    let args = [
+        "result",
+        "import-junit",
+        &run,
+        "--report",
+        xml.to_str().unwrap(),
+    ];
+    let preview = success(
+        &lab.command(&args)
+            .arg("--dry-run")
+            .env("QAR_CONFIG_FILE", lab.root().join("missing.toml"))
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(preview["dry_run"], true);
+    assert_eq!(preview["recorded"], 0);
+    assert_eq!(preview["ignored_unmapped"], 2);
+    assert_eq!(
+        preview["outcomes"],
+        json!({"1":"passed","2":"failed","3":"skipped","4":"failed"})
+    );
+    assert_eq!(lab.run(&["run", "cases", &run])["run"]["completed"], 0);
+
+    let result = lab.run(&args);
+    assert_eq!(result["recorded"], 4);
+    assert_eq!(result["outcomes"], preview["outcomes"]);
+    for row in lab.run(&["run", "cases", &run])["cases"]
+        .as_array()
+        .unwrap()
+    {
+        assert_eq!(
+            row["result"]["status"],
+            result["outcomes"][row["id"].as_str().unwrap()]
+        );
+        assert_eq!(row["result"]["execution_source"], "automation");
+        assert_eq!(row["result"]["attribution"]["writer"]["kind"], "agent");
+        assert_eq!(row["result"]["revision"], "1");
+        assert!(row["result"]["details"].is_null());
+    }
+
+    lab.run(&["run", "close", &run]);
+    rejected(&lab.command(&args).output().unwrap(), 2, "run_closed");
+}
+
+#[test]
+fn junit_import_rolls_back_on_invalid_mappings_and_existing_results() {
+    let lab = Checkout::new();
+    lab.source("- [ ] First <!-- test id=1 -->\n- [ ] Second <!-- test id=2 -->\n");
+    let run = lab.create();
+    let xml = lab.root().join("report.xml");
+    let args = [
+        "result",
+        "import-junit",
+        &run,
+        "--report",
+        xml.to_str().unwrap(),
+    ];
+    let testcase = |id: &str| {
+        format!(
+            r#"<testcase><properties><property name="qar.case_id" value="{id}"/></properties></testcase>"#
+        )
+    };
+    let unrecorded = || {
+        let results = lab.run(&["run", "cases", &run, "--id", "1"]);
+        assert!(results["cases"][0]["result"].is_null());
+    };
+    for (second, error) in [
+        ("99", "unknown_case"),
+        ("01", "invalid_junit_report"),
+        ("1", "invalid_junit_report"),
+    ] {
+        fs::write(
+            &xml,
+            format!(
+                "<testsuite>{}{}</testsuite>",
+                testcase("1"),
+                testcase(second)
+            ),
+        )
+        .unwrap();
+        rejected(&lab.command(&args).output().unwrap(), 2, error);
+        unrecorded();
+    }
+    for malformed in [
+        "<testsuite>",
+        "<!DOCTYPE testsuite [<!ENTITY x SYSTEM 'file:///never-read'>]><testsuite>&x;</testsuite>",
+        "<execution/>",
+    ] {
+        fs::write(&xml, malformed).unwrap();
+        rejected(
+            &lab.command(&args).output().unwrap(),
+            2,
+            "invalid_junit_report",
+        );
+    }
+    let original = lab.run(&[
+        "result",
+        "record",
+        &run,
+        "2",
+        "--status",
+        "skipped",
+        "--execution-source",
+        "manual",
+    ]);
+    fs::write(
+        &xml,
+        format!("<testsuite>{}{}</testsuite>", testcase("1"), testcase("2")),
+    )
+    .unwrap();
+    rejected(&lab.command(&args).output().unwrap(), 2, "result_exists");
+    unrecorded();
+    assert_eq!(
+        lab.run(&["run", "cases", &run, "--id", "2"])["cases"][0]["result"],
+        original["result"]
+    );
+}
+
+#[test]
 fn catalog_validation_leaves_no_database_and_membership_uses_saved_files() {
     let lab = Checkout::new();
     assert_eq!(lab.run(&["run", "list"])["runs"], json!([]));

@@ -64,6 +64,8 @@ Use one Git-ignored SQLite database per checkout at `.qar/runs.db`. Linked workt
 
 Reuse the domain checks in `result_policy.rs`. Serialize closure and writes through short immediate transactions, check openness, membership and expected revision, and update one result row. Concurrent first writes yield one winner. A stale write or failed transaction leaves saved state intact. Keep Markdown reads and parsing outside this path.
 
+Parse JUnit XML before opening the write transaction. The importer uses the same membership and first-write checks in one transaction covering all explicitly mapped results. A dry run performs those checks against a consistent read snapshot.
+
 The native executable bundles SQLite through `rusqlite`. The first increment uses rollback journaling, full synchronization and a two-second busy timeout. Case reads return progress and filtered annotations from one read transaction. Measure contention, query latency and WAL behavior on Windows and Linux before introducing change cursors or switching journal mode.
 
 ### Export and history

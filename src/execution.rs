@@ -9,6 +9,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, pa
 use serde::Serialize;
 use serde_json::Value;
 use std::{
+    collections::BTreeMap,
     fs,
     io::{BufWriter, Write},
     path::{Path, PathBuf},
@@ -642,18 +643,7 @@ pub fn update(
         .map_err(sql_error)?;
     let run_id = id.to_string();
     let state = run_state(&tx, id)?;
-    let member = tx
-        .query_row(
-            "SELECT EXISTS (SELECT 1 FROM members WHERE run_id = ?1 AND case_id = ?2)",
-            params![run_id, case_id],
-            |row| row.get(0),
-        )
-        .map_err(sql_error)?;
-    result_policy::writable(state, member, case_id)?;
-    let prior = tx.query_row(
-        "SELECT status, details, revision, execution_source, attribution FROM results WHERE run_id = ?1 AND case_id = ?2",
-        params![run_id, case_id], |row| read_result(row, 0)
-    ).optional().map_err(sql_error)?;
+    let prior = writable_result(&tx, &run_id, state, case_id)?;
     let expected = match &change {
         Change::Record { .. } => None,
         Change::Overwrite { expected, .. }
@@ -727,19 +717,106 @@ pub fn update(
         ),
     };
     attribution.updated_at = now();
-    tx.execute("
-        INSERT INTO results (run_id, case_id, status, details, revision, execution_source, attribution)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-        ON CONFLICT (run_id, case_id) DO UPDATE SET status = excluded.status, details = excluded.details,
-            revision = excluded.revision, execution_source = excluded.execution_source, attribution = excluded.attribution
-    ", params![run_id, case_id, status.as_str(), details.as_ref().map(encode).transpose()?, revision as i64,
-        source.map(ExecutionSource::as_str), encode(&attribution)?]).map_err(sql_error)?;
-    tx.commit().map_err(sql_error)?;
-    Ok(Result {
+    let result = Result {
         status,
         details,
         revision,
         execution_source: source,
         attribution,
-    })
+    };
+    save_result(&tx, &run_id, case_id, &result)?;
+    tx.commit().map_err(sql_error)?;
+    Ok(result)
+}
+
+fn writable_result(
+    db: &Connection,
+    run_id: &str,
+    state: RunState,
+    case_id: &str,
+) -> Outcome<Option<Result>> {
+    let member = db
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM members WHERE run_id = ?1 AND case_id = ?2)",
+            params![run_id, case_id],
+            |row| row.get(0),
+        )
+        .map_err(sql_error)?;
+    result_policy::writable(state, member, case_id)?;
+    db.query_row(
+        "SELECT status, details, revision, execution_source, attribution FROM results WHERE run_id = ?1 AND case_id = ?2",
+        params![run_id, case_id], |row| read_result(row, 0)
+    ).optional().map_err(sql_error)
+}
+
+fn save_result(db: &Connection, run_id: &str, case_id: &str, result: &Result) -> Outcome<()> {
+    db.execute("
+        INSERT INTO results (run_id, case_id, status, details, revision, execution_source, attribution)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        ON CONFLICT (run_id, case_id) DO UPDATE SET status = excluded.status, details = excluded.details,
+            revision = excluded.revision, execution_source = excluded.execution_source, attribution = excluded.attribution
+    ", params![run_id, case_id, result.status.as_str(), result.details.as_ref().map(encode).transpose()?,
+        result.revision as i64, result.execution_source.map(ExecutionSource::as_str), encode(&result.attribution)?])
+        .map_err(sql_error)?;
+    Ok(())
+}
+
+/// Record initial automation results atomically. An absent writer previews the same run and
+/// result checks in a transaction without changing results.
+pub fn record_automation(
+    root: &Path,
+    id: Uuid,
+    outcomes: &BTreeMap<String, ResultStatus>,
+    attribution: Option<Attribution>,
+) -> Outcome<()> {
+    if let Some(writer) = &attribution {
+        writer.validate()?;
+    }
+    let mut db = open(root, false)?.ok_or_else(|| unknown_run(id))?;
+    let tx = db
+        .transaction_with_behavior(if attribution.is_some() {
+            TransactionBehavior::Immediate
+        } else {
+            TransactionBehavior::Deferred
+        })
+        .map_err(sql_error)?;
+    let run_id = id.to_string();
+    let state = run_state(&tx, id)?;
+    if state == RunState::Closed {
+        return Err(RunError::Closed.into());
+    }
+    for (case_id, &status) in outcomes {
+        if status == ResultStatus::NotRun {
+            return Err(error(
+                "invalid_status",
+                "Automation results must have an outcome",
+            ));
+        }
+        let prior = writable_result(&tx, &run_id, state, case_id)?;
+        let revision = result_policy::next_revision(
+            prior.map(|result| result.revision),
+            None,
+            i64::MAX as u64,
+        )
+        .map_err(|cause| {
+            let mut failure: Error = cause.into();
+            failure.message = format!("Case {case_id}: {}", failure.message);
+            failure
+        })?;
+        if let Some(writer) = &attribution {
+            save_result(
+                &tx,
+                &run_id,
+                case_id,
+                &Result {
+                    status,
+                    details: None,
+                    revision,
+                    execution_source: Some(ExecutionSource::Automation),
+                    attribution: writer.clone(),
+                },
+            )?;
+        }
+    }
+    tx.commit().map_err(sql_error)
 }

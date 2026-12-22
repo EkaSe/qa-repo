@@ -18,6 +18,7 @@ qar run list [--state open|closed]
 qar run cases RUN [--id ID] [--status STATUS] [--file MANAGED_RELATIVE_PATH]
 qar run view RUN --format json
 qar result record RUN ID --status STATUS --execution-source SOURCE [--details-file PATH]
+qar result import-junit RUN --report FILE.xml [--dry-run]
 qar result overwrite RUN ID --expected-revision REV --status STATUS --execution-source SOURCE [--details-file PATH]
 qar result set-status RUN ID --expected-revision REV --status STATUS --execution-source SOURCE
 qar result comment RUN ID --expected-revision REV --comment TEXT
@@ -35,6 +36,22 @@ List returns newest first. Case filters combine by intersection and select exist
 Outcomes use `passed`, `failed`, `skipped`, or `blocked` and require `manual`, `agent`, or `automation` as execution source. First write requires absence. Explicit overwrite replaces the full outcome and details. `set-status` changes the outcome and execution source of an existing result and leaves its details intact, including non-object details. Comment updates preserve status, execution source, and other JSON object fields. A comment update on non-object details returns `opaque_details`. Reset keeps details, clears execution source, and advances the revision. Every successful write updates attribution from the configured identity. Closing freezes the run and its timestamp. A repeated close fails. Creation, reads, and close do not require identity.
 
 JSON success uses stdout with `schema_version: 1`, `command`, and `result`. Writes return the UUID, case ID and updated result. Result revisions are positive decimal **strings** so a client can round-trip them exactly. Failures use the same envelope on stderr with `error.code` and `error.message`; catalog diagnostics also include `error.diagnostics` and exit 1. Other failures exit 2. Important codes include `result_exists`, `result_missing`, `revision_conflict`, `run_closed`, `unknown_run`, `unknown_case`, and `storage_busy`. A timeout or lost response calls for a fresh read before another write.
+
+### JUnit XML results
+
+Run `qar result import-junit RUN --report FILE.xml` against an open local run. To link a test, emit an explicit property directly under its `testcase`:
+
+```xml
+<testcase classname="Authentication" name="sign in">
+  <properties>
+    <property name="qar.case_id" value="17"/>
+  </properties>
+</testcase>
+```
+
+Tests without that property are ignored. IDs use the same positive decimal syntax as `result record`. A `failure` or `error` child records Failed, a `skipped` child records Skipped, and a mapped case without those children records Passed. The importer saves the outcome with execution source `automation` and the configured writer. Report diagnostics and output stay in the XML.
+
+An invalid ID, duplicate mapping, unknown member, existing result (including a reset), or closed run rejects the whole import. `--dry-run` performs the same run and result checks without recording results or requiring a writer. An empty set of mapped cases records zero results. JSON success contains `run_id`, `dry_run`, `recorded`, `ignored_unmapped`, and `outcomes`, an object keyed by case ID. The input is UTF-8 JUnit XML with an unnamespaced `testsuite` or `testsuites` root. Limits are 32 MiB and one million XML nodes, with DTD processing disabled.
 
 ## Closed-run JSON export
 
