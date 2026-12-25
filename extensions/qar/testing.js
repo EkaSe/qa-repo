@@ -1,6 +1,6 @@
 const { labels } = require("./model");
 
-function createTestingPrototype(vscode, record, isCurrent) {
+function createTestingPrototype(vscode, record, isCurrent, onStatusPublished) {
     const controller = vscode.tests.createTestController("qar.manual", "qar Manual Runs");
     const runnable = new vscode.TestTag("manual");
     let rows = new Map();
@@ -115,6 +115,7 @@ function createTestingPrototype(vscode, record, isCurrent) {
             run.end();
         }
         projected = new Map([...rows].map(([item, row]) => [item, row.status]));
+        if (outcomes.length) onStatusPublished?.(outcomes);
     }
 
     controller.createRunProfile("Record qar result", vscode.TestRunProfileKind.Run, async (request, token) => {

@@ -23,10 +23,11 @@ async function checkPrototype() {
         createTestItem: (id, label, uri) => ({ id, label, uri, children: collection() }),
         createTestRun: (_request, label, persist) => {
             assert.equal(persist, false);
-            const statuses = [];
-            runs.push({ label, statuses });
+            const entry = { label, statuses: [], ended: false };
+            const { statuses } = entry;
+            runs.push(entry);
             return {
-                token, end() {},
+                token, end() { entry.ended = true; },
                 passed: (item) => statuses.push([item.id, "passed"]),
                 failed: (item) => statuses.push([item.id, "failed"]),
                 skipped: (item) => statuses.push([item.id, "skipped"]),
@@ -62,8 +63,12 @@ async function checkPrototype() {
     };
     const states = new Map([["folder", { folder: { name: "fixture" }, snapshot }]]);
     const writes = [];
+    const publications = [];
     let rangesCurrent = true;
-    const prototype = createTestingPrototype(vscode, async (row) => writes.push(row.id), () => rangesCurrent);
+    const prototype = createTestingPrototype(vscode, async (row) => writes.push(row.id), () => rangesCurrent, (entries) => {
+        assert.equal(runs.at(-1).ended, true, "the benchmark observes a completed native publication");
+        publications.push(entries.map(([item, row]) => [item.id, row.status]));
+    });
     prototype.sync(states);
     const root = controller.items.get("folder:run");
     const file = root.children.get("file:one.md");
@@ -72,10 +77,12 @@ async function checkPrototype() {
     assert.equal(firstItem.range.line, 2);
     assert.equal(root.children.get("orphaned").children.get("case:3").uri, undefined);
     assert.deepEqual(runs[0].statuses, [["case:2", "errored"], ["case:3", "skipped"]]);
+    assert.deepEqual(publications[0], [["case:2", "blocked"], ["case:3", "skipped"]]);
 
     second.result = { status: "blocked", details: { comment: "An external comment edit" } };
     prototype.sync(states);
     assert.equal(runs.length, 1, "comment-only edits do not create native history");
+    assert.equal(publications.length, 1, "unchanged projected status does not satisfy a benchmark sample");
     second.result = { status: "passed" };
     prototype.sync(states);
     assert.deepEqual(runs[1].statuses, [["case:2", "passed"]]);

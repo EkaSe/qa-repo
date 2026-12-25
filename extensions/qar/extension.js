@@ -55,6 +55,7 @@ function activate(context) {
     const lensCache = new Map();
     let lensSignature;
     let diagnosticSignatures = new Map();
+    const benchmarkStatuses = context.extensionMode === vscode.ExtensionMode.Test ? new vscode.EventEmitter() : undefined;
     const changed = new vscode.EventEmitter();
     const lensesChanged = new vscode.EventEmitter();
     const problems = vscode.languages.createDiagnosticCollection("qar");
@@ -1045,7 +1046,7 @@ function activate(context) {
         const document = vscode.workspace.textDocuments.find((item) =>
             item.uri.scheme === "file" && fileKey(item.uri.fsPath) === file);
         return !document || matches(document, state.snapshot.files.get(file));
-    });
+    }, benchmarkStatuses && ((outcomes) => benchmarkStatuses.fire(outcomes)));
 
     const timer = setInterval(() => {
         for (const state of states.values()) {
@@ -1147,6 +1148,13 @@ function activate(context) {
         }),
     );
     syncFolders();
+    if (benchmarkStatuses) {
+        context.subscriptions.push(benchmarkStatuses);
+        return {
+            onStatusPublished: benchmarkStatuses.event,
+            selectRun(id) { return select(activeState(), id); },
+        };
+    }
 }
 
 module.exports = { activate };
