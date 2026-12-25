@@ -2,7 +2,7 @@
   "name": "qar",
   "displayName": "qar",
   "description": "Inspect and record results for a standalone qar run beside your Markdown checklist.",
-  "version": "0.1.5",
+  "version": "0.1.7",
   "publisher": "EkaSe",
   "engines": {
     "vscode": "^1.85.0"
@@ -41,6 +41,33 @@
       }
     },
     "commands": [
+      {
+        "command": "qar.assignCaseId",
+        "title": "Assign ID to Case",
+        "category": "qar",
+        "icon": "$(symbol-key)"
+      },
+      {
+        "command": "qar.filterCases",
+        "title": "Filter Cases...",
+        "category": "qar",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "qar.showLog",
+        "title": "Show Extension Log",
+        "category": "qar"
+      },
+      {
+        "command": "qar.includeCase",
+        "title": "Include Case in Active Run...",
+        "category": "qar"
+      },
+      {
+        "command": "qar.excludeCase",
+        "title": "Exclude Case from Active Run...",
+        "category": "qar"
+      },
       {
         "command": "qar.pickRun",
         "title": "Select Run",
@@ -141,6 +168,15 @@
     "menus": {
       "view/title": [
         {
+          "command": "qar.filterCases",
+          "when": "view == qar.run && qar.runActive",
+          "group": "navigation@3"
+        },
+        {
+          "command": "qar.showLog",
+          "when": "view == qar.run"
+        },
+        {
           "command": "qar.pickRun",
           "when": "view == qar.run",
           "group": "navigation@1"
@@ -166,6 +202,23 @@
         {
           "command": "qar.assignIds",
           "when": "view == qar.run"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "qar.assignCaseId",
+          "when": "view == qar.run && viewItem == qar.missing",
+          "group": "inline"
+        },
+        {
+          "command": "qar.includeCase",
+          "when": "view == qar.run && viewItem == qar.outside && qar.runOpen",
+          "group": "inline"
+        },
+        {
+          "command": "qar.excludeCase",
+          "when": "view == qar.run && viewItem == qar.member && qar.runOpen",
+          "group": "qar"
         }
       ],
       "editor/lineNumber/context": [

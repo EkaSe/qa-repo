@@ -161,9 +161,9 @@ async function testExecution() {
         assert.equal(view.run.completed, 2);
         assert.equal(view.cases.length, 2);
         assert.equal(view.cases[0].result.details.evidence.log, "run.log");
-        assert.deepEqual(view.cases[1].result, {status:"failed", revision:"1"});
+        assert.deepEqual(view.cases[1].result, {status:"failed", revision:"1", execution_source:"agent"});
         const compact = await call(["run", "view", editing.id], []);
-        assert.deepEqual(compact.cases[0].result, {status:"failed", revision:"1"});
+        assert.deepEqual(compact.cases[0].result, {status:"failed", revision:"1", execution_source:"agent"});
 
         const captureEdit = (line = 0) => target(editing, line, captureExistingTarget);
         const comment = await linkedCheck("86", "comment_preserves_execution_source", async () => {

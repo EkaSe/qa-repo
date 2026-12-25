@@ -86,13 +86,27 @@ Configure a writer with `qar config identity --from-git` or set the name and ema
 
 On a case with a saved result, use **qar: Edit Comment...** to edit a single-line comment and **qar: Change Outcome...** to choose a new outcome or reset it. Press Enter to save, submit an empty field to clear the comment, or press Esc to cancel. Use the CLI for multiline or structured comments. If a save conflicts, reopening the comment editor restores your draft. To discard it, submit the current saved text. Drafts are held for the current VS Code session.
 
-Put the cursor anywhere on the case checkbox line to see status, comment, execution source, last writer and update time in **Testing → qar Run**, below Test Explorer by default. In an open run, use **Record Status…** on an untouched case or **Change Status…** and **Edit Comment…** on a saved result. The dotted underline under the Markdown checkbox marks the editor hover target. Under **Recent case history**, choose **Load recent history** to find that ID in up to ten other closed runs in the checkout. Expand a run entry for its final status and comment.
+Put the cursor anywhere on the case line to see status, comment, execution source, last writer and update time in **Testing → qar Run**, below Test Explorer by default. In an open run, use **Record Status…** on an untouched case or **Change Status…** and **Edit Comment…** on a saved result. The dotted underline under the test identity comment marks the editor hover target and offers **Case actions…**. Under **Recent case history**, choose **Load recent history** to find that ID in up to ten other closed runs in the checkout. Expand a run entry for its final status and comment.
 
 The extension refreshes after CLI writes and indexes unsaved edits in existing Markdown files. A case must also have a unique ID in the saved file before you can record or edit its result. Save all managed files before **qar: Start Run** or **qar: Assign Missing IDs**. Use **qar: Validate Catalog** for Problems diagnostics and **qar: Close Run** to freeze an open run.
+
+For a saved case outside the active run, choose **Include in Run** from its identity comment's lightbulb/Quick Fix menu or the QAR case sidebar. Use **Exclude from Run** in the sidebar for a current member. Expand **Excluded cases** to restore a removed member and its result before closure. Missing IDs offer **Assign ID to this case** through Quick Fix on the placeholder, or the checkbox when no comment exists. Save managed files before assignment.
+
+Use the QAR header's filter button to browse automated/manual/agent results or cases outside the run. Right-click a listed case to include or exclude it. **qar: Show Extension Log** opens the QAR Output channel. VS Code retains its log files, accessible through **Developer: Open Logs Folder**. Normal logs record activation, writes and failures. Enable Debug logging for command durations. Source text, result details and full command arguments are omitted.
 
 The **Execution sources** row counts the current outcomes recorded by automation, manual testing and agents across the selected run. A comment edit keeps the source, and resetting a result removes it from the count. These numbers measure executions. Measuring coverage would also require the IDs of all mapped tests, including tests absent from the report.
 
 Run `npm --prefix extensions/qar test` for extension checks and `cargo test --locked --test catalog_index` for the index contract. Run `cargo build-local` followed by `npm --prefix extensions/qar run test:execution` for the CLI integration checks, including concurrent edits, closure during a save, and preservation of evidence and execution source. The integration script also accepts an absolute executable path after `--`.
+
+The opt-in Desktop end-to-end test uses Playwright to check live JUnit results, membership changes, single-ID assignment, comment actions, filtered listings and stable annotations while typing. Run it from a graphical session with Node.js 22 or newer and VS Code Desktop installed. From the repository root, build qar and run the test with the actual VS Code executable (`Code.exe` on Windows).
+
+```text
+cargo build --locked
+npm --prefix tests/vscode-e2e ci
+node tests/vscode-e2e/junit-refresh.js PATH_TO_CODE_EXECUTABLE PATH_TO_QAR
+```
+
+The test uses a temporary checkout and VS Code profile. On failure it writes a screenshot to `target/vscode-e2e/`. Playwright attaches to the installed VS Code window over loopback and needs no browser download.
 
 ### Testing settings
 

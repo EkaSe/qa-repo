@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { fileKey, filesystemPath, fingerprint, workspaceModel, bufferOverlays, detailIds, nextOutstanding, savedCase,
-    resultFields, recentCaseHistory, recentHistoryLimit } = require("../model");
+    resultFields, recentCaseHistory, recentHistoryLimit, filterCases, rebaseRange } = require("../model");
 
 const root = path.resolve("checkout");
 const original = "auth.md";
@@ -35,6 +35,30 @@ assert.equal(model.run.case_count, 3);
 const current = model.files.get(fileKey(path.join(root, "cases", moved)));
 assert.deepEqual(current.rows.map((row) => row.status), ["passed", "unresolved", "outside", "unresolved"]);
 assert.deepEqual(current.rows[0].range, range);
+
+const excludedModel = workspaceModel(index, {
+    ...run, cases: run.cases.map((member) => ({ ...member, included: member.id !== "1" })),
+});
+assert.equal(excludedModel.members.has("1"), false);
+assert.equal(excludedModel.excluded.get("1").result.status, "passed");
+assert.equal(excludedModel.files.get(fileKey(path.join(root, "cases", moved))).rows[0].status, "outside");
+assert.equal(excludedModel.locations.some((row) => row.id === "1"), false);
+assert.deepEqual(excludedModel.orphaned.map((member) => member.id), ["2"]);
+assert.deepEqual(filterCases(excludedModel, "outside").map((row) => row.id), ["1", "99", null]);
+assert.deepEqual(filterCases(model, "manual"), []);
+const sourceModel = workspaceModel(index, { ...run, cases: run.cases.map((member) => ({
+    ...member, result: { status: "passed", execution_source: member.id === "1" ? "automation" : "manual" },
+})) });
+assert.deepEqual(filterCases(sourceModel, "automation").map((row) => row.id), ["1"]);
+assert.deepEqual(filterCases(sourceModel, "manual").map((row) => row.id), ["2", "3"]);
+assert.equal(filterCases(sourceModel, "all").length, 5);
+
+assert.deepEqual(rebaseRange(range, [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+    text: "🧪\n" }]), { start: { line: 13, character: 2 }, end: { line: 13, character: 5 } });
+assert.deepEqual(rebaseRange(range, [{ range: { start: { line: 12, character: 8 }, end: { line: 12, character: 8 } },
+    text: "more instructions" }]), range);
+assert.equal(rebaseRange(range, [{ range: { start: { line: 12, character: 0 }, end: { line: 13, character: 0 } },
+    text: "" }]), undefined);
 
 const incomplete = workspaceModel({ ...index, absence_reliable: false }, run);
 assert.deepEqual(incomplete.orphaned, []);

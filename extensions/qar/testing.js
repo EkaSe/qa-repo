@@ -24,9 +24,12 @@ function createTestingPrototype(vscode, record, isCurrent) {
                 }
                 item.label = spec.label;
                 item.description = spec.description;
-                item.range = spec.range;
-                if (spec.runnable && !item.tags?.length) item.tags = [runnable];
-                if (!spec.runnable && item.tags?.length) item.tags = [];
+                const pendingRange = spec.row?.location && !spec.range && item.range;
+                if (!pendingRange) {
+                    if (!spec.range || !item.range?.isEqual?.(spec.range)) item.range = spec.range;
+                    if (spec.runnable && !item.tags?.length) item.tags = [runnable];
+                    if (!spec.runnable && item.tags?.length) item.tags = [];
+                }
                 if (spec.row) nextRows.set(item, spec.row);
                 reconcile(item.children, spec.children ?? []);
             }

@@ -2,7 +2,7 @@ const path = require("node:path");
 const vscode = require("vscode");
 const { invoke } = require("./cli");
 const { labels, fingerprint, filesystemPath, fileKey, workspaceModel, inside, bufferOverlays, detailIds, nextOutstanding, savedCase,
-    resultFields, recentCaseHistory, recentHistoryLimit } = require("./model");
+    resultFields, recentCaseHistory, recentHistoryLimit, filterCases, rebaseRange } = require("./model");
 const { captureTarget, captureExistingTarget, recordFirstResult, editExistingResult } = require("./record");
 const { createTestingPrototype } = require("./testing");
 
@@ -50,6 +50,11 @@ function markerRange(range) {
 }
 
 function activate(context) {
+    const logs = vscode.window.createOutputChannel("qar", { log: true });
+    logs.info(`Activated qar ${context.extension.packageJSON.version}`);
+    const lensCache = new Map();
+    let lensSignature;
+    let diagnosticSignatures = new Map();
     const changed = new vscode.EventEmitter();
     const lensesChanged = new vscode.EventEmitter();
     const problems = vscode.languages.createDiagnosticCollection("qar");
@@ -79,7 +84,21 @@ function activate(context) {
     const folders = () => vscode.env.remoteName ? [] : (vscode.workspace.workspaceFolders ?? [])
         .filter((folder) => folder.uri.scheme === "file");
     const keyOf = (folder) => folder.uri.toString();
-    const call = (state, args, signal, input) => invoke(
+    const loggedInvoke = async (executable, root, args, signal, input, bundled) => {
+        const command = args.slice(0, 2).join(" ");
+        const start = Date.now();
+        try {
+            const result = await invoke(executable, root, args, signal, input, bundled);
+            logs.debug(`${command} completed in ${Date.now() - start}ms`);
+            if (args[0] === "result" || args[0] === "fix" ||
+                ["create", "close", "include", "exclude"].includes(args[1])) logs.info(`${command} succeeded`);
+            return result;
+        } catch (error) {
+            if (error.name !== "AbortError") logs.error(`${command} failed (${error.code ?? "process"}): ${error.message}`);
+            throw error;
+        }
+    };
+    const call = (state, args, signal, input) => loggedInvoke(
         vscode.workspace.getConfiguration("qar").get("executablePath"),
         state.folder.uri.fsPath, args, signal, input, bundled,
     );
@@ -115,7 +134,8 @@ function activate(context) {
         treeDataProvider: {
             onDidChangeTreeData: changed.event,
             getTreeItem: (item) => item,
-            getChildren: (item) => item ? item.children ?? [] : treeItems(),
+            getChildren: (item) => item
+                ? typeof item.children === "function" ? item.children() : item.children ?? [] : treeItems(),
         },
     });
 
@@ -127,7 +147,8 @@ function activate(context) {
         if (!file || !matches(editor.document, file)) return;
         const line = editor.selection.active.line;
         const row = file.cases.find((entry) => entry.identity === "assigned" && entry.range.start.line === line);
-        const member = row && snapshot.members.get(row.id);
+        const member = row && (snapshot.members.get(row.id) ?? snapshot.excluded.get(row.id) ??
+            { id: row.id, label: "Outside run", included: false, result: null });
         if (member) {
             return {
                 member,
@@ -208,6 +229,43 @@ function activate(context) {
         const progress = new vscode.TreeItem(`${run.completed}/${run.case_count} executed`);
         progress.description = run.state === "closed" ? "Closed" : "Open";
         const items = [...warnings, progress];
+        const filter = state.caseFilter ?? "all";
+        const filterLabel = { all: "All cases", automation: "Automated results", manual: "Manual results",
+            agent: "Agent results", outside: "Not included in run" }[filter];
+        const cases = new vscode.TreeItem(filterLabel, state.caseFilter
+            ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed);
+        cases.id = `${run.id}:filter:${filter}`;
+        cases.children = () => filterCases(snapshot, filter).map((row) => {
+            const item = new vscode.TreeItem(`${row.id ? `#${row.id}` : "Unassigned"} · ${row.label}`);
+            item.id = `${run.id}:filter:${filter}:${row.id ?? row.key}`;
+            item.description = row.included ? labels[row.result?.status ?? "not_run"] : "Outside run";
+            item.tooltip = resultFields(row.result).map(([field, value]) => `${field}: ${value}`).join("\n");
+            item.contextValue = !row.id ? "qar.missing" : row.included ? "qar.member" : "qar.outside";
+            item.folderKey = keyOf(state.folder);
+            item.runId = run.id;
+            item.caseId = row.id;
+            if (row.location) {
+                item.command = { command: "qar.openCase", title: "Open Case",
+                    arguments: [item.folderKey, run.id, row.id, row.location] };
+                item.assignment = { uri: vscode.Uri.file(row.location.absolute),
+                    caseIndex: row.location.caseIndex, sha256: row.location.sha256 };
+            }
+            return item;
+        });
+        items.push(cases);
+        if (snapshot.excluded.size) {
+            const excluded = new vscode.TreeItem("Excluded cases", vscode.TreeItemCollapsibleState.Collapsed);
+            excluded.children = [...snapshot.excluded.values()].map((member) => {
+                const item = new vscode.TreeItem(`#${member.id} · ${member.label}`);
+                item.tooltip = "Include this case again and restore its result";
+                if (run.state === "open") {
+                    item.command = { command: "qar.includeCase", title: "Re-include Case",
+                        arguments: [{ folderKey: keyOf(state.folder), runId: run.id, caseId: member.id }] };
+                }
+                return item;
+            });
+            items.push(excluded);
+        }
         if (snapshot.executionSources) {
             const { automation, manual, agent } = snapshot.executionSources;
             const sources = new vscode.TreeItem("Execution sources", vscode.TreeItemCollapsibleState.Collapsed);
@@ -229,15 +287,23 @@ function activate(context) {
         selected.id = `${run.id}:case:${member.id}`;
         selected.children = resultItems(member.result);
         if (run.state === "open" && snapshot.absenceReliable) {
-            const actions = member.result
+            const actions = member.included === false
+                ? [["Include in Run", "qar.includeCase"]]
+                : member.result
                 ? [["Change Status…", "qar.changeOutcome"], ["Edit Comment…", "qar.editComment"]]
                 : [["Record Status…", "qar.recordResult"]];
+            if (member.included !== false) actions.push(["Exclude from Run", "qar.excludeCase"]);
             for (const [label, command] of actions) {
                 const item = new vscode.TreeItem(label);
                 item.iconPath = new vscode.ThemeIcon("edit");
-                item.command = { command, title: label, arguments: [target] };
+                const argument = command === "qar.includeCase" || command === "qar.excludeCase"
+                    ? { folderKey: keyOf(state.folder), runId: run.id, caseId: member.id } : target;
+                item.command = { command, title: label, arguments: [argument] };
                 selected.children.push(item);
             }
+        }
+        if (member.included === false) {
+            selected.children.unshift(new vscode.TreeItem("Outside active run"));
         }
         selected.children.push(caseHistoryItem(state, run.id, member.id));
         return [...items, selected];
@@ -250,15 +316,21 @@ function activate(context) {
     function paint(editor) {
         const document = editor.document;
         const file = stateFor(document.uri)?.snapshot?.files.get(fileKey(document.uri.fsPath));
+        if (file && !matches(document, file)) return;
         const byStatus = new Map();
         const hoverOnly = [];
         if (file && matches(document, file)) {
             for (const row of file.rows) {
                 const hoverMessage = new vscode.MarkdownString();
                 hoverMessage.appendText(row.message);
+                const target = { uri: document.uri.toString(), lineNumber: row.range.start.line + 1,
+                    runId: stateFor(document.uri)?.runId, sha256: file.sha256 };
+                const query = encodeURIComponent(JSON.stringify([target]));
+                hoverMessage.appendMarkdown(`\n\n[Case actions…](command:qar.caseActions?${query})`);
+                hoverMessage.isTrusted = { enabledCommands: ["qar.caseActions"] };
                 const option = { range: markerRange(row.range), hoverMessage };
+                hoverOnly.push(option);
                 if (!icons.has(row.status)) {
-                    hoverOnly.push(option);
                     continue;
                 }
                 if (!byStatus.has(row.status)) {
@@ -274,7 +346,7 @@ function activate(context) {
     }
 
     function publishProblems() {
-        problems.clear();
+        const nextSignatures = new Map();
         const open = new Map(vscode.workspace.textDocuments
             .filter((document) => document.uri.scheme === "file")
             .map((document) => [fileKey(document.uri.fsPath), document]));
@@ -288,28 +360,45 @@ function activate(context) {
                     continue;
                 }
                 const absolute = path.join(root, ...file.path.split("/"));
+                const uri = vscode.Uri.file(absolute);
+                const key = uri.toString();
                 const document = open.get(fileKey(absolute));
                 if (document && !matches(document, file)) {
+                    if (diagnosticSignatures.has(key)) nextSignatures.set(key, diagnosticSignatures.get(key));
                     continue;
                 }
+                const signature = JSON.stringify(file.diagnostics);
+                nextSignatures.set(key, signature);
+                if (diagnosticSignatures.get(key) === signature) continue;
                 const diagnostics = file.diagnostics.map((issue) => {
                     const item = new vscode.Diagnostic(markerRange(issue.range), issue.message);
                     item.code = issue.code;
                     item.source = "qar";
                     return item;
                 });
-                problems.set(document?.uri ?? vscode.Uri.file(absolute), diagnostics);
+                problems.set(document?.uri ?? uri, diagnostics);
             }
         }
+        for (const key of diagnosticSignatures.keys()) {
+            if (!nextSignatures.has(key)) problems.delete(vscode.Uri.parse(key));
+        }
+        diagnosticSignatures = nextSignatures;
     }
 
     function outcomeLenses(document) {
         const snapshot = stateFor(document.uri)?.snapshot;
         const file = snapshot?.files.get(fileKey(document.uri.fsPath));
-        if (snapshot?.run.state !== "open" || !snapshot.absenceReliable || !file || !matches(document, file)) {
+        const key = document.uri.toString();
+        if (snapshot?.run.state !== "open" || !file) {
+            lensCache.delete(key);
             return [];
         }
-        return file.cases.filter((row) =>
+        if (!matches(document, file)) {
+            const cached = lensCache.get(key);
+            return cached?.runId === snapshot.run.id && cached.version === document.version ? cached.lenses : [];
+        }
+        if (!snapshot.absenceReliable) { lensCache.delete(key); return []; }
+        const lenses = file.cases.filter((row) =>
             row.identity === "assigned" && snapshot.members.get(row.id)?.result === null,
         ).flatMap((row) => {
             const target = { uri: document.uri, lineNumber: row.range.start.line + 1, caseId: row.id, runId: snapshot.run.id };
@@ -319,6 +408,8 @@ function activate(context) {
                 new vscode.CodeLens(range, { title: "✗ Fail", command: "qar.quickFail", arguments: [target] }),
             ];
         });
+        lensCache.set(key, { runId: snapshot.run.id, version: document.version, lenses });
+        return lenses;
     }
 
     function render() {
@@ -332,7 +423,14 @@ function activate(context) {
         void vscode.commands.executeCommand("setContext", "qar.runActive", !!state?.runId);
         void vscode.commands.executeCommand("setContext", "qar.runOpen", run?.state === "open");
         changed.fire(undefined);
-        lensesChanged.fire(undefined);
+        const signature = JSON.stringify([...states].map(([key, state]) => [key, state.snapshot?.run,
+            state.snapshot?.absenceReliable, [...(state.snapshot?.files.values() ?? [])].map((file) =>
+                [file.absolute, file.cases.map((row) => [row.id, row.identity, row.range,
+                    state.snapshot.members.get(row.id)?.result === null])])]));
+        if (signature !== lensSignature) {
+            lensSignature = signature;
+            lensesChanged.fire(undefined);
+        }
         vscode.window.visibleTextEditors.forEach(paint);
         publishProblems();
     }
@@ -480,8 +578,8 @@ function activate(context) {
         }
     }
 
-    async function runCommand(action) {
-        const state = await chooseState();
+    async function runCommand(action, uri) {
+        const state = uri?.scheme === "file" ? stateFor(uri) : await chooseState();
         if (!state) {
             return;
         }
@@ -514,7 +612,7 @@ function activate(context) {
                     return;
                 }
                 const confirm = await vscode.window.showWarningMessage(
-                    `Close ${run.name || run.id}?`, { modal: true, detail: "Closure freezes its outcomes and annotations." }, "Close Run",
+                    `Close ${run.name || run.id}?`, { modal: true, detail: "Closure freezes included cases and their results. Excluded cases and their saved results are permanently removed from this run." }, "Close Run",
                 );
                 if (confirm === "Close Run" && state.runId === run.id && states.get(keyOf(state.folder)) === state) {
                     try {
@@ -570,6 +668,166 @@ function activate(context) {
                 await refresh(state, true);
             }
         }
+    }
+
+    async function changeMembership(include, target) {
+        const state = target?.folderKey ? states.get(target.folderKey) :
+            target?.uri ? stateFor(target.uri) : await chooseState();
+        const snapshot = state?.snapshot;
+        if (snapshot?.run.state !== "open" || (target?.runId && target.runId !== snapshot.run.id)) {
+            vscode.window.showInformationMessage("Select an open qar run before changing its membership.");
+            return;
+        }
+        const runId = snapshot.run.id;
+        const targetFile = target?.uri && snapshot.files.get(fileKey(target.uri.fsPath));
+        const targetRow = targetFile?.cases.find((row) =>
+            row.identity === "assigned" && row.range.start.line === target.lineNumber - 1);
+        let caseId = target?.caseId ?? (target?.uri ? targetRow?.id : editorCase(state)?.member.id);
+        try {
+            if (!caseId) {
+                const candidates = include ? snapshot.excluded : snapshot.members;
+                const choice = await vscode.window.showQuickPick([...candidates.values()].map((member) => ({
+                    label: `#${member.id} · ${member.label}`, id: member.id,
+                })), { placeHolder: include ? "Re-include a case" : "Exclude a case from the run" });
+                if (!choice) return;
+                caseId = choice.id;
+            }
+            if (include && !snapshot.members.has(caseId) && !snapshot.excluded.has(caseId)) {
+                const { disk, index, root } = await readIndex(state);
+                const file = target?.uri ?? vscode.window.activeTextEditor?.document.uri;
+                if (!file || !savedCase(disk, root, fileKey(file.fsPath), caseId) ||
+                    !savedCase(index, root, fileKey(file.fsPath), caseId)) {
+                    throw new Error("Save the case with a unique ID before including it.");
+                }
+            }
+            if (state.runId !== runId || states.get(keyOf(state.folder)) !== state) return;
+            await call(state, ["run", include ? "include" : "exclude", runId, caseId]);
+        } catch (error) {
+            vscode.window.showErrorMessage(error.message);
+        } finally {
+            await refresh(state, true);
+        }
+    }
+
+    async function chooseCaseFilter() {
+        const state = await chooseState();
+        if (!state?.snapshot) return;
+        const choice = await vscode.window.showQuickPick([
+            ["all", "All cases"], ["automation", "Automated results"], ["manual", "Manual results"],
+            ["agent", "Agent results"], ["outside", "Not included in run"],
+        ].map(([value, label]) => ({ value, label })), { title: "Filter QAR cases" });
+        if (choice && states.get(keyOf(state.folder)) === state) {
+            state.caseFilter = choice.value;
+            changed.fire(undefined);
+        }
+    }
+
+    async function openCase(folderKey, runId, id, location) {
+        const state = states.get(folderKey);
+        if (!state || state.runId !== runId) return;
+        await refresh(state, true);
+        if (state.runId !== runId) return;
+        const snapshot = state.snapshot;
+        for (const file of snapshot?.files.values() ?? []) {
+            const row = file.cases.find((row) => id ? row.id === id && row.identity === "assigned"
+                : row.identity === "missing" && row.case_index === location?.caseIndex &&
+                  fileKey(file.absolute) === fileKey(location.absolute) && file.sha256 === location.sha256);
+            if (!row) continue;
+            const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file.absolute));
+            const range = markerRange(row.comment_range ?? row.range);
+            await vscode.window.showTextDocument(document, { selection: range });
+            return;
+        }
+    }
+
+    async function caseActionsFor(document, range, token) {
+        const state = stateFor(document.uri);
+        if (!state) return [];
+        const findFile = (index) => index?.files.find((entry) =>
+            fileKey(path.join(filesystemPath(index.repository_root),
+                index.managed_directory, ...entry.path.split("/"))) === fileKey(document.uri.fsPath));
+        let file = findFile(state.index);
+        if (!file || !matches(document, file)) {
+            try { file = findFile((await readIndex(state)).index); }
+            catch { return []; }
+        }
+        if (token.isCancellationRequested || !file || !matches(document, file)) return [];
+        const row = file.cases.find((row) => markerRange(row.comment_range ?? row.range).intersection(range));
+        if (!row) return [];
+        const actions = [];
+        const add = (title, command, argument) => {
+            const action = new vscode.CodeAction(title, vscode.CodeActionKind.QuickFix);
+            action.command = { command, title, arguments: [argument] };
+            actions.push(action);
+        };
+        if (row.identity === "missing") {
+            add("Assign ID to this case", "qar.assignCaseId",
+                { uri: document.uri, caseIndex: row.case_index, sha256: file.sha256 });
+        }
+        const snapshot = state.snapshot;
+        if (row.identity !== "assigned" || snapshot?.run.state !== "open" || !snapshot.absenceReliable) return actions;
+        const target = { uri: document.uri, lineNumber: row.range.start.line + 1, caseId: row.id, runId: snapshot.run.id };
+        const member = snapshot.members.get(row.id);
+        if (!member) {
+            add("Include in Run", "qar.includeCase", target);
+        } else {
+            if (!member.result) {
+                add("Pass", "qar.quickPass", target);
+                add("Fail", "qar.quickFail", target);
+                add("Record Result…", "qar.recordResult", target);
+            } else {
+                add("Change Status…", "qar.changeOutcome", target);
+                add("Edit Comment…", "qar.editComment", target);
+            }
+            add("Exclude from Run", "qar.excludeCase", target);
+        }
+        return actions;
+    }
+
+    async function chooseCaseActions(target) {
+        try {
+            const uri = vscode.Uri.parse(target.uri);
+            const document = await vscode.workspace.openTextDocument(uri);
+            if (stateFor(uri)?.runId !== target.runId || fingerprint(document.getText()) !== target.sha256) {
+                vscode.window.showInformationMessage("The case or active run changed. Open the current comment's actions again.");
+                return;
+            }
+            const line = target.lineNumber - 1;
+            if (line < 0 || line >= document.lineCount) return;
+            const actions = await caseActionsFor(document, document.lineAt(line).range, { isCancellationRequested: false });
+            const choice = await vscode.window.showQuickPick(actions.map((action) => ({
+                label: action.title, command: action.command,
+            })), { title: "QAR case actions" });
+            if (choice) await vscode.commands.executeCommand(choice.command.command, ...choice.command.arguments);
+        } catch (error) { vscode.window.showErrorMessage(error.message); }
+    }
+
+    async function assignCaseId(target) {
+        const uri = target?.uri ?? vscode.window.activeTextEditor?.document.uri;
+        const state = stateFor(uri);
+        if (!state) return;
+        try {
+            const { disk, root } = await readIndex(state);
+            const file = disk.files.find((file) =>
+                fileKey(path.join(root, ...file.path.split("/"))) === fileKey(uri.fsPath));
+            if (!file || (target?.sha256 && file.sha256 !== target.sha256)) {
+                throw new Error("The selected case changed. Request its quick fix again.");
+            }
+            const caseIndex = target?.caseIndex ?? file.cases.find((row) =>
+                row.identity === "missing" && row.range.start.line === vscode.window.activeTextEditor?.selection.active.line)?.case_index;
+            if (caseIndex === undefined) throw new Error("Place the cursor on a case that needs an ID.");
+            if (vscode.workspace.textDocuments.some((document) => document.uri.scheme === "file" && document.isDirty &&
+                (inside(root, document.uri.fsPath) ||
+                    fileKey(document.uri.fsPath) === fileKey(path.join(filesystemPath(disk.repository_root), "qar.toml"))))) {
+                throw new Error("Save the managed Markdown files and qar.toml before assigning an ID.");
+            }
+            await call(state, ["fix", "--file", file.path, "--case-index", String(caseIndex),
+                "--expected-hash", file.sha256]);
+            vscode.window.showInformationMessage("Assigned an ID to the selected case.");
+        } catch (error) {
+            logs.error(`Single-case ID assignment failed: ${error.message}`);
+            vscode.window.showErrorMessage(error.message);
+        } finally { await refresh(state, true); }
     }
 
     async function revealCase(folderKey, runId, id) {
@@ -637,7 +895,7 @@ function activate(context) {
             let target;
             const file = fileKey(document.uri.fsPath);
             const sha256 = fingerprint(document.getText());
-            const read = (args, input) => invoke(executable, state.folder.uri.fsPath, args, undefined, input, bundled);
+            const read = (args, input) => loggedInvoke(executable, state.folder.uri.fsPath, args, undefined, input, bundled);
             const callForTarget = async (args) => {
                 if (args[0] !== "catalog") {
                     return read(args);
@@ -798,20 +1056,32 @@ function activate(context) {
     }, 3500);
 
     context.subscriptions.push(
-        changed, lensesChanged, problems, tree, metadataHover, ...icons.values(),
+        logs, changed, lensesChanged, problems, tree, metadataHover, ...icons.values(),
         vscode.languages.registerCodeLensProvider({ scheme: "file", language: "markdown" }, {
             onDidChangeCodeLenses: lensesChanged.event,
             provideCodeLenses: outcomeLenses,
         }),
+        vscode.languages.registerCodeActionsProvider({ scheme: "file", language: "markdown" }, {
+            async provideCodeActions(document, range, context, token) {
+                return caseActionsFor(document, range, token);
+            },
+        }, { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }),
         { dispose() { disposed = true; testing.dispose(); clearInterval(timer); states.forEach(stop); } },
         ...Object.entries({
             pickRun: "pick", refresh: "refresh", clearRun: "deactivate", startRun: "start",
             closeRun: "close", assignIds: "fix", validateCatalog: "refresh",
-        }).map(([name, action]) => vscode.commands.registerCommand(`qar.${name}`, () => runCommand(action))),
+        }).map(([name, action]) => vscode.commands.registerCommand(`qar.${name}`, (uri) => runCommand(action, uri))),
         ...Object.entries({ quickPass: "pass", quickFail: "fail", recordResult: "first", editComment: "comment", changeOutcome: "outcome" })
             .map(([name, action]) => vscode.commands.registerCommand(`qar.${name}`, (context) => updateResult(action, context))),
         vscode.commands.registerCommand("qar.revealCase", revealCase),
         vscode.commands.registerCommand("qar.loadCaseHistory", loadCaseHistory),
+        vscode.commands.registerCommand("qar.includeCase", (target) => changeMembership(true, target)),
+        vscode.commands.registerCommand("qar.excludeCase", (target) => changeMembership(false, target)),
+        vscode.commands.registerCommand("qar.assignCaseId", (target) => assignCaseId(target?.assignment ?? target)),
+        vscode.commands.registerCommand("qar.caseActions", chooseCaseActions),
+        vscode.commands.registerCommand("qar.filterCases", chooseCaseFilter),
+        vscode.commands.registerCommand("qar.openCase", openCase),
+        vscode.commands.registerCommand("qar.showLog", () => logs.show(true)),
         vscode.commands.registerCommand("qar.nextOutstanding", () => navigate(1)),
         vscode.commands.registerCommand("qar.previousOutstanding", () => navigate(-1)),
         vscode.workspace.onDidChangeWorkspaceFolders(syncFolders),
@@ -854,8 +1124,15 @@ function activate(context) {
         }),
         vscode.workspace.onDidChangeTextDocument(({ document, contentChanges }) => {
             if (contentChanges.length) {
+                const cached = lensCache.get(document.uri.toString());
+                if (cached) {
+                    cached.lenses = cached.lenses.flatMap((lens) => {
+                        const range = rebaseRange(lens.range, contentChanges);
+                        return range ? [new vscode.CodeLens(markerRange(range), lens.command)] : [];
+                    });
+                    cached.version = document.version;
+                }
                 editorChanged(document);
-                testing.sync(states);
                 for (const editor of vscode.window.visibleTextEditors) {
                     if (editor.document === document) {
                         paint(editor);
@@ -864,7 +1141,10 @@ function activate(context) {
             }
         }),
         vscode.workspace.onDidSaveTextDocument(editorChanged),
-        vscode.workspace.onDidCloseTextDocument(editorChanged),
+        vscode.workspace.onDidCloseTextDocument((document) => {
+            lensCache.delete(document.uri.toString());
+            editorChanged(document);
+        }),
     );
     syncFolders();
 }

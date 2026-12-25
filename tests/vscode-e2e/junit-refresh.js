@@ -1,0 +1,288 @@
+const assert = require("node:assert/strict");
+const { execFile, spawn } = require("node:child_process");
+const { once } = require("node:events");
+const fs = require("node:fs/promises");
+const net = require("node:net");
+const path = require("node:path");
+const { setTimeout: delay } = require("node:timers/promises");
+const { promisify } = require("node:util");
+const { pathToFileURL } = require("node:url");
+const { chromium } = require("playwright-core");
+
+const execute = promisify(execFile);
+const repository = path.resolve(__dirname, "../..");
+const fixture = "JUnit refresh fixture";
+const mappedCase = "Check successful sign-in";
+const otherCase = "Keep the unmapped case outstanding";
+
+async function localPort() {
+    const socket = net.createServer();
+    socket.listen(0, "127.0.0.1");
+    await once(socket, "listening");
+    const port = socket.address().port;
+    await promisify(socket.close.bind(socket))();
+    return port;
+}
+
+async function connect(port, code) {
+    const address = `http://127.0.0.1:${port}`;
+    const deadline = Date.now() + 30_000;
+    while (Date.now() < deadline && code.exitCode === null) {
+        const reply = await fetch(`${address}/json/version`, { signal: AbortSignal.timeout(1000) }).catch(() => undefined);
+        if (reply?.ok) return chromium.connectOverCDP(address);
+        await delay(150);
+    }
+    throw new Error("The isolated VS Code DevTools endpoint did not become ready.");
+}
+
+async function pick(page, key, search, item) {
+    await page.keyboard.press(key);
+    const input = page.locator(".quick-input-widget input");
+    await input.fill(search);
+    await page.getByRole("option", { name: item }).click();
+}
+
+async function goLine(page, line, column = 3) {
+    await page.keyboard.press("Control+g");
+    await page.locator(".quick-input-widget input").fill(`:${line}:${column}`);
+    await page.keyboard.press("Enter");
+    await page.locator(".quick-input-widget").waitFor({ state: "hidden" });
+}
+
+async function filter(page, label) {
+    await pick(page, "Control+Shift+p", ">qar: Filter Cases", /qar: Filter Cases/);
+    await page.getByRole("option", { name: label, exact: true }).click();
+}
+
+async function expectGutterIcon(page, checkbox, icon) {
+    await page.waitForFunction(({ checkbox, icon }) => {
+        const rows = [...document.querySelectorAll(".monaco-editor .view-line")];
+        const row = rows.find((element) =>
+            element.textContent.replace(/\s/g, " ").includes(checkbox) && element.getBoundingClientRect().width);
+        if (!row) return false;
+        const { top, bottom } = row.getBoundingClientRect();
+        return [...row.closest(".monaco-editor").querySelectorAll(
+            `.glyph-margin-widgets .codicon-${icon}, .margin-view-overlays .codicon-${icon}`,
+        )]
+            .some((glyph) => {
+                const bounds = glyph.getBoundingClientRect();
+                const middle = bounds.top + bounds.height / 2;
+                return bounds.height > 0 && middle >= top && middle < bottom;
+            });
+    }, { checkbox, icon }, { timeout: 15_000 });
+}
+
+async function check(page, cli, runId, report, source) {
+    await page.locator(".monaco-workbench").waitFor();
+    await pick(page, "Control+p", "checklist.md", /checklist.md/);
+    await page.locator(".activitybar [aria-label^='Testing']").first().click();
+    await page.getByText("Select a run", { exact: true }).click();
+    await page.getByRole("option", { name: new RegExp(fixture) }).click();
+
+    const sidebar = page.locator(".part.sidebar");
+    // Give the virtualized case tree room to render result fields and actions.
+    await sidebar.getByText("Test Explorer", { exact: true }).click();
+    await sidebar.getByText("0/2 executed", { exact: true }).waitFor();
+    await sidebar.getByText("Automation 0 · Manual 0 · Agent 0", { exact: true }).waitFor();
+    await expectGutterIcon(page, mappedCase, "testing-run-icon");
+    await expectGutterIcon(page, otherCase, "testing-run-icon");
+
+    const result = await cli("result", "import-junit", runId, "--report", report);
+    assert.equal(result.recorded, 1);
+    assert.equal(result.ignored_unmapped, 1);
+    assert.deepEqual(result.outcomes, { 17: "failed" });
+
+    await Promise.all([
+        sidebar.getByText("1/2 executed", { exact: true }).waitFor({ timeout: 15_000 }),
+        sidebar.getByText("Automation 1 · Manual 0 · Agent 0", { exact: true }).waitFor({ timeout: 15_000 }),
+        expectGutterIcon(page, mappedCase, "testing-failed-icon"),
+    ]);
+    await expectGutterIcon(page, otherCase, "testing-run-icon");
+
+    await sidebar.getByText("Exclude from Run", { exact: true }).click();
+    await sidebar.getByText("0/1 executed", { exact: true }).waitFor();
+    const excluded = await cli("run", "cases", runId, "--id", "17");
+    assert.equal(excluded.cases[0].included, false);
+    assert.equal(excluded.cases[0].result.status, "failed");
+    await sidebar.getByText("Include in Run", { exact: true }).click();
+    await sidebar.getByText("1/2 executed", { exact: true }).waitFor();
+    const restored = await cli("run", "cases", runId, "--id", "17");
+    assert.deepEqual(restored.cases[0].result, excluded.cases[0].result);
+    console.log("Verified external JUnit refresh and UI exclusion/restoration.");
+
+    await fs.appendFile(source, "- [ ] Added during execution\n- [ ] Other draft\n");
+    await page.locator(".monaco-editor .view-line").filter({ hasText: "Added during execution" }).waitFor();
+    await page.waitForFunction(() => document.querySelectorAll(".monaco-editor .squiggly-error").length === 2);
+    await goLine(page, 3);
+    await page.keyboard.press("Control+.");
+    await page.locator(".action-widget .monaco-list-row").filter({ hasText: "Assign ID to this case" }).click();
+    await page.waitForFunction(() => [...document.querySelectorAll(".monaco-editor .view-line")]
+        .some((row) => row.textContent.replace(/\s/g, " ").includes(
+            "Added during execution <!-- test id=19 -->",
+        )));
+    assert.match(await fs.readFile(source, "utf8"), /Added during execution <!-- test id=19 -->/);
+    assert.match(await fs.readFile(source, "utf8"), /- \[ \] Other draft\n/);
+    await cli("fix");
+    await page.waitForFunction(() => document.querySelectorAll(".monaco-editor .squiggly-error").length === 0);
+    await goLine(page, 3, 35);
+    await page.keyboard.press("Control+.");
+    await page.locator(".action-widget .monaco-list-row").filter({ hasText: "Include in Run" }).click();
+    await sidebar.getByText("1/3 executed", { exact: true }).waitFor();
+    const members = await cli("run", "cases", runId);
+    assert.equal(members.cases.length, 3);
+    assert.equal(members.cases.find((row) => row.label === "Added during execution").included, true);
+    assert.equal(await page.locator(".codelens-decoration").getByText("Include in Run", { exact: true }).count(), 0);
+
+    await goLine(page, 2, 10);
+    await page.locator(".codelens-decoration").first().waitFor();
+    await page.evaluate(() => {
+        window.qarEditorSamples = [];
+        window.qarEditorTimer = setInterval(() => {
+            const row = [...document.querySelectorAll(".monaco-editor .view-line")]
+                .find((row) => row.textContent.replace(/\s/g, " ").includes("test id=18"));
+            window.qarEditorSamples.push({
+                lenses: document.querySelectorAll(".monaco-editor .codelens-decoration").length,
+                gutters: document.querySelectorAll(".monaco-editor .codicon-testing-run-icon").length,
+                top: row?.getBoundingClientRect().top,
+            });
+        }, 16);
+    });
+    await page.keyboard.type(" typing ", { delay: 50 });
+    await page.waitForTimeout(800);
+    const samples = await page.evaluate(() => {
+        clearInterval(window.qarEditorTimer);
+        return window.qarEditorSamples;
+    });
+    assert.ok(samples.length > 10);
+    assert.ok(samples.every((sample) => sample.lenses > 0), "CodeLens must stay visible while editing instructions");
+    assert.ok(samples.every((sample) => sample.gutters > 0), "native gutter indicators must stay visible while editing");
+    const tops = samples.map((sample) => sample.top);
+    assert.ok(tops.every(Number.isFinite), "the measured case row must remain rendered");
+    const changes = samples.filter((sample, index) => !index ||
+        JSON.stringify(sample) !== JSON.stringify(samples[index - 1]));
+    assert.ok(Math.max(...tops) - Math.min(...tops) <= 1,
+        `CodeLens must not shift the instruction row while typing: ${JSON.stringify(changes)}`);
+    await page.keyboard.press("Control+z");
+
+    await filter(page, "Automated results");
+    const listing = sidebar.locator("[role='treeitem'][aria-level='2']");
+    await listing.getByText(`#17 · ${mappedCase}`, { exact: true }).waitFor();
+    await filter(page, "Not included in run");
+    await listing.getByText("#20 · Other draft", { exact: true }).waitFor();
+    await filter(page, "Manual results");
+    await cli("result", "record", runId, "18", "--status", "passed", "--execution-source", "manual");
+    await listing.getByText(`#18 · ${otherCase}`, { exact: true }).waitFor();
+}
+
+async function main() {
+    const [codePath, binaryPath] = process.argv.slice(2);
+    if (!codePath || !binaryPath) {
+        throw new Error("Usage: node tests/vscode-e2e/junit-refresh.js PATH_TO_CODE_EXECUTABLE PATH_TO_QAR");
+    }
+    const [code, binary] = await Promise.all([fs.realpath(codePath), fs.realpath(binaryPath)]);
+    const output = path.join(await fs.realpath(repository), "target", "vscode-e2e");
+    await fs.mkdir(output, { recursive: true });
+    if (await fs.realpath(output) !== output) throw new Error("The test output must stay inside the repository target directory.");
+    const scratch = await fs.mkdtemp(path.join(output, "junit-refresh-"));
+    const checkout = path.join(scratch, "checkout");
+    const profile = path.join(scratch, "profile");
+    const report = path.join(scratch, "junit.xml");
+    const env = { ...process.env, QAR_CONFIG_FILE: path.join(scratch, "identity.toml") };
+    delete env.ELECTRON_RUN_AS_NODE;
+    delete env.VSCODE_DEV;
+    for (const name of Object.keys(env)) {
+        if (name.toUpperCase().startsWith("GIT_")) delete env[name];
+    }
+    let processHandle;
+    let browser;
+    let page;
+    let diagnostics = "";
+    try {
+        await Promise.all([
+            fs.mkdir(path.join(checkout, "cases"), { recursive: true }),
+            fs.mkdir(path.join(profile, "User"), { recursive: true }),
+        ]);
+        await execute("git", ["init", "--quiet", "--template=", checkout], { env, windowsHide: true });
+        await Promise.all([
+            fs.writeFile(path.join(checkout, "cases", "checklist.md"),
+                `- [ ] ${mappedCase} <!-- test id=17 -->\n- [ ] ${otherCase} <!-- test id=18 -->\n`),
+            fs.writeFile(report, `<testsuite name="Import">
+  <testcase name="Linked"><properties><property name="qar.case_id" value="17"/></properties><failure>Expected a successful sign-in</failure></testcase>
+  <testcase name="Unlinked"><failure>This test has no QAR case ID</failure></testcase>
+</testsuite>\n`),
+            fs.writeFile(path.join(profile, "User", "settings.json"), JSON.stringify({
+                "qar.executablePath": binary,
+                "security.workspace.trust.enabled": false,
+                "testing.automaticallyOpenTestResults": "neverOpen",
+                "testing.gutterEnabled": true,
+                "workbench.enableExperiments": false,
+                "workbench.startupEditor": "none",
+                "workbench.list.openMode": "singleClick",
+                "window.dialogStyle": "custom",
+                "chat.disableAIFeatures": true,
+                "telemetry.telemetryLevel": "off",
+                "update.mode": "none",
+            })),
+        ]);
+        const cli = async (...args) => {
+            const { stdout } = await execute(binary, [...args, "--format", "json"], {
+                cwd: checkout, env, windowsHide: true,
+            });
+            return JSON.parse(stdout).result;
+        };
+        await cli("init");
+        await cli("config", "identity", "--name", "JUnit UI fixture", "--email", "fixture@example.invalid", "--kind", "automation");
+        const run = await cli("run", "create", "--name", fixture);
+        const port = await localPort();
+        processHandle = spawn(code, [
+            "--user-data-dir", profile,
+            "--extensions-dir", path.join(scratch, "extensions"),
+            "--disable-extensions", "--disable-gpu", "--skip-welcome", "--skip-release-notes",
+            "--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${port}`,
+            `--extensionDevelopmentPath=${path.join(repository, "extensions", "qar")}`,
+            `--folder-uri=${pathToFileURL(checkout).href}`,
+        ], { env, windowsHide: true });
+        for (const stream of [processHandle.stdout, processHandle.stderr]) {
+            stream.on("data", (chunk) => { diagnostics = (diagnostics + chunk).slice(-6000); });
+        }
+        await once(processHandle, "spawn");
+        browser = await connect(port, processHandle);
+        const context = browser.contexts()[0];
+        page = context.pages()[0] ?? await context.waitForEvent("page", { timeout: 15_000 });
+        page.on("console", (message) => {
+            if (message.type() === "error") diagnostics = (diagnostics + "\n" + message.text()).slice(-12000);
+        });
+        page.on("pageerror", (error) => { diagnostics = (diagnostics + "\n" + error.stack).slice(-12000); });
+        page.setDefaultTimeout(15_000);
+        await check(page, cli, run.id, report, path.join(checkout, "cases", "checklist.md"));
+        console.log("Verified live results, membership, single-ID/comment actions, filtering and stable editor annotations.");
+    } catch (error) {
+        if (page) {
+            const screenshot = path.join(output, "junit-refresh-failure.png");
+            await page.screenshot({ path: screenshot, timeout: 2500 }).catch(() => {});
+            console.error(`Failure screenshot, if available: ${screenshot}`);
+        }
+        if (diagnostics) console.error(diagnostics);
+        throw error;
+    } finally {
+        if (browser?.isConnected()) {
+            const session = await browser.newBrowserCDPSession().catch(() => undefined);
+            await session?.send("Browser.close").catch(() => {});
+            await browser.close().catch(() => {});
+        }
+        if (processHandle?.pid && processHandle.exitCode === null) {
+            await Promise.race([once(processHandle, "exit"), delay(4000)]);
+            if (processHandle.exitCode === null) processHandle.kill();
+        }
+        const resolved = await fs.realpath(scratch);
+        if (path.dirname(resolved) !== output || !path.basename(resolved).startsWith("junit-refresh-")) {
+            throw new Error("Unexpected VS Code test scratch directory.");
+        }
+        await fs.rm(resolved, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
+    }
+}
+
+main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+});

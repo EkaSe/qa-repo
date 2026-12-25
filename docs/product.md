@@ -11,10 +11,10 @@ Use `qar init` to configure the managed directory. Write checklists in your edit
 ## Local run workflow
 
 1. **Start** a named or unnamed run from the current working tree, including saved uncommitted changes. Validate the entire managed catalog. Every case needs a unique assigned ID. Show actionable errors before creating a run. Creation and closure require no commit, branch selection, or network access.
-2. **Capture membership once.** Include every case with its ID, one-line label from the opening checkbox line, and original managed-relative path. Exclude checkbox syntax and identity metadata from the label. The run has a UUID and creation time. Names may repeat.
+2. **Capture initial membership.** Include every case with its ID, one-line label from the opening checkbox line, and original managed-relative path. Exclude checkbox syntax and identity metadata from the label. The run has a UUID and creation time. Names may repeat. Membership changes require explicit inclusion or exclusion while the run is open.
 3. **Execute** against the current files. Record results through VS Code or the CLI. Agents read current instructions from the workspace and submit results through qar. The saved label helps identify a case when its instructions are unavailable.
 4. **Resume** by choosing a run from a list showing name, creation date, progress, and open or closed state. Resuming preserves membership and results across repository changes.
-5. **Close** even with unexecuted or orphaned cases and uncommitted edits. Freeze membership, labels, paths, results, and closure time. A second close fails and preserves the original timestamp.
+5. **Close** even with unexecuted or orphaned cases and uncommitted edits. Permanently remove excluded cases and their results from this run, then freeze included membership, labels, paths, results, and closure time. A second close fails and preserves the original timestamp.
 
 ## VS Code execution
 
@@ -24,9 +24,13 @@ In a local desktop workspace, use **qar: Start Run**, **qar: Select Run**, and *
 
 With the cursor on a case row, **qar: Quick Pass** records Passed and **qar: Record Result...** offers all four outcomes. Both require an untouched case and an open run, and record the execution source as manual. An explicit reset counts as an existing result. A conflicting write or run closure refreshes the editor and preserves the saved state. Recording leaves the Markdown checkbox as written.
 
-Use **qar: Edit Comment...** to edit or clear a saved single-line comment. Use **qar: Change Outcome...** to replace an outcome or reset to Not Run. An outcome change records a manual execution and keeps the saved details. A reset keeps the details and clears the execution source. Hover on the checkbox row for the comment, execution source and last writer. On a conflict, the saved result stays intact and the draft remains available for review during the editor session.
+Use **qar: Edit Comment...** to edit or clear a saved single-line comment. Use **qar: Change Outcome...** to replace an outcome or reset to Not Run. An outcome change records a manual execution and keeps the saved details. A reset keeps the details and clears the execution source. Hover on the highlighted test identity comment for the result, execution source, last writer and **Case actions…** menu. On a conflict, the saved result stays intact and the draft remains available for review during the editor session.
 
 Unsaved edits in existing managed files participate in gutter matching and Problems diagnostics. A write requires the same unique ID in the saved file and the current editor index. Save newly assigned or moved IDs before recording against them. **qar: Assign Missing IDs** runs the existing allocator explicitly after you save the managed files. Use **qar: Validate Catalog** to check the catalog without activating a run.
+
+Use **Include in Run** from the identity comment's suggested actions or the QAR view. New members require a valid saved catalog. **Exclude from Run** removes the selected case from progress and disables result writes. Its result and comment remain available for re-inclusion while the run is open. The sidebar lists excluded cases for restoration, including those absent from the workspace. Closing permanently discards these excluded records from the run, its history and export. Source files are unaffected. **Assign ID to this case** allocates only the selected case after saving managed files. The explicit bulk allocation command remains available.
+
+The QAR view's filter lists all cases, automated results, manual results, agent results, or cases outside the run. Execution filters use the latest outcome's execution source. They describe recorded executions. Not Included covers both excluded members and saved cases added since creation. Filtering changes the displayed list and leaves run membership intact.
 
 | Workspace observation | Active run behavior |
 | --- | --- |

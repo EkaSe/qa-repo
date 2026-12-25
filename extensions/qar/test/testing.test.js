@@ -95,7 +95,7 @@ async function checkPrototype() {
 
     rangesCurrent = false;
     prototype.sync(states);
-    assert.equal(firstItem.range, undefined, "a stale buffer cannot retain an actionable range");
+    assert.ok(firstItem.range, "keep the native indicator while a new buffer index is pending");
     await handle({ include: [firstItem] }, token);
     rangesCurrent = true;
     snapshot.locations[0] = location(first, "moved.md", 7);

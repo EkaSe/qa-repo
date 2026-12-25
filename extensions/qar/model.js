@@ -91,7 +91,8 @@ function nextOutstanding(locations, currentFile, line, direction) {
 function workspaceModel(index, data) {
     const root = filesystemPath(index.repository_root);
     const managedRoot = path.join(root, ...index.managed_directory.split("/"));
-    const members = new Map(data.cases.map((member) => [member.id, member]));
+    const members = new Map(data.cases.filter((member) => member.included !== false).map((member) => [member.id, member]));
+    const excluded = new Map(data.cases.filter((member) => member.included === false).map((member) => [member.id, member]));
     const occurrences = new Set();
     const ambiguous = new Set();
     const files = new Map();
@@ -113,17 +114,17 @@ function workspaceModel(index, data) {
                     invalid: "Invalid case ID",
                     missing: "Missing case ID",
                 }[row.identity];
-                return { range: row.range, status: "unresolved", message: reason };
+                return { range: row.comment_range ?? row.range, status: "unresolved", message: reason };
             }
             if (!member) {
-                return { range: row.range, status: "outside", message: labels.outside };
+                return { range: row.comment_range ?? row.range, status: "outside", message: labels.outside };
             }
             const status = member.result?.status ?? "not_run";
             locations.push({
                 id: member.id, label: member.label, path: file.path, absolute, status, range: row.range,
             });
             const text = [`Case ${member.id}`, ...resultFields(member.result).map(([field, value]) => `${field}: ${value}`)];
-            return { range: row.range, status, message: text.join("\n") };
+            return { range: row.comment_range ?? row.range, status, message: text.join("\n") };
         });
         files.set(fileKey(absolute), { ...file, absolute, rows });
     }
@@ -135,19 +136,68 @@ function workspaceModel(index, data) {
         run: data.run,
         executionSources: data.execution_sources,
         members,
+        excluded,
         files,
         locations,
         managedRoot,
         root,
         absenceReliable: index.absence_reliable,
-        orphaned: index.absence_reliable ? absent : [],
+        orphaned: index.absence_reliable ? absent.filter((member) => member.included !== false) : [],
         unresolved: data.cases.filter((member) =>
-            ambiguous.has(member.id) || (!index.absence_reliable && !occurrences.has(member.id)),
+            member.included !== false && (ambiguous.has(member.id) || (!index.absence_reliable && !occurrences.has(member.id))),
         ),
     };
+}
+
+function filterCases(snapshot, filter) {
+    const locations = new Map(snapshot.locations.map((location) => [location.id, location]));
+    const rows = [...snapshot.members.values()].map((member) => ({
+        ...member, included: true, location: locations.get(member.id),
+    }));
+    for (const file of snapshot.files.values()) {
+        for (const row of file.cases) {
+            if (!["assigned", "missing"].includes(row.identity) || snapshot.members.has(row.id)) continue;
+            const member = snapshot.excluded.get(row.id);
+            rows.push({ id: row.id, key: `${file.path}:${row.case_index ?? row.range.start.line}`,
+                label: member?.label ?? row.label ?? (row.id ? `Case ${row.id}` : "Unassigned case"), included: false,
+                result: member?.result ?? null,
+                location: { absolute: file.absolute, path: file.path, range: row.comment_range ?? row.range,
+                    caseIndex: row.case_index, sha256: file.sha256 },
+            });
+        }
+    }
+    const located = new Set(rows.map((row) => row.id));
+    for (const member of snapshot.excluded.values()) {
+        if (!located.has(member.id)) rows.push({ ...member, included: false });
+    }
+    return rows.filter((row) => filter === "all" ||
+        (filter === "outside" ? !row.included : row.included && row.result?.execution_source === filter));
+}
+
+function rebaseRange(range, changes) {
+    let { start, end } = range;
+    const compare = (left, right) => left.line - right.line || left.character - right.character;
+    for (const change of [...changes].sort((a, b) => compare(b.range.start, a.range.start))) {
+        const from = change.range.start;
+        const to = change.range.end;
+        if (compare(from, end) < 0 && compare(to, start) > 0) return;
+        const lines = change.text.split(/\r\n|\r|\n/);
+        const lastLine = from.line + lines.length - 1;
+        const lastColumn = (lines.length === 1 ? from.character : 0) + lines.at(-1).length;
+        const move = (position) => {
+            if (compare(position, to) < 0) return position;
+            return position.line === to.line
+                ? { line: lastLine, character: lastColumn + position.character - to.character }
+                : { line: position.line + lastLine - to.line, character: position.character };
+        };
+        start = move(start);
+        end = move(end);
+    }
+    return { start, end };
 }
 
 module.exports = {
     labels, fingerprint, filesystemPath, fileKey, workspaceModel, inside, bufferOverlays, detailIds, nextOutstanding, savedCase,
     resultFields, recentCaseHistory, recentHistoryLimit,
+    filterCases, rebaseRange,
 };
