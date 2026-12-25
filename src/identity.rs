@@ -22,6 +22,27 @@ pub struct CaseCandidate {
     pub id_range: Option<Range<usize>>,
 }
 
+impl CaseCandidate {
+    /// Opening-line instruction text without checkbox syntax or identity metadata.
+    pub fn label(&self, source: &str, items: &[ChecklistItem]) -> String {
+        let start = items[self.item_index].marker_range.end;
+        let end = start
+            + source[start..]
+                .find(['\r', '\n'])
+                .unwrap_or(source.len() - start);
+        let mut label = source[start..end].to_owned();
+        for range in self
+            .comment_ranges
+            .iter()
+            .rev()
+            .filter(|range| range.start >= start && range.end <= end)
+        {
+            label.replace_range(range.start - start..range.end - start, "");
+        }
+        label.trim().to_owned()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiagnosticKind {
     MalformedMetadata,

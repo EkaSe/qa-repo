@@ -1,6 +1,17 @@
 use std::{collections::HashSet, fmt};
 
 use crate::{Diagnostic, Identity, identity::valid_id, parse_document};
+use sha2::{Digest, Sha256};
+
+/// Fingerprint editor-visible text while preserving exact source bytes for edits.
+pub fn source_fingerprint(source: &str) -> String {
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
+    Sha256::digest(normalized)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
 
 /// A caller-supplied ID for an unassigned case in the current document.
 #[derive(Debug)]

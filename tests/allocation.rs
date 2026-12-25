@@ -45,6 +45,53 @@ fn counter(root: &Path) -> String {
 }
 
 #[test]
+fn selected_fix_preserves_other_placeholders_and_rejects_stale_source_without_allocating() {
+    let root = repository();
+    let source = "\u{feff}# Cases\r\n\r\n- [ ] Existing <!-- test id=7 -->\r\n- [ ] Selected <!-- test -->\r\n- [ ] Leave this draft\r\n";
+    let target = root.path().join("cases/selected.md");
+    let other = root.path().join("cases/other.md");
+    fs::write(&target, source).unwrap();
+    fs::write(&other, "- [ ] Another draft\n").unwrap();
+    let hash = qar::source_fingerprint(source);
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_qar"))
+            .args([
+                "fix",
+                "--repo-root",
+                root.path().to_str().unwrap(),
+                "--file",
+                "selected.md",
+                "--case-index",
+                "1",
+                "--expected-hash",
+                &hash,
+                "--format",
+                "json",
+            ])
+            .output()
+            .unwrap()
+    };
+    let output = run();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["result"]["assigned"], 1);
+    assert_eq!(
+        fs::read_to_string(&target).unwrap(),
+        source.replace("<!-- test -->", "<!-- test id=8 -->")
+    );
+    assert_eq!(fs::read_to_string(&other).unwrap(), "- [ ] Another draft\n");
+    assert_eq!(counter(root.path()), "8");
+    let stale = run();
+    assert!(!stale.status.success());
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("source_changed"));
+    assert_eq!(counter(root.path()), "8");
+}
+
+#[test]
 fn assigns_in_an_unborn_repository_preserving_bytes_steps_and_existing_ids() {
     let repo = repository();
     let root = repo.path();

@@ -1,4 +1,4 @@
-//! Metadata-only standalone execution. Markdown is read only when creating membership.
+//! Metadata-only standalone execution. Markdown is read when creating or adding membership.
 use crate::{
     Catalog, ExecutionSource, Identity, ResultStatus, RunError, RunState, ValidationMode,
     error::{Error, error},
@@ -29,6 +29,7 @@ const SCHEMA: &str = "
         case_id TEXT NOT NULL,
         label TEXT NOT NULL,
         original_path TEXT NOT NULL,
+        included INTEGER NOT NULL DEFAULT 1 CHECK (included IN (0, 1)),
         PRIMARY KEY (run_id, case_id)
     ) STRICT;
     CREATE TABLE results (
@@ -44,7 +45,7 @@ const SCHEMA: &str = "
         CHECK ((status = 'not_run') = (execution_source IS NULL))
     ) STRICT;
     PRAGMA application_id = 1363235377;
-    PRAGMA user_version = 1;
+    PRAGMA user_version = 2;
 ";
 const APPLICATION_ID: i32 = 1363235377; // QAR1
 
@@ -94,6 +95,7 @@ pub struct Case {
     pub label: String,
     pub original_path: String,
     pub result: Option<Result>,
+    pub included: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -173,16 +175,23 @@ fn decode_enum<T: serde::de::DeserializeOwned>(stored: String) -> rusqlite::Resu
 }
 
 fn regular_file(path: &Path) -> Outcome<bool> {
-    match fs::symlink_metadata(path) {
-        Ok(_) if crate::filesystem::inspect(path).is_ok_and(|metadata| metadata.is_file()) => {
-            Ok(true)
+    // SQLite journals can disappear between reads. Inspect existence and type once.
+    match crate::filesystem::inspect(path) {
+        Ok(metadata) if metadata.is_file() => Ok(true),
+        Err(crate::CatalogReadError {
+            kind: crate::CatalogReadErrorKind::Io(cause),
+            ..
+        }) => {
+            if cause.kind() == std::io::ErrorKind::NotFound {
+                Ok(false)
+            } else {
+                Err(io_error(cause))
+            }
         }
-        Ok(_) => Err(error(
+        _ => Err(error(
             "unsafe_path",
             format!("Expected a regular file at {}", path.display()),
         )),
-        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(cause) => Err(io_error(cause)),
     }
 }
 
@@ -251,7 +260,7 @@ fn open(root: &Path, create: bool) -> Outcome<Option<Connection>> {
             |r| Ok((r.get(0)?, r.get(1)?)))
     };
     let mut identity = identify(&connection).map_err(sql_error)?;
-    if create && identity != (APPLICATION_ID, 1) {
+    if create && identity == (0, 0) {
         let tx = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sql_error)?;
@@ -264,15 +273,28 @@ fn open(root: &Path, create: bool) -> Outcome<Option<Connection>> {
                 .map_err(sql_error)?;
             if empty {
                 tx.execute_batch(SCHEMA).map_err(sql_error)?;
-                identity = (APPLICATION_ID, 1);
+                identity = (APPLICATION_ID, 2);
             }
         }
         tx.commit().map_err(sql_error)?;
     }
-    if identity != (APPLICATION_ID, 1) {
+    if identity == (APPLICATION_ID, 1) {
+        let tx = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        if identify(&tx).map_err(sql_error)? == (APPLICATION_ID, 1) {
+            tx.execute_batch(
+                "ALTER TABLE members ADD COLUMN included INTEGER NOT NULL DEFAULT 1 CHECK (included IN (0, 1));
+                 PRAGMA user_version = 2;",
+            ).map_err(sql_error)?;
+        }
+        identity = identify(&tx).map_err(sql_error)?;
+        tx.commit().map_err(sql_error)?;
+    }
+    if identity != (APPLICATION_ID, 2) {
         return Err(error(
             "unsupported_run_database",
-            "Expected a qar run database with schema version 1",
+            "Expected a qar run database with schema version 2",
         ));
     }
     Ok(Some(connection))
@@ -282,6 +304,33 @@ pub fn create(root: &Path, name: Option<&str>) -> std::result::Result<RunSummary
     if name.is_some_and(|name| name.trim().is_empty() || name.chars().any(char::is_control)) {
         return Err(error("invalid_name", "Run name must be a nonempty single line").into());
     }
+    let members = catalog_members(root)?;
+    let id = Uuid::new_v4();
+    let mut connection = open(root, true)?.expect("creation always opens storage");
+    let tx = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(sql_error)?;
+    tx.execute(
+        "INSERT INTO runs (id, name, created_at) VALUES (?1, ?2, ?3)",
+        params![id.to_string(), name, now()],
+    )
+    .map_err(sql_error)?;
+    {
+        let mut insert = tx.prepare(
+            "INSERT INTO members (run_id, case_id, label, original_path) VALUES (?1, ?2, ?3, ?4)",
+        ).map_err(sql_error)?;
+        for (case_id, label, path) in members {
+            insert
+                .execute(params![id.to_string(), case_id, label, path])
+                .map_err(sql_error)?;
+        }
+    }
+    let summary = summary(&tx, id)?;
+    tx.commit().map_err(sql_error)?;
+    Ok(summary)
+}
+
+fn catalog_members(root: &Path) -> std::result::Result<Vec<(String, String, String)>, CreateError> {
     let config = crate::read_repository_config(root)
         .map_err(|cause| error(cause.code, cause.to_string()))?;
     let managed = config
@@ -314,42 +363,68 @@ pub fn create(root: &Path, name: Option<&str>) -> std::result::Result<RunSummary
             .ok_or_else(|| error("invalid_case_path", "Case paths must be UTF-8"))?
             .join("/");
         for candidate in document.parsed.cases {
+            let label = candidate.label(&document.source, &document.parsed.items);
             let Identity::Assigned(id) = candidate.identity else {
                 return Err(error("invalid_catalog", "A case has no unique assigned ID").into());
             };
-            let marker_end = document.parsed.items[candidate.item_index].marker_range.end;
-            let source = &document.source;
-            let line_end = marker_end
-                + source[marker_end..]
-                    .find(['\r', '\n'])
-                    .unwrap_or(source.len() - marker_end);
-            let mut label = source[marker_end..line_end].to_owned();
-            for range in candidate.comment_ranges.iter().rev() {
-                label.replace_range(range.start - marker_end..range.end - marker_end, "");
-            }
-            members.push((id, label.trim().to_owned(), original_path.clone()));
+            members.push((id, label, original_path.clone()));
         }
     }
 
-    let id = Uuid::new_v4();
-    let mut connection = open(root, true)?.expect("creation always opens storage");
-    let tx = connection
+    Ok(members)
+}
+
+pub fn set_included(
+    root: &Path,
+    id: Uuid,
+    case_id: &str,
+    included: bool,
+) -> std::result::Result<RunSummary, CreateError> {
+    let mut db = open(root, false)?.ok_or_else(|| unknown_run(id))?;
+    if run_state(&db, id)? != RunState::Open {
+        return Err(Error::from(RunError::Closed).into());
+    }
+    // Validate new members before taking the write lock. Existing excluded members
+    // can be restored even when their original Markdown is no longer available.
+    let exists: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM members WHERE run_id = ?1 AND case_id = ?2)",
+            params![id.to_string(), case_id],
+            |row| row.get(0),
+        )
+        .map_err(sql_error)?;
+    let candidate = if included && !exists {
+        Some(
+            catalog_members(root)?
+                .into_iter()
+                .find(|(candidate, _, _)| candidate == case_id)
+                .ok_or_else(|| error("unknown_case", "The case ID is not in the saved catalog"))?,
+        )
+    } else {
+        None
+    };
+    let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(sql_error)?;
-    tx.execute(
-        "INSERT INTO runs (id, name, created_at) VALUES (?1, ?2, ?3)",
-        params![id.to_string(), name, now()],
-    )
-    .map_err(sql_error)?;
-    {
-        let mut insert = tx
-            .prepare("INSERT INTO members VALUES (?1, ?2, ?3, ?4)")
-            .map_err(sql_error)?;
-        for (case_id, label, path) in members {
-            insert
-                .execute(params![id.to_string(), case_id, label, path])
-                .map_err(sql_error)?;
-        }
+    if run_state(&tx, id)? != RunState::Open {
+        return Err(Error::from(RunError::Closed).into());
+    }
+    if let Some((case_id, label, path)) = candidate {
+        tx.execute(
+            "INSERT INTO members (run_id, case_id, label, original_path) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(run_id, case_id) DO NOTHING",
+            params![id.to_string(), case_id, label, path],
+        )
+        .map_err(sql_error)?;
+    }
+    let changed = tx
+        .execute(
+            "UPDATE members SET included = ?3 WHERE run_id = ?1 AND case_id = ?2",
+            params![id.to_string(), case_id, included],
+        )
+        .map_err(sql_error)?;
+    if changed == 0 {
+        return Err(error("unknown_case", "The case is not in this run").into());
     }
     let summary = summary(&tx, id)?;
     tx.commit().map_err(sql_error)?;
@@ -360,7 +435,7 @@ const SUMMARIES: &str = "
     SELECT r.id, name, created_at, closed_at, count(m.case_id),
         count(CASE WHEN status = 'passed' THEN 1 END), count(CASE WHEN status = 'failed' THEN 1 END),
         count(CASE WHEN status = 'skipped' THEN 1 END), count(CASE WHEN status = 'blocked' THEN 1 END)
-    FROM runs r LEFT JOIN members m ON r.id = m.run_id
+    FROM runs r LEFT JOIN members m ON r.id = m.run_id AND m.included = 1
     LEFT JOIN results o ON m.run_id = o.run_id AND m.case_id = o.case_id
     WHERE (?1 IS NULL OR r.id = ?1)
       AND (?2 IS NULL OR (closed_at IS NOT NULL) = ?2)
@@ -475,7 +550,8 @@ pub fn editor_view(
             "SELECT count(*) FILTER (WHERE execution_source = 'manual'),
                     count(*) FILTER (WHERE execution_source = 'agent'),
                     count(*) FILTER (WHERE execution_source = 'automation')
-             FROM results WHERE run_id = ?1",
+             FROM results r JOIN members m ON r.run_id = m.run_id AND r.case_id = m.case_id
+             WHERE r.run_id = ?1 AND m.included = 1",
             [id.to_string()],
             |row| {
                 Ok(ExecutionCounts {
@@ -492,7 +568,7 @@ pub fn editor_view(
         WITH requested AS (SELECT value AS id FROM json_each(?2))
         SELECT m.case_id, label, original_path, status,
             CASE WHEN requested.id IS NOT NULL THEN details END, revision, execution_source,
-            CASE WHEN requested.id IS NOT NULL THEN attribution END
+            CASE WHEN requested.id IS NOT NULL THEN attribution END, m.included
         FROM members m LEFT JOIN results r ON m.run_id = r.run_id AND m.case_id = r.case_id
         LEFT JOIN requested ON requested.id = m.case_id
         WHERE m.run_id = ?1
@@ -507,7 +583,8 @@ pub fn editor_view(
             if attribution.is_some() {
                 serde_json::json!(read_result(row, 3)?)
             } else {
-                serde_json::json!({"status":row.get::<_, String>(3)?, "revision":revision.to_string()})
+                serde_json::json!({"status":row.get::<_, String>(3)?, "revision":revision.to_string(),
+                    "execution_source":row.get::<_, Option<String>>(6)?})
             }
         } else {
             Value::Null
@@ -515,6 +592,7 @@ pub fn editor_view(
         Ok(serde_json::json!({
             "id":row.get::<_, String>(0)?, "label":row.get::<_, String>(1)?,
             "original_path":row.get::<_, String>(2)?, "result":result,
+            "included":row.get::<_, bool>(8)?,
         }))
     }).map_err(sql_error)?;
     Ok((
@@ -532,7 +610,7 @@ fn read_cases(
     file: Option<&str>,
 ) -> Outcome<Vec<Case>> {
     let mut statement = db.prepare("
-        SELECT m.case_id, label, original_path, status, details, revision, execution_source, attribution
+        SELECT m.case_id, label, original_path, status, details, revision, execution_source, attribution, included
         FROM members m LEFT JOIN results r ON m.run_id = r.run_id AND m.case_id = r.case_id
         WHERE m.run_id = ?1 AND (?2 IS NULL OR m.case_id = ?2)
           AND (?3 IS NULL OR coalesce(status, 'not_run') = ?3)
@@ -557,6 +635,7 @@ fn read_cases(
                     } else {
                         None
                     },
+                    included: row.get(8)?,
                 })
             },
         )
@@ -648,6 +727,17 @@ pub fn close(root: &Path, id: Uuid) -> Outcome<RunSummary> {
         run_state(&tx, id)?;
         return Err(RunError::Closed.into());
     }
+    tx.execute(
+        "DELETE FROM results WHERE run_id = ?1 AND case_id IN
+        (SELECT case_id FROM members WHERE run_id = ?1 AND included = 0)",
+        [id.to_string()],
+    )
+    .map_err(sql_error)?;
+    tx.execute(
+        "DELETE FROM members WHERE run_id = ?1 AND included = 0",
+        [id.to_string()],
+    )
+    .map_err(sql_error)?;
     let summary = summary(&tx, id)?;
     tx.commit().map_err(sql_error)?;
     Ok(summary)
@@ -761,7 +851,7 @@ fn writable_result(
 ) -> Outcome<Option<Result>> {
     let member = db
         .query_row(
-            "SELECT EXISTS (SELECT 1 FROM members WHERE run_id = ?1 AND case_id = ?2)",
+            "SELECT EXISTS (SELECT 1 FROM members WHERE run_id = ?1 AND case_id = ?2 AND included = 1)",
             params![run_id, case_id],
             |row| row.get(0),
         )

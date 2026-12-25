@@ -15,6 +15,8 @@ Every saved result has `attribution: {writer: {name, email, kind}, updated_at, s
 ```text
 qar run create [--name NAME]
 qar run list [--state open|closed]
+qar run include RUN ID
+qar run exclude RUN ID
 qar run cases RUN [--id ID] [--status STATUS] [--file MANAGED_RELATIVE_PATH]
 qar run view RUN --format json
 qar result record RUN ID --status STATUS --execution-source SOURCE [--details-file PATH]
@@ -31,7 +33,9 @@ All commands accept `--repo-root PATH` and `--format human|json` after positiona
 
 List returns newest first. Case filters combine by intersection and select existing membership. `--file` matches the exact original path with slash separators. It does not follow a moved file. A query with no matches returns an empty list. `not_run` includes absent and reset results. An absent result is JSON `null`; a reset result retains its record and revision. Case queries use metadata only. Read current checklist instructions in the working files by ID.
 
-`run view` reads a JSON array of case IDs from stdin. It returns progress and every member's compact status and revision, with full result details and attribution only for the requested IDs. The response also includes `execution_sources`, whose `manual`, `automation`, and `agent` counts cover the latest outcomes across the whole run. The summary, rows and counts come from one read transaction. Use an empty array for compact results only.
+`run view` reads a JSON array of case IDs from stdin. It returns progress and every member's compact status, revision and execution source, with full result details and attribution only for the requested IDs. The response also includes `execution_sources`, whose `manual`, `automation`, and `agent` counts cover the latest outcomes across the whole run. The summary, rows and counts come from one read transaction. Use an empty array for compact results only.
+
+`run include` and `run exclude` explicitly change membership in an open run and return its updated summary. Repeating the same inclusion choice is safe. Adding a new ID requires complete publish validation of the saved catalog. Restoring an excluded member requires no source files and preserves its original metadata and result. Exclusion retains results while open but rejects further result writes, including JUnit imports. `run cases` and `run view` include retained excluded members with `included: false`; ordinary members have `included: true`. Progress and source counts cover included cases only. Closing permanently deletes excluded members and their results. Membership changes need no writer identity.
 
 Outcomes use `passed`, `failed`, `skipped`, or `blocked` and require `manual`, `agent`, or `automation` as execution source. First write requires absence. Explicit overwrite replaces the full outcome and details. `set-status` changes the outcome and execution source of an existing result and leaves its details intact, including non-object details. Comment updates preserve status, execution source, and other JSON object fields. A comment update on non-object details returns `opaque_details`. Reset keeps details, clears execution source, and advances the revision. Every successful write updates attribution from the configured identity. Closing freezes the run and its timestamp. A repeated close fails. Creation, reads, and close do not require identity.
 
@@ -67,11 +71,15 @@ Read the archive with any JSON tool, independently of qar or Git history. Store 
 
 The version 1 response on stdout contains `command: "catalog index"` and `result` with the discovered `repository_root`, `managed_directory`, `absence_reliable`, and `files`. Each file contains a managed-relative `path`, a `sha256` of its UTF-8 text with the initial BOM removed and line endings normalized to LF, and arrays of `cases` and `diagnostics`. A case has a decimal string or null `id`, an `identity` of `assigned`, `missing`, `invalid`, or `duplicate`, and the checkbox marker `range`. Diagnostic entries carry `code`, `message`, and `range`. Positions use zero-based lines and UTF-16 character offsets.
 
+Cases also carry the opening-line `label`, zero-based `case_index`, and nullable `comment_range` for the first identity comment. Editor actions prefer the comment range. The marker range and parser's checklist semantics retain their existing meaning.
+
 Semantic diagnostics accompany a successful index. A malformed, misplaced, or repeated identity comment makes `absence_reliable` false because it can hide an ID. Acquisition and usage failures return a versioned `error` object on stderr with exit 2 and no partial index.
 
 ## ID allocation
 
-`qar fix [--repo-root PATH] [--offline] [--format human|json]`
+`qar fix [--repo-root PATH] [--offline] [--format human|json] [--file PATH --case-index INDEX --expected-hash SHA256]`
+
+Supply all three selection flags to assign only one missing ID. The file is managed-relative, the zero-based case index and normalized source hash come from `catalog index`. A stale hash or already assigned target fails before consuming IDs. Other placeholders remain unassigned. Complete-catalog syntax and uniqueness checks, the shared counter lock and exact-byte write guards still apply.
 
 Allocation requires an initialized Git checkout. It processes the entire managed directory and preserves existing IDs. Invalid or duplicate metadata prevents allocation. The default is offline; for a repository with legacy `allocation_mode = "online"`, explicitly pass `--offline` or change the setting.
 

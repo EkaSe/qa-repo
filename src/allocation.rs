@@ -160,6 +160,7 @@ pub struct FixSession {
     mode: AllocationMode,
     catalog: Catalog,
     count: u32,
+    selected: Option<(PathBuf, usize)>,
     _lock: storage_fs::LockGuard,
 }
 
@@ -211,6 +212,7 @@ impl FixSession {
             mode: config.allocation_mode(),
             catalog,
             count: count as u32,
+            selected: None,
             _lock: held,
         };
         session.check_sources()?;
@@ -223,6 +225,45 @@ impl FixSession {
 
     pub fn mode(&self) -> AllocationMode {
         self.mode
+    }
+
+    /// Narrow allocation while retaining complete-catalog identity checks.
+    pub fn select_case(
+        mut self,
+        file: &Path,
+        case_index: usize,
+        expected_hash: &str,
+    ) -> Result<Self, Error> {
+        let document = self
+            .catalog
+            .documents
+            .iter()
+            .find(|document| document.path == file)
+            .ok_or_else(|| {
+                error(
+                    "invalid_selection",
+                    "Select an existing managed Markdown file",
+                )
+            })?;
+        if crate::source_fingerprint(&document.source) != expected_hash {
+            return Err(changed());
+        }
+        let candidate = document
+            .parsed
+            .cases
+            .get(case_index)
+            .ok_or_else(|| error("invalid_selection", "The selected case no longer exists"))?;
+        if candidate.identity != Identity::Unassigned {
+            return Err(error(
+                "already_assigned",
+                "The selected case already has an ID",
+            ));
+        }
+        self.selected = Some((document.path.clone(), case_index));
+        self.count = 1;
+        let provisional = Allocation::above(&self.floor(), 1)?;
+        self.edited_catalog(&provisional)?;
+        Ok(self)
     }
     pub fn count(&self) -> u32 {
         self.count
@@ -327,7 +368,12 @@ impl FixSession {
         for doc in &self.catalog.documents {
             let mut values = Vec::new();
             for (index, case) in doc.parsed.cases.iter().enumerate() {
-                if case.identity == Identity::Unassigned {
+                if case.identity == Identity::Unassigned
+                    && self
+                        .selected
+                        .as_ref()
+                        .is_none_or(|(path, selected)| path == &doc.path && *selected == index)
+                {
                     values.push((index, next.clone()));
                     next = increment(&next);
                 }
@@ -353,7 +399,11 @@ impl FixSession {
             ));
         }
         let mut edited = crate::catalog::parse_catalog(sources);
-        edited.validate(ValidationMode::Publish);
+        edited.validate(if self.selected.is_some() {
+            ValidationMode::Draft
+        } else {
+            ValidationMode::Publish
+        });
         if !edited.diagnostics.is_empty() {
             return Err(error(
                 "edit_failed",

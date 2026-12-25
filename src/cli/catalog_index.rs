@@ -1,7 +1,6 @@
 use qar::{CatalogDiagnosticKind, DiagnosticKind, Identity, ValidationMode};
 use serde::Serialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ffi::OsString,
@@ -68,15 +67,6 @@ impl<'a> Lines<'a> {
             end: self.position(range.end),
         }
     }
-}
-
-fn fingerprint(source: &str) -> String {
-    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-    let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
-    Sha256::digest(normalized)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 pub fn run(args: &[OsString]) -> ExitCode {
@@ -199,7 +189,7 @@ fn index(args: &[OsString]) -> Result<Value, (&'static str, String)> {
     }
     let files: Vec<_> = catalog.documents.iter().map(|document| {
         let lines = Lines::new(&document.source);
-        let cases: Vec<_> = document.parsed.cases.iter().map(|case| {
+        let cases: Vec<_> = document.parsed.cases.iter().enumerate().map(|(case_index, case)| {
             let id = case.id_range.as_ref().map(|range| &document.source[range.clone()]);
             let identity = match &case.identity {
                 _ if id.is_some_and(|id| duplicates.contains(id)) => "duplicate",
@@ -210,13 +200,16 @@ fn index(args: &[OsString]) -> Result<Value, (&'static str, String)> {
             json!({
                 "id": id, "identity": identity,
                 "range": lines.range(document.parsed.items[case.item_index].marker_range.clone()),
+                "case_index": case_index,
+                "comment_range": case.comment_ranges.first().map(|range| lines.range(range.clone())),
+                "label": case.label(&document.source, &document.parsed.items),
             })
         }).collect();
 
         let diagnostics: Vec<_> = by_path.get(&document.path).into_iter().flatten().map(|(diagnostic, message)| {
             json!({"code":message["code"],"message":message["message"],"range":lines.range(diagnostic.source_range.clone())})
         }).collect();
-        json!({"path":crate::display_path(&document.path),"sha256":fingerprint(&document.source),
+        json!({"path":crate::display_path(&document.path),"sha256":qar::source_fingerprint(&document.source),
                "cases":cases,"diagnostics":diagnostics})
     }).collect();
     let absence_reliable = !catalog.diagnostics.iter().any(|d| {

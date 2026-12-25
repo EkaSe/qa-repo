@@ -11,6 +11,8 @@ mod junit;
 const HELP: &str = "Standalone execution:
   qar run create [--name NAME]
   qar run list [--state open|closed]
+  qar run include RUN ID
+  qar run exclude RUN ID
   qar run cases RUN [--id ID] [--status STATUS] [--file MANAGED_RELATIVE_PATH]
   qar run view RUN                     Read JSON array of case IDs for details from stdin
   qar result record RUN ID --status STATUS --execution-source SOURCE [--details-file PATH]
@@ -56,7 +58,7 @@ pub fn run(args: &[OsString]) -> ExitCode {
         Err(CreateError::InvalidCatalog(catalog)) => {
             let report = crate::catalog_report(&catalog);
             if json_output {
-                json!({"schema_version":1,"command":command,"error":{"code":"invalid_catalog","message":"Correct the catalog diagnostics before creating a run","diagnostics":report["diagnostics"]}}).to_string()
+                json!({"schema_version":1,"command":command,"error":{"code":"invalid_catalog","message":"Correct the catalog diagnostics before creating a run or adding cases","diagnostics":report["diagnostics"]}}).to_string()
             } else {
                 crate::human_report(&report)
             }
@@ -260,6 +262,12 @@ fn execute(args: &[OsString]) -> Result<(Value, String), CreateError> {
             let run = execution::create(&root, name)?;
             Ok((json!(run), one_line(&run)))
         }
+        ["run", action @ ("include" | "exclude"), run, selected_id] => {
+            let selected_id = case_id(selected_id)?;
+            options.finish()?;
+            let run = execution::set_included(&root, id(run)?, selected_id, *action == "include")?;
+            Ok((json!(run), one_line(&run)))
+        }
         ["run", "close", run] => {
             options.finish()?;
             let run = execution::close(&root, id(run)?)?;
@@ -308,8 +316,12 @@ fn execute(args: &[OsString]) -> Result<(Value, String), CreateError> {
                     |r| format!("{} (revision {})", r.status.as_str(), r.revision),
                 );
                 human.push_str(&format!(
-                    "\n{}  {}  {}  {}",
-                    case.id, result, case.original_path, case.label
+                    "\n{}  {}  {}  {}{}",
+                    case.id,
+                    result,
+                    case.original_path,
+                    case.label,
+                    if case.included { "" } else { " [excluded]" }
                 ));
             }
             Ok((json!({"run":run,"cases":cases}), human))

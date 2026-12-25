@@ -11,7 +11,7 @@
 - Inspect the repository and Git status; preserve existing user work.
 - Read README.md and relevant docs. `docs/product.md` owns behavior, `docs/architecture.md` technical choices, and `docs/roadmap.md` implementation/approval status and open decisions. Proposals are not approvals.
 - Direct user instructions and subsequent explicit approvals take precedence over earlier restrictions. Update the appropriate document when decisions change.
-- SQLite run creation validates the complete saved working catalog and captures fixed membership. Preserve source bytes, stored runs, revisions, and allocation high-water marks. Pending legacy hashes are allocation-only migration inputs. Results do not prove which wording was executed.
+- SQLite run creation validates the complete saved working catalog and captures initial membership. Open runs support explicit inclusion/exclusion. Retain excluded results until re-inclusion or permanently discard them on closure. Preserve source bytes, included results, revisions, and allocation high-water marks. Pending legacy hashes are allocation-only migration inputs. Results do not prove which wording was executed.
 - Source editing, tested-version tracking, and upstream merging require separate bounded approval.
 
 ## Implementation discipline

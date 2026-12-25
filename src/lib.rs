@@ -31,7 +31,7 @@ pub mod execution;
 mod identity;
 pub mod local_identity;
 mod result_policy;
-pub use editing::{AssignId, EditError, assign_ids};
+pub use editing::{AssignId, EditError, assign_ids, source_fingerprint};
 pub use identity::{
     CaseCandidate, Diagnostic, DiagnosticKind, Identity, ParsedDocument, parse_document,
 };

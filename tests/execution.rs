@@ -76,6 +76,179 @@ fn rejected(output: &Output, code: i32, expected: &str) -> Value {
 }
 
 #[test]
+fn membership_changes_preserve_results_until_closure_and_export_only_included_cases() {
+    let lab = Checkout::new();
+    lab.source("- [ ] First <!-- test id=1 -->\n- [ ] Second <!-- test id=2 -->\n");
+    let run = lab.create();
+    lab.run(&[
+        "result",
+        "record",
+        &run,
+        "1",
+        "--status",
+        "passed",
+        "--execution-source",
+        "agent",
+    ]);
+    lab.run(&[
+        "result",
+        "comment",
+        &run,
+        "1",
+        "--expected-revision",
+        "1",
+        "--comment",
+        "Keep evidence",
+    ]);
+    let original = lab.run(&["run", "cases", &run, "--id", "1"])["cases"][0]["result"].clone();
+    let excluded = lab.run(&["run", "exclude", &run, "1"]);
+    assert_eq!(excluded["case_count"], 1);
+    assert_eq!(excluded["completed"], 0);
+    let saved = lab.run(&["run", "cases", &run, "--id", "1"]);
+    assert_eq!(saved["cases"][0]["included"], false);
+    assert_eq!(saved["cases"][0]["result"], original);
+    rejected(
+        &lab.command(&[
+            "result",
+            "set-status",
+            &run,
+            "1",
+            "--expected-revision",
+            "2",
+            "--status",
+            "failed",
+            "--execution-source",
+            "manual",
+        ])
+        .output()
+        .unwrap(),
+        2,
+        "unknown_case",
+    );
+    // Re-inclusion is source-independent and preserves the exact result revision.
+    lab.source("");
+    lab.run(&["run", "include", &run, "1"]);
+    assert_eq!(
+        lab.run(&["run", "cases", &run, "--id", "1"])["cases"][0]["result"],
+        original
+    );
+    lab.run(&["run", "exclude", &run, "1"]);
+    let closed = lab.run(&["run", "close", &run]);
+    assert_eq!(closed["case_count"], 1);
+    assert!(
+        lab.run(&["run", "cases", &run, "--id", "1"])["cases"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let archive = lab.root().join("closed.json");
+    lab.run(&["run", "export", &run, "--out", archive.to_str().unwrap()]);
+    let exported: Value = serde_json::from_slice(&fs::read(archive).unwrap()).unwrap();
+    assert_eq!(exported["cases"].as_array().unwrap().len(), 1);
+    assert_eq!(exported["cases"][0]["id"], "2");
+    for action in ["include", "exclude"] {
+        rejected(
+            &lab.command(&["run", action, &run, "2"]).output().unwrap(),
+            2,
+            "run_closed",
+        );
+    }
+}
+
+#[test]
+fn including_a_new_case_validates_the_catalog_and_keeps_other_members_unchanged() {
+    let lab = Checkout::new();
+    lab.source("- [ ] First <!-- test id=1 -->\n");
+    let run = lab.create();
+    lab.source(
+        "- [ ] First edited <!-- test id=1 -->\n- [ ] New <!-- test id=2 -->\n- [ ] Draft\n",
+    );
+    rejected(
+        &lab.command(&["run", "include", &run, "2"])
+            .output()
+            .unwrap(),
+        1,
+        "invalid_catalog",
+    );
+    assert_eq!(
+        lab.run(&["run", "cases", &run])["cases"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    lab.source("- [ ] First edited <!-- test id=1 -->\n- [ ] New <!-- test id=2 -->\n");
+    assert_eq!(lab.run(&["run", "include", &run, "2"])["case_count"], 2);
+    assert_eq!(lab.run(&["run", "include", &run, "2"])["case_count"], 2);
+    let cases = lab.run(&["run", "cases", &run]);
+    assert_eq!(cases["cases"][0]["label"], "First");
+    assert_eq!(cases["cases"][1]["label"], "New");
+}
+
+#[test]
+fn schema_one_migrates_existing_members_and_preserves_saved_results() {
+    let lab = Checkout::new();
+    lab.source("- [ ] First <!-- test id=1 -->\n");
+    let run = lab.create();
+    lab.run(&[
+        "result",
+        "record",
+        &run,
+        "1",
+        "--status",
+        "passed",
+        "--execution-source",
+        "manual",
+    ]);
+    let before = lab.run(&["run", "cases", &run]);
+    let db = rusqlite::Connection::open(lab.root().join(".qar/runs.db")).unwrap();
+    db.execute_batch("ALTER TABLE members DROP COLUMN included; PRAGMA user_version = 1;")
+        .unwrap();
+    drop(db);
+    assert_eq!(lab.run(&["run", "cases", &run]), before);
+    let db = rusqlite::Connection::open(lab.root().join(".qar/runs.db")).unwrap();
+    assert_eq!(
+        db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+}
+
+#[test]
+fn exclusion_serializes_with_external_result_writes() {
+    let lab = Checkout::new();
+    lab.source("- [ ] First <!-- test id=1 -->\n");
+    let run = lab.create();
+    let exclusion = lab.command(&["run", "exclude", &run, "1"]).spawn().unwrap();
+    let writer = lab
+        .command(&[
+            "result",
+            "record",
+            &run,
+            "1",
+            "--status",
+            "passed",
+            "--execution-source",
+            "agent",
+        ])
+        .spawn()
+        .unwrap();
+    success(&exclusion.wait_with_output().unwrap());
+    let written = writer.wait_with_output().unwrap();
+    if !written.status.success() {
+        rejected(&written, 2, "unknown_case");
+    }
+    let row = lab.run(&["run", "cases", &run, "--id", "1"])["cases"][0].clone();
+    assert_eq!(row["included"], false);
+    assert_eq!(!row["result"].is_null(), written.status.success());
+    lab.run(&["run", "include", &run, "1"]);
+    assert_eq!(
+        lab.run(&["run", "cases", &run, "--id", "1"])["cases"][0]["result"],
+        row["result"]
+    );
+}
+
+#[test]
 fn editor_counts_current_execution_sources_across_unrequested_cases() {
     let lab = Checkout::new();
     lab.source("- [ ] First <!-- test id=1 -->\n- [ ] Second <!-- test id=2 -->\n- [ ] Third <!-- test id=3 -->\n");
@@ -108,7 +281,7 @@ fn editor_counts_current_execution_sources_across_unrequested_cases() {
     );
     assert_eq!(
         before["cases"][2]["result"],
-        json!({"status":"passed","revision":"1"})
+        json!({"status":"passed","revision":"1","execution_source":"automation"})
     );
     lab.run(&[
         "result",
@@ -120,6 +293,14 @@ fn editor_counts_current_execution_sources_across_unrequested_cases() {
         "--comment",
         "Human edit",
     ]);
+    assert_eq!(view()["execution_sources"], before["execution_sources"]);
+    lab.run(&["run", "exclude", &run, "2"]);
+    assert_eq!(
+        view()["execution_sources"],
+        json!({"manual":1,"agent":0,"automation":1})
+    );
+    assert_eq!(view()["run"]["case_count"], 2);
+    lab.run(&["run", "include", &run, "2"]);
     assert_eq!(view()["execution_sources"], before["execution_sources"]);
     lab.run(&["result", "reset", &run, "3", "--expected-revision", "1"]);
     assert_eq!(
@@ -315,8 +496,8 @@ fn catalog_validation_leaves_no_database_and_membership_uses_saved_files() {
     assert_eq!(
         first["cases"],
         json!([
-            {"id":"4","label":"Sign in 🧪","original_path":"auth/sign-in.md","result":null},
-            {"id":"5","label":"","original_path":"auth/sign-in.md","result":null}
+            {"id":"4","label":"Sign in 🧪","original_path":"auth/sign-in.md","result":null,"included":true},
+            {"id":"5","label":"","original_path":"auth/sign-in.md","result":null,"included":true}
         ])
     );
     assert_eq!(

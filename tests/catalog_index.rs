@@ -51,8 +51,11 @@ fn editor_index_uses_saved_files_and_locates_duplicate_ids_across_unopened_files
     assert_eq!(
         files[0]["cases"],
         json!([
-            {"id":"10","identity":"duplicate","range":{"start":{"line":2,"character":2},"end":{"line":2,"character":5}}},
-            {"id":null,"identity":"missing","range":{"start":{"line":4,"character":2},"end":{"line":4,"character":5}}}
+            {"id":"10","identity":"duplicate","label":"Café 🧪","case_index":0,
+             "comment_range":{"start":{"line":2,"character":14},"end":{"line":2,"character":33}},
+             "range":{"start":{"line":2,"character":2},"end":{"line":2,"character":5}}},
+            {"id":null,"identity":"missing","label":"Missing","case_index":1,"comment_range":null,
+             "range":{"start":{"line":4,"character":2},"end":{"line":4,"character":5}}}
         ])
     );
     assert_eq!(files[0]["diagnostics"][0]["code"], "missing_id");
