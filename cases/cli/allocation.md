@@ -10,7 +10,7 @@ Use a fresh [lab checkout](../setup.md) per check. `fix` writes working files an
   - [ ] Save both hashes. Run fix again and expect `assigned: 0`, no changed files or allocation, and the same hashes.
 
 - [ ] Honor the legacy online setting until offline is explicitly selected. <!-- test id=49 -->
-  - [ ] In the initialized draft fixture add `allocation_mode = "online"` before `[local]`. `q fix` exits 2 and suggests `--offline` without changing source. `q fix --offline` assigns the two missing IDs.
+  - [ ] In the initialized draft fixture add `allocation_mode = "online"` at the root of `qar.toml`. `q fix` exits 2 and suggests `--offline` without changing source. `q fix --offline` assigns the two missing IDs.
 
 - [ ] Refuse duplicate IDs before editing or consuming numbers. <!-- test id=50 -->
   - [ ] Make both assigned cases in `a.md` use ID 1 and leave case 3 unassigned. Run `q fix`. Expect exit 2 with source locations and identical file hashes.

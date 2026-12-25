@@ -13,3 +13,5 @@ Desktop.ini
 .DS_Store
 /.qar/runs.db
 /.qar/runs.db-*
+
+.local/

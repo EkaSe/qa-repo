@@ -13,3 +13,7 @@ Use the [disposable lab](../setup.md) and a fresh run for each check.
 
 - [ ] Reject an unknown case or malformed details without saving a result. <!-- test id=80 -->
   - [ ] Record a result on an unknown ID, then try writing to an existing case with an invalid JSON file. Inspect the run and confirm no result was written.
+
+- [ ] Change an outcome while preserving non-object details. <!-- test id=120 -->
+  - [ ] Save `["trace.log",42]` as `$lab/details.json` and record case 1 Passed with that file. Try `q result comment "$run" 1 --expected-revision 1 --comment Reviewed --format json`. Expect `opaque_details` on stderr and the complete original record at revision `"1"`.
+  - [ ] Run `q result set-status "$run" 1 --expected-revision 1 --status failed --execution-source manual --format json`. Expect Failed at revision `"2"`, with the same JSON array and the supplied execution source.

@@ -1,4 +1,4 @@
-# Inspect saved source and diagnostic ranges
+# Inspect source and diagnostic ranges
 
 Use the [lab checkout](../setup.md). Diagnostic ranges are byte offsets in the exact input file. Decode each range as UTF-8, excluding the end offset.
 
@@ -21,7 +21,7 @@ Introduction 🦀
   - [ ] Expect `[ ]` for Login and the placeholder comment for Logout. No missing-ID diagnostic belongs to the nested step.
 
 - [ ] Return valid UTF-8 byte ranges around multibyte text <!-- test id=36 -->
-  - [ ] Commit a variant using `* [ ] Open café` and `+ [ ] Close 日本語 ✅` with the corresponding assigned comments. Preserve the Unicode introduction and remove both IDs. Run `q validate --mode publish --format json`.
+  - [ ] Use a variant with `* [ ] Open café` and `+ [ ] Close 日本語 ✅` and no identity comments. Preserve the Unicode introduction. Run `q validate --mode publish --format json`.
   - [ ] Decode both diagnostic ranges against the original UTF-8 file. Both slices equal the checkbox marker, and their starting byte offsets include the multibyte text ahead of them.
 
 - [ ] Preserve the structure and exact committed CRLF bytes <!-- test id=37 -->

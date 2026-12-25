@@ -6,7 +6,6 @@ Use a regular terminal on Windows or Linux with Git. Keep the candidate and trus
 
 From the real qar checkout, run `qar run create --name "qar release"` with the trusted executable and keep its UUID. Record outcomes against the tracking case ID. Candidate IDs such as 1, 2 and 3 refer to the disposable checkout. Include expected and actual behavior, candidate commands, and evidence references in result details. In PowerShell, use `& 'full path to executable'` to invoke a path containing spaces.
 
-
 ## Create an isolated candidate checkout
 
 Set `$bin` to the unpacked candidate executable. The helper `q` invokes that exact path. Use the same variable values in a second lab terminal when needed. Run each block in a fresh shell with no inherited Git checkout overrides.
@@ -64,9 +63,7 @@ Use the **demo account** in the local test environment.
   - [ ] Submit and check the account name.
 - [x] Assess the banner <!-- test id=2 -->
 
-Literal <em>HTML</em>, [relative instructions](notes/help.md), and ![sample badge](https://example.invalid/badge.png).
-
-Cleanup: return to the sign-in screen.
+After testing, return to the sign-in screen.
 ```
 
 Save as `cases/notes/b café.md`.
@@ -93,9 +90,27 @@ Keep the commit hash as `$base` when a case calls for an older revision. The bas
 
 From the disposable checkout, use `q run create --name Smoke --format json`. Save `result.id` as `$run`. To inspect the saved cases and results, run `q run cases "$run" --format json`. Use a new run for scenarios that need an untouched case.
 
-For alternate writers, set `QAR_CONFIG_FILE` in a second terminal to an absolute path under the lab before calling `q config identity`. Use an absent path when checking missing identity. In PowerShell, inspect `$LASTEXITCODE` immediately after a native command. In Linux, inspect `$?`.
+For alternate writers, set `QAR_CONFIG_FILE` in a second terminal to an absolute path under the lab before calling `q config identity`. For example, use `$lab/agent.toml` and run `q config identity --name "QA Agent" --email "agent@example.invalid" --kind agent`. Use an absent path when checking missing identity. In PowerShell, inspect `$LASTEXITCODE` immediately after a native command. In Linux, inspect `$?`.
 
+## Open the lab in VS Code
+
+From the lab terminal with the human identity, use separate VS Code data and extension directories. For release verification, set `$vsix` to the absolute path of the [packaged candidate](../docs/development.md#install-the-vs-code-extension).
+
+```text
+code --user-data-dir "$lab/vscode" --extensions-dir "$lab/vscode-extensions" --install-extension "$vsix"
+code "$repo" --user-data-dir "$lab/vscode" --extensions-dir "$lab/vscode-extensions"
+```
+
+Leave `qar.executablePath` empty to exercise the bundled executable. For a development checkout, follow the [extension host setup](../docs/development.md#vs-code-preview). Set `$extension` to the absolute path of its `extensions/qar` directory and launch the isolated host.
+
+```text
+code "$repo" --extensionDevelopmentPath "$extension" --user-data-dir "$lab/vscode" --extensions-dir "$lab/vscode-extensions"
+```
+
+In the development host set `qar.executablePath` to the absolute candidate path used by `q`. In either window, trust the disposable folder and turn Auto Save off. For mixed execution, keep the editor on the human profile and use the alternate CLI writer in a second terminal. Record the VS Code version with the candidate build.
+
+For native Testing checks, use the [Testing settings](../docs/development.md#testing-settings) in the isolated lab profile. Keep CodeLens enabled for the case-row checks.
 
 ## Cleanup
 
-Preserve synthetic evidence needed for the tracking run before deleting the one lab directory you created. If a case uses a linked worktree, remove it from the candidate checkout with `git worktree remove` after restoring its clean state, or discard the entire lab after finishing. Keep the trusted run and its identity outside this cleanup.
+Close the lab VS Code window before deleting its profile and checkout. Preserve synthetic evidence needed for the tracking run before deleting the one lab directory you created. If a case uses a linked worktree, remove it from the candidate checkout with `git worktree remove` after restoring its clean state, or discard the entire lab after finishing. Keep the trusted run and its identity outside this cleanup.

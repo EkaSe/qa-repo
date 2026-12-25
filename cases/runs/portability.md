@@ -10,5 +10,5 @@ Use the [disposable lab](../setup.md) and store exports under the lab directory.
   - [ ] Create a file named `occupied.json` with recognizable text. Try to export the closed run there. Expect exit 2 with `destination_exists` and verify the original contents are intact.
 
 - [ ] Export the same closed run twice and compare the JSON bytes. <!-- test id=97 -->
-  - [ ] Record one outcome, reset another, and leave the third case untouched. Close the run and export it to two different JSON files.
+  - [ ] Record outcomes on cases 1 and 2. Reset case 2 with `q result reset "$run" 2 --expected-revision 1`. Leave case 3 untouched. Close the run and export it to two different JSON files.
   - [ ] Compare the files byte for byte. Verify that every case is present, including the reset result and the untouched case with a null result.
