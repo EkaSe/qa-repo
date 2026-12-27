@@ -3,7 +3,7 @@ use serde_json::json;
 use std::{collections::HashSet, ffi::OsString, path::PathBuf};
 
 const HELP: &str = "Usage: qar fix [--repo-root PATH] [--offline] [--format human|json]
-  [--file MANAGED_RELATIVE_PATH --case-index INDEX --expected-hash SHA256]
+  [--file MANAGED_RELATIVE_PATH --case-index INDEX --expected-hash SHA256 [--reassign-duplicate]]
 Assign missing IDs using the clone's offline counter.
 Use --offline to override allocation_mode = \"online\" in qar.toml.";
 
@@ -18,6 +18,7 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
     let mut file = None;
     let mut case_index = None;
     let mut expected_hash = None;
+    let mut reassign = false;
     let mut index = 1;
     while index < args.len() {
         let option = args[index].to_str().ok_or("Options must be UTF-8")?;
@@ -25,6 +26,10 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
             return Err("Repeated option".into());
         }
         index += 1;
+        if option == "--reassign-duplicate" {
+            reassign = true;
+            continue;
+        }
         if option == "--offline" {
             offline = true;
             continue;
@@ -51,12 +56,17 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
     if !matches!(format, "human" | "json") {
         return Err("Format must be human or json".into());
     }
-    let session = FixSession::open(&root).map_err(|e| e.to_string())?;
     let session = match (file, case_index, expected_hash) {
-        (None, None, None) => session,
-        (Some(file), Some(index), Some(hash)) => session
-            .select_case(&file, index, hash)
-            .map_err(|e| e.to_string())?,
+        (None, None, None) if !reassign => FixSession::open(&root).map_err(|e| e.to_string())?,
+        (Some(file), Some(index), Some(hash)) => {
+            if reassign {
+                FixSession::copied_case(&root, &file, index, hash).map_err(|e| e.to_string())?
+            } else {
+                FixSession::open(&root)
+                    .and_then(|session| session.select_case(&file, index, hash))
+                    .map_err(|e| e.to_string())?
+            }
+        }
         _ => {
             return Err(
                 "--file, --case-index and --expected-hash must be supplied together".into(),

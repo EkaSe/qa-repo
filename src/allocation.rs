@@ -106,11 +106,14 @@ pub(crate) fn catalog_floor(catalog: &Catalog) -> String {
     catalog
         .documents
         .iter()
-        .flat_map(|d| &d.parsed.cases)
-        .fold("0".to_owned(), |floor, case| match &case.identity {
-            Identity::Assigned(id) => maximum(&floor, id),
-            _ => floor,
+        .flat_map(|document| {
+            document.parsed.cases.iter().filter_map(|case| {
+                case.id_range
+                    .as_ref()
+                    .map(|range| &document.source[range.clone()])
+            })
         })
+        .fold("0".to_owned(), |floor, id| maximum(&floor, id))
 }
 
 fn io_error(cause: std::io::Error) -> Error {
@@ -161,11 +164,25 @@ pub struct FixSession {
     catalog: Catalog,
     count: u32,
     selected: Option<(PathBuf, usize)>,
+    replacing: bool,
     _lock: storage_fs::LockGuard,
 }
 
 impl FixSession {
     pub fn open(start: &Path) -> Result<Self, Error> {
+        Self::load(start, false)
+    }
+
+    pub fn copied_case(
+        start: &Path,
+        file: &Path,
+        case_index: usize,
+        expected_hash: &str,
+    ) -> Result<Self, Error> {
+        Self::load(start, true)?.select_case(file, case_index, expected_hash)
+    }
+
+    fn load(start: &Path, replacing: bool) -> Result<Self, Error> {
         let root =
             crate::git_worktree_root(start).map_err(|e| error("git_read_failed", e.to_string()))?;
         let root = storage_fs::checked_directory(&root)?;
@@ -186,7 +203,11 @@ impl FixSession {
         let managed = config.managed_directory().to_owned();
         let catalog = crate::read_catalog(&root, &managed)
             .map_err(|e| error("catalog_read_failed", e.to_string()))?;
-        if !catalog.diagnostics.is_empty() {
+        if catalog
+            .diagnostics
+            .iter()
+            .any(|issue| !replacing || !is_duplicate(&issue.kind))
+        {
             return Err(error(
                 "invalid_catalog",
                 "Catalog has blocking diagnostics; run qar validate before fix",
@@ -213,10 +234,11 @@ impl FixSession {
             catalog,
             count: count as u32,
             selected: None,
+            replacing,
             _lock: held,
         };
         session.check_sources()?;
-        if session.count > 0 {
+        if session.count > 0 && !replacing {
             let provisional = Allocation::above(&session.floor(), session.count)?;
             session.edited_catalog(&provisional)?;
         }
@@ -253,7 +275,28 @@ impl FixSession {
             .cases
             .get(case_index)
             .ok_or_else(|| error("invalid_selection", "The selected case no longer exists"))?;
-        if candidate.identity != Identity::Unassigned {
+        if self.replacing {
+            let id = candidate
+                .id_range
+                .as_ref()
+                .map(|range| &document.source[range.clone()])
+                .ok_or_else(|| error("not_duplicate", "Select an existing duplicated ID"))?;
+            let occurrences = self
+                .catalog
+                .documents
+                .iter()
+                .flat_map(|document| {
+                    document.parsed.cases.iter().filter(|case| {
+                        case.id_range
+                            .as_ref()
+                            .is_some_and(|range| &document.source[range.clone()] == id)
+                    })
+                })
+                .count();
+            if occurrences < 2 {
+                return Err(error("not_duplicate", "The selected case ID is unique"));
+            }
+        } else if candidate.identity != Identity::Unassigned {
             return Err(error(
                 "already_assigned",
                 "The selected case already has an ID",
@@ -366,6 +409,28 @@ impl FixSession {
         let mut next = allocation.first.clone();
         let mut sources = Vec::new();
         for doc in &self.catalog.documents {
+            if self.replacing {
+                let (selected_path, case_index) = self.selected.as_ref().ok_or_else(|| {
+                    error(
+                        "invalid_selection",
+                        "Select a copied case before allocation",
+                    )
+                })?;
+                let source = if selected_path == &doc.path {
+                    crate::editing::replace_id(&doc.source, *case_index, &next)
+                        .map_err(|cause| error("edit_failed", cause.to_string()))?
+                } else {
+                    doc.source.clone()
+                };
+                if selected_path == &doc.path {
+                    next = increment(&next);
+                }
+                sources.push(crate::catalog::SourceDocument {
+                    path: doc.path.clone(),
+                    source,
+                });
+                continue;
+            }
             let mut values = Vec::new();
             for (index, case) in doc.parsed.cases.iter().enumerate() {
                 if case.identity == Identity::Unassigned
@@ -404,7 +469,11 @@ impl FixSession {
         } else {
             ValidationMode::Publish
         });
-        if !edited.diagnostics.is_empty() {
+        if edited
+            .diagnostics
+            .iter()
+            .any(|issue| !self.replacing || !is_duplicate(&issue.kind))
+        {
             return Err(error(
                 "edit_failed",
                 "Edited catalog fails publish validation",
@@ -460,6 +529,14 @@ impl FixSession {
         report.assigned = self.count;
         Ok(report)
     }
+}
+
+fn is_duplicate(kind: &crate::CatalogDiagnosticKind) -> bool {
+    matches!(
+        kind,
+        crate::CatalogDiagnosticKind::DuplicateId { .. }
+            | crate::CatalogDiagnosticKind::Document(crate::DiagnosticKind::DuplicateId)
+    )
 }
 
 fn replace_source(path: &Path, expected: &[u8], bytes: &[u8]) -> Result<(), Error> {

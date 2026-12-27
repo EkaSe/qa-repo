@@ -45,6 +45,55 @@ fn counter(root: &Path) -> String {
 }
 
 #[test]
+fn copied_case_gets_one_fresh_id_without_changing_original_or_other_duplicates() {
+    let root = repository();
+    let source = "# Copies\r\n\r\n- [ ] Original <!-- test id=900 -->  \r\n- [x] Copy <!-- test\tid=900 -->\r\n- [ ] Draft\r\n";
+    let path = root.path().join("cases/copies.md");
+    let other = "- [ ] Other <!-- test id=700 -->\n- [ ] Its copy <!-- test id=700 -->\n";
+    fs::write(&path, source).unwrap();
+    fs::write(root.path().join("cases/other.md"), other).unwrap();
+    let session = FixSession::copied_case(
+        root.path(),
+        Path::new("copies.md"),
+        1,
+        &qar::source_fingerprint(source),
+    )
+    .unwrap();
+    let allocation = session.allocate_offline().unwrap();
+    let report = session.apply(AllocationMode::Offline, allocation).unwrap();
+    assert_eq!(report.assigned, 1);
+    assert_eq!(counter(root.path()), "901");
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        source.replace("test\tid=900", "test\tid=901")
+    );
+    assert_eq!(
+        fs::read_to_string(root.path().join("cases/other.md")).unwrap(),
+        other
+    );
+    assert!(
+        FixSession::copied_case(
+            root.path(),
+            Path::new("copies.md"),
+            1,
+            &qar::source_fingerprint(source)
+        )
+        .is_err()
+    );
+    let current = fs::read_to_string(path).unwrap();
+    assert!(
+        FixSession::copied_case(
+            root.path(),
+            Path::new("copies.md"),
+            1,
+            &qar::source_fingerprint(&current)
+        )
+        .is_err()
+    );
+    assert_eq!(counter(root.path()), "901");
+}
+
+#[test]
 fn selected_fix_preserves_other_placeholders_and_rejects_stale_source_without_allocating() {
     let root = repository();
     let source = "\u{feff}# Cases\r\n\r\n- [ ] Existing <!-- test id=7 -->\r\n- [ ] Selected <!-- test -->\r\n- [ ] Leave this draft\r\n";

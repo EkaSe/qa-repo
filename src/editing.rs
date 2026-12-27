@@ -141,3 +141,44 @@ pub fn assign_ids(source: &str, assignments: &[AssignId<'_>]) -> Result<String, 
     }
     Ok(output)
 }
+
+/// Replace an existing numeric identity after the caller establishes duplication.
+pub(crate) fn replace_id(source: &str, case_index: usize, id: &str) -> Result<String, EditError> {
+    let parsed = parse_document(source);
+    if parsed
+        .diagnostics
+        .iter()
+        .any(|issue| issue.kind != crate::DiagnosticKind::DuplicateId)
+    {
+        return Err(EditError::SourceDiagnostics(parsed.diagnostics));
+    }
+    if !valid_id(id) {
+        return Err(EditError::InvalidId(id.to_owned()));
+    }
+    let case = parsed
+        .cases
+        .get(case_index)
+        .ok_or(EditError::UnknownCase(case_index))?;
+    let range = case
+        .id_range
+        .clone()
+        .ok_or(EditError::UnknownCase(case_index))?;
+    let mut output = source.to_owned();
+    output.replace_range(range, id);
+    let after = parse_document(&output);
+    if after.cases.len() != parsed.cases.len()
+        || after.items.len() != parsed.items.len()
+        || after.cases[case_index].identity != Identity::Assigned(id.to_owned())
+        || parsed
+            .items
+            .iter()
+            .zip(&after.items)
+            .any(|(before, after)| {
+                before.parent != after.parent
+                    || source[before.marker_range.clone()] != output[after.marker_range.clone()]
+            })
+    {
+        return Err(EditError::StructureChanged);
+    }
+    Ok(output)
+}
