@@ -34,7 +34,9 @@ The execution model separates the working catalog, mutable execution state, and 
 
 ### Creation and workspace matching
 
-Use the filesystem loader and complete publish validation on the working tree. Capture ID, opening-line label and original relative path from the same parsed input. Persist the run and its complete membership atomically. New runs carry no Git reference, source blobs, hashes, or byte ranges. Existing immutable Git reads remain useful for explicit revision validation.
+Use the filesystem loader and complete publish validation on the working tree. Capture ID, opening-line label and original relative path from the same parsed input. Persist the run and its complete membership atomically. Runs retain optional starting and bound commit hashes, but no source blobs, hashes of working text, or byte ranges. Existing immutable Git reads remain useful for explicit revision validation.
+
+Creation observes local HEAD outside the database transaction and initializes both commit fields when Git is available. An unborn repository or failed Git inspection leaves them unknown. `git status --porcelain=v1 -z` supplies advisory staged, unstaged and untracked change warnings. Explicit binding checks clean current HEAD outside a write transaction, then rechecks openness and the expected binding revision inside it. Closure can guard that revision. The extension rechecks Git observations after confirmation; this is advisory tracking, not an atomic Git/database snapshot or tested-wording provenance. Reads, results, export and unguarded closure remain independent of Git availability.
 
 The desktop extension keeps one active run per workspace folder and invokes qar directly. The catalog index covers unopened files and supplies UTF-16 marker/comment ranges, case indexes, labels and text fingerprints. For dirty documents, qar substitutes editor buffers for matching managed Markdown paths before parsing and checking duplicate IDs. Managed-file and configuration events schedule re-indexing. Database changes refresh compact run status and progress, with full annotations for visible checklist rows. A periodic database read backs up file events.
 
@@ -60,13 +62,13 @@ Use one Git-ignored SQLite database per checkout at `.qar/runs.db`. Linked workt
 
 | Record | Contents |
 | --- | --- |
-| Run | UUID, optional name, creation and closure timestamps |
+| Run | UUID, optional name, creation and closure timestamps, nullable starting/bound commits and binding revision |
 | Member | Run UUID and case ID as key, stored label, original path and inclusion flag |
 | Result | Reference to a member, status, JSON details, revision, execution source, writer snapshot with update time |
 
 Reuse the domain checks in `result_policy.rs`. Serialize closure and writes through short immediate transactions, check openness, membership and expected revision, and update one result row. Concurrent first writes yield one winner. A stale write or failed transaction leaves saved state intact. Keep Markdown reads and parsing outside this path.
 
-Schema version 2 adds an inclusion flag, migrating version 1 members as included without changing results or allocation state. Explicit membership changes use the same immediate transactions as result writes and closure. New members are extracted from a fully validated saved catalog before the transaction. Re-inclusion preserves the stored label, path and result and needs no source read. Excluded members remain queryable while open and are omitted from progress, execution-source counts and writable membership. Closure deletes their results and membership atomically, so closed history and exports contain included cases only.
+Schema version 2 adds an inclusion flag; version 3 adds nullable commit metadata and a zero-initialized binding revision. Migrations preserve membership, results and allocation state. Explicit membership changes use the same immediate transactions as result writes and closure. Adding a new member reads the complete saved catalog for target uniqueness and identity-hiding errors without requiring unrelated drafts to pass publish validation. Re-inclusion preserves the stored label, path and result and needs no source read. Excluded members remain queryable while open and are omitted from progress, execution-source counts and writable membership. Closure deletes their results and membership atomically, so closed history and exports contain included cases only.
 
 Parse JUnit XML before opening the write transaction. The importer uses the same membership and first-write checks in one transaction covering all explicitly mapped results. A dry run performs those checks against a consistent read snapshot.
 

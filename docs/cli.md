@@ -26,7 +26,9 @@ qar result set-status RUN ID --expected-revision REV --status STATUS --execution
 qar result comment RUN ID --expected-revision REV --comment TEXT
 qar result comment RUN ID --expected-revision REV --clear
 qar result reset RUN ID --expected-revision REV
-qar run close RUN
+qar run inspect-git RUN
+qar run bind-commit RUN --commit HASH --expected-binding-revision REV
+qar run close RUN [--expected-binding-revision REV]
 ```
 
 All commands accept `--repo-root PATH` and `--format human|json` after positionals. Run arguments are UUIDs, and case IDs are decimal strings. The CLI discovers the checkout from the current directory or the supplied path. Creation reads the saved working files from the configured managed directory (default `cases/`) and requires complete assigned-ID validation. It includes saved uncommitted changes. Each successful create captures the current IDs, opening-line labels and original paths in `.qar/runs.db`. It never assigns IDs or edits Markdown. Existing runs use their stored membership even when the working catalog changes or is unavailable.
@@ -35,7 +37,11 @@ List returns newest first. Case filters combine by intersection and select exist
 
 `run view` reads a JSON array of case IDs from stdin. It returns progress and every member's compact status, revision and execution source, with full result details and attribution only for the requested IDs. The response also includes `execution_sources`, whose `manual`, `automation`, and `agent` counts cover the latest outcomes across the whole run. The summary, rows and counts come from one read transaction. Use an empty array for compact results only.
 
-`run include` and `run exclude` explicitly change membership in an open run and return its updated summary. Repeating the same inclusion choice is safe. Adding a new ID requires complete publish validation of the saved catalog. Restoring an excluded member requires no source files and preserves its original metadata and result. Exclusion retains results while open but rejects further result writes, including JUnit imports. `run cases` and `run view` include retained excluded members with `included: false`; ordinary members have `included: true`. Progress and source counts cover included cases only. Closing permanently deletes excluded members and their results. Membership changes need no writer identity.
+`run include` and `run exclude` explicitly change membership in an open run and return its updated summary. Repeating the same inclusion choice is safe. Adding a new ID requires a unique saved target across the complete managed catalog. Unrelated placeholders and duplicate IDs are allowed; acquisition errors and metadata that could hide an ID reject inclusion. Restoring an excluded member requires no source files and preserves its original metadata and result. Exclusion retains results while open but rejects further result writes, including JUnit imports. `run cases` and `run view` include retained excluded members with `included: false`; ordinary members have `included: true`. Progress and source counts cover included cases only. Closing permanently deletes excluded members and their results. Membership changes need no writer identity.
+
+Run summaries contain nullable `starting_commit` and `bound_commit`, plus decimal-string `binding_revision` starting at `"0"`. Creation initializes both hashes to the observed local HEAD when available, including with a dirty checkout. Legacy runs and unavailable/unborn Git sources have null hashes. `run inspect-git` returns `{run, head, dirty, git_error, excluded_cases}` for advisory UI warnings. Git failures leave `head` and `dirty` null and explain the problem in `git_error`.
+
+`run bind-commit` requires the exact current HEAD hash, a clean checkout and the observed binding revision. It updates only the bound hash and increments that revision, preserving the starting hash, membership and results. Missing/stale HEAD, dirty checkout, stale revision and closure reject the write. No Git commit is created. Optional `--expected-binding-revision` guards closure against a concurrent binding change; CLI closure otherwise remains unconditional. Binding and closure require no writer identity. Neither hash establishes the wording executed.
 
 Outcomes use `passed`, `failed`, `skipped`, or `blocked` and require `manual`, `agent`, or `automation` as execution source. First write requires absence. Explicit overwrite replaces the full outcome and details. `set-status` changes the outcome and execution source of an existing result and leaves its details intact, including non-object details. Comment updates preserve status, execution source, and other JSON object fields. A comment update on non-object details returns `opaque_details`. Reset keeps details, clears execution source, and advances the revision. Every successful write updates attribution from the configured identity. Closing freezes the run and its timestamp. A repeated close fails. Creation, reads, and close do not require identity.
 
@@ -61,7 +67,7 @@ An invalid ID, duplicate mapping, unknown member, existing result (including a r
 
 Run `qar run export RUN --out FILE.json` after closing the run. The parent directory must exist. A failed export leaves the closed run available for another attempt. Use a new destination each time. If the file exists, even with identical contents, qar returns `destination_exists` and preserves it. Open runs return `run_open` without creating a file. Export reads the local database and requires neither Markdown nor a configured writer.
 
-The archive is one UTF-8 JSON object with `format_version: 1`, `run` (the closed run summary), and `cases` (every member with its saved label, original path and final result). Case order is original path, then numeric ID. An untouched member has a null result. A reset member has a revisioned `not_run` record. Outcomes retain their details, execution source, writer, and timestamps. Revisions are decimal strings, like the CLI. Repeated exports of the same closed run produce identical bytes. The JSON command response reports the run ID and output path.
+The archive is one UTF-8 JSON object with `format_version: 2`, `run` (the closed run summary, including commit metadata), and `cases` (every member with its saved label, original path and final result). Version 1 archives remain unchanged on disk. Case order is original path, then numeric ID. An untouched member has a null result. A reset member has a revisioned `not_run` record. Outcomes retain their details, execution source, writer, and timestamps. Revisions are decimal strings, like the CLI. Repeated exports of the same closed run produce identical bytes. The JSON command response reports the run ID and output path.
 
 Read the archive with any JSON tool, independently of qar or Git history. Store it outside the managed catalog if you commit it. The archive can contain writer emails and free-form notes. Evidence references travel as text and remain separate from any files they point to. Archive-backed history, import, and static HTML reporting are future work.
 
@@ -77,11 +83,13 @@ Semantic diagnostics accompany a successful index. A malformed, misplaced, or re
 
 ## ID allocation
 
-`qar fix [--repo-root PATH] [--offline] [--format human|json] [--file PATH --case-index INDEX --expected-hash SHA256]`
+`qar fix [--repo-root PATH] [--offline] [--format human|json] [--file PATH --case-index INDEX --expected-hash SHA256 [--reassign-duplicate]]`
 
 Supply all three selection flags to assign only one missing ID. The file is managed-relative, the zero-based case index and normalized source hash come from `catalog index`. A stale hash or already assigned target fails before consuming IDs. Other placeholders remain unassigned. Complete-catalog syntax and uniqueness checks, the shared counter lock and exact-byte write guards still apply.
 
-Allocation requires an initialized Git checkout. It processes the entire managed directory and preserves existing IDs. Invalid or duplicate metadata prevents allocation. The default is offline; for a repository with legacy `allocation_mode = "online"`, explicitly pass `--offline` or change the setting.
+Add `--reassign-duplicate` with all three selection flags to replace only the selected duplicated ID. It must occur at least twice in the saved catalog. Remaining duplicates and placeholders are allowed in this mode, while other syntax errors still reject allocation. The new ID exceeds every valid catalog ID, including duplicated IDs, and the allocation high-water mark. Only the selected numeric bytes change; existing run annotations remain attached to their original ID. A stale hash or unique target consumes no numbers.
+
+Allocation requires an initialized Git checkout. Ordinary missing-ID allocation processes the entire managed directory, preserves existing IDs and rejects invalid or duplicate metadata. The default is offline; for a repository with legacy `allocation_mode = "online"`, explicitly pass `--offline` or change the setting.
 
 IDs are positive decimal strings assigned in path and case order, above the local high-water mark, catalog IDs, and any pending legacy seed. The counter and its lock live in the Git common directory and are shared by linked worktrees. Independent clones can allocate the same number. Each invocation supports at most 100000 missing IDs.
 

@@ -310,6 +310,38 @@ pub fn git_worktree_root(start: &Path) -> Result<PathBuf, GitReadError> {
     Ok(PathBuf::from(text))
 }
 
+pub(crate) struct WorkingState {
+    pub head: Option<String>,
+    pub dirty: bool,
+}
+
+/// Read only local HEAD and porcelain status, including staged and untracked files.
+pub(crate) fn working_state(root: &Path) -> Result<WorkingState, GitReadError> {
+    let git = Git {
+        executable: OsStr::new("git"),
+        root,
+    };
+    let head = match resolve_commit(&git, "HEAD") {
+        Ok(head) => Some(head),
+        Err(cause) if cause.kind == GitReadErrorKind::InvalidRevision => None,
+        Err(cause) => return Err(cause),
+    };
+    let status = git.run(
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=normal",
+            "--ignore-submodules=none",
+        ],
+        GitReadErrorKind::CommandFailed,
+    )?;
+    Ok(WorkingState {
+        head,
+        dirty: !status.is_empty(),
+    })
+}
+
 fn check_local_objects(git: &Git<'_>) -> Result<(), GitReadError> {
     git.run(
         &["rev-parse", "--git-dir"],

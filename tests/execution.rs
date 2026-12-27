@@ -156,26 +156,20 @@ fn membership_changes_preserve_results_until_closure_and_export_only_included_ca
 }
 
 #[test]
-fn including_a_new_case_validates_the_catalog_and_keeps_other_members_unchanged() {
+fn including_a_new_case_ignores_unrelated_drafts_and_keeps_other_members_unchanged() {
     let lab = Checkout::new();
     lab.source("- [ ] First <!-- test id=1 -->\n");
     let run = lab.create();
     lab.source(
         "- [ ] First edited <!-- test id=1 -->\n- [ ] New <!-- test id=2 -->\n- [ ] Draft\n",
     );
-    rejected(
-        &lab.command(&["run", "include", &run, "2"])
-            .output()
-            .unwrap(),
-        1,
-        "invalid_catalog",
-    );
+    lab.run(&["run", "include", &run, "2"]);
     assert_eq!(
         lab.run(&["run", "cases", &run])["cases"]
             .as_array()
             .unwrap()
             .len(),
-        1
+        2
     );
     lab.source("- [ ] First edited <!-- test id=1 -->\n- [ ] New <!-- test id=2 -->\n");
     assert_eq!(lab.run(&["run", "include", &run, "2"])["case_count"], 2);
@@ -183,6 +177,132 @@ fn including_a_new_case_validates_the_catalog_and_keeps_other_members_unchanged(
     let cases = lab.run(&["run", "cases", &run]);
     assert_eq!(cases["cases"][0]["label"], "First");
     assert_eq!(cases["cases"][1]["label"], "New");
+}
+
+#[test]
+fn inclusion_rejects_an_ambiguous_target_but_allows_other_duplicate_ids() {
+    let lab = Checkout::new();
+    lab.source("- [ ] Existing <!-- test id=1 -->\n");
+    let run = lab.create();
+    lab.source("- [ ] Existing <!-- test id=1 -->\n- [ ] New <!-- test id=2 -->\n- [ ] Other <!-- test id=3 -->\n- [ ] Other copy <!-- test id=3 -->\n");
+    lab.run(&["run", "include", &run, "2"]);
+    rejected(
+        &lab.command(&["run", "include", &run, "3"])
+            .output()
+            .unwrap(),
+        2,
+        "ambiguous_case",
+    );
+    lab.source("- [ ] Existing <!-- test id=1 -->\n- [ ] Next <!-- test id=4 -->\n<!-- test id=broken -->\n");
+    rejected(
+        &lab.command(&["run", "include", &run, "4"])
+            .output()
+            .unwrap(),
+        2,
+        "ambiguous_catalog",
+    );
+}
+
+#[test]
+fn commit_binding_is_advisory_revision_checked_and_frozen_on_close() {
+    let lab = Checkout::new();
+    lab.source("- [ ] First <!-- test id=1 -->\n");
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(lab.root())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "--quiet"]);
+    git(&["config", "user.name", "Binding fixture"]);
+    git(&["config", "user.email", "fixture@example.invalid"]);
+    fs::write(lab.root().join(".gitignore"), "user.toml\n.qar/\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "--quiet", "-m", "Initial cases"]);
+    let first = git(&["rev-parse", "HEAD"]);
+    let run = lab.create();
+    let initial = lab.run(&["run", "inspect-git", &run]);
+    assert_eq!(initial["run"]["starting_commit"], first);
+    assert_eq!(initial["run"]["bound_commit"], first);
+    assert_eq!(initial["dirty"], false);
+    lab.source("- [ ] Updated <!-- test id=1 -->\n");
+    assert_eq!(lab.run(&["run", "inspect-git", &run])["dirty"], true);
+    rejected(
+        &lab.command(&[
+            "run",
+            "bind-commit",
+            &run,
+            "--commit",
+            &first,
+            "--expected-binding-revision",
+            "0",
+        ])
+        .output()
+        .unwrap(),
+        2,
+        "uncommitted_changes",
+    );
+    git(&["add", "."]);
+    git(&["commit", "--quiet", "-m", "Update cases"]);
+    let second = git(&["rev-parse", "HEAD"]);
+    let bound = lab.run(&[
+        "run",
+        "bind-commit",
+        &run,
+        "--commit",
+        &second,
+        "--expected-binding-revision",
+        "0",
+    ]);
+    assert_eq!(bound["starting_commit"], first);
+    assert_eq!(bound["bound_commit"], second);
+    assert_eq!(bound["binding_revision"], "1");
+    rejected(
+        &lab.command(&[
+            "run",
+            "bind-commit",
+            &run,
+            "--commit",
+            &second,
+            "--expected-binding-revision",
+            "0",
+        ])
+        .output()
+        .unwrap(),
+        2,
+        "revision_conflict",
+    );
+    rejected(
+        &lab.command(&["run", "close", &run, "--expected-binding-revision", "0"])
+            .output()
+            .unwrap(),
+        2,
+        "revision_conflict",
+    );
+    let closed = lab.run(&["run", "close", &run, "--expected-binding-revision", "1"]);
+    assert_eq!(closed["bound_commit"], second);
+    rejected(
+        &lab.command(&[
+            "run",
+            "bind-commit",
+            &run,
+            "--commit",
+            &second,
+            "--expected-binding-revision",
+            "1",
+        ])
+        .output()
+        .unwrap(),
+        2,
+        "run_closed",
+    );
 }
 
 #[test]
@@ -202,16 +322,52 @@ fn schema_one_migrates_existing_members_and_preserves_saved_results() {
     ]);
     let before = lab.run(&["run", "cases", &run]);
     let db = rusqlite::Connection::open(lab.root().join(".qar/runs.db")).unwrap();
-    db.execute_batch("ALTER TABLE members DROP COLUMN included; PRAGMA user_version = 1;")
-        .unwrap();
+    db.execute_batch(
+        "ALTER TABLE members DROP COLUMN included;
+        ALTER TABLE runs DROP COLUMN starting_commit; ALTER TABLE runs DROP COLUMN bound_commit;
+        ALTER TABLE runs DROP COLUMN binding_revision; PRAGMA user_version = 1;",
+    )
+    .unwrap();
     drop(db);
     assert_eq!(lab.run(&["run", "cases", &run]), before);
     let db = rusqlite::Connection::open(lab.root().join(".qar/runs.db")).unwrap();
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .unwrap(),
-        2
+        3
     );
+}
+
+#[test]
+fn schema_two_preserves_excluded_results_and_adds_unknown_commit_metadata() {
+    let lab = Checkout::new();
+    lab.source("- [ ] First <!-- test id=1 -->\n");
+    let run = lab.create();
+    lab.run(&[
+        "result",
+        "record",
+        &run,
+        "1",
+        "--status",
+        "failed",
+        "--execution-source",
+        "automation",
+    ]);
+    lab.run(&["run", "exclude", &run, "1"]);
+    let before = lab.run(&["run", "cases", &run]);
+    let db = rusqlite::Connection::open(lab.root().join(".qar/runs.db")).unwrap();
+    db.execute_batch(
+        "ALTER TABLE runs DROP COLUMN starting_commit;
+        ALTER TABLE runs DROP COLUMN bound_commit; ALTER TABLE runs DROP COLUMN binding_revision;
+        PRAGMA user_version = 2;",
+    )
+    .unwrap();
+    drop(db);
+    assert_eq!(lab.run(&["run", "cases", &run]), before);
+    let run = &lab.run(&["run", "list"])["runs"][0];
+    assert_eq!(run["starting_commit"], Value::Null);
+    assert_eq!(run["bound_commit"], Value::Null);
+    assert_eq!(run["binding_revision"], "0");
 }
 
 #[test]
@@ -751,7 +907,7 @@ fn closed_archive_is_deterministic_complete_and_never_replaces_a_file() {
     assert_eq!(saved, fs::read(&second).unwrap());
     assert_eq!(
         serde_json::from_slice::<Value>(&saved).unwrap(),
-        json!({"format_version":1,"run":closed,"cases":expected_cases}),
+        json!({"format_version":2,"run":closed,"cases":expected_cases}),
     );
     assert_eq!(expected_cases[0]["id"], "3");
     assert_eq!(expected_cases[0]["result"], Value::Null);

@@ -22,7 +22,10 @@ const SCHEMA: &str = "
         id TEXT PRIMARY KEY NOT NULL,
         name TEXT,
         created_at TEXT NOT NULL,
-        closed_at TEXT
+        closed_at TEXT,
+        starting_commit TEXT,
+        bound_commit TEXT,
+        binding_revision INTEGER NOT NULL DEFAULT 0 CHECK (binding_revision >= 0)
     ) STRICT;
     CREATE TABLE members (
         run_id TEXT NOT NULL REFERENCES runs(id),
@@ -45,7 +48,7 @@ const SCHEMA: &str = "
         CHECK ((status = 'not_run') = (execution_source IS NULL))
     ) STRICT;
     PRAGMA application_id = 1363235377;
-    PRAGMA user_version = 2;
+    PRAGMA user_version = 3;
 ";
 const APPLICATION_ID: i32 = 1363235377; // QAR1
 
@@ -71,6 +74,10 @@ pub struct RunSummary {
     pub case_count: i64,
     pub completed: i64,
     pub counts: Counts,
+    pub starting_commit: Option<String>,
+    pub bound_commit: Option<String>,
+    #[serde(serialize_with = "serialize_revision")]
+    pub binding_revision: u64,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -273,7 +280,7 @@ fn open(root: &Path, create: bool) -> Outcome<Option<Connection>> {
                 .map_err(sql_error)?;
             if empty {
                 tx.execute_batch(SCHEMA).map_err(sql_error)?;
-                identity = (APPLICATION_ID, 2);
+                identity = (APPLICATION_ID, 3);
             }
         }
         tx.commit().map_err(sql_error)?;
@@ -291,10 +298,23 @@ fn open(root: &Path, create: bool) -> Outcome<Option<Connection>> {
         identity = identify(&tx).map_err(sql_error)?;
         tx.commit().map_err(sql_error)?;
     }
-    if identity != (APPLICATION_ID, 2) {
+    if identity == (APPLICATION_ID, 2) {
+        let tx = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        if identify(&tx).map_err(sql_error)? == (APPLICATION_ID, 2) {
+            tx.execute_batch("ALTER TABLE runs ADD COLUMN starting_commit TEXT;
+                ALTER TABLE runs ADD COLUMN bound_commit TEXT;
+                ALTER TABLE runs ADD COLUMN binding_revision INTEGER NOT NULL DEFAULT 0 CHECK (binding_revision >= 0);
+                PRAGMA user_version = 3;").map_err(sql_error)?;
+        }
+        identity = identify(&tx).map_err(sql_error)?;
+        tx.commit().map_err(sql_error)?;
+    }
+    if identity != (APPLICATION_ID, 3) {
         return Err(error(
             "unsupported_run_database",
-            "Expected a qar run database with schema version 2",
+            "Expected a qar run database with schema version 3",
         ));
     }
     Ok(Some(connection))
@@ -304,15 +324,18 @@ pub fn create(root: &Path, name: Option<&str>) -> std::result::Result<RunSummary
     if name.is_some_and(|name| name.trim().is_empty() || name.chars().any(char::is_control)) {
         return Err(error("invalid_name", "Run name must be a nonempty single line").into());
     }
-    let members = catalog_members(root)?;
+    let members = catalog_members(root, None)?;
+    let starting_commit = crate::git::working_state(root)
+        .ok()
+        .and_then(|state| state.head);
     let id = Uuid::new_v4();
     let mut connection = open(root, true)?.expect("creation always opens storage");
     let tx = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(sql_error)?;
     tx.execute(
-        "INSERT INTO runs (id, name, created_at) VALUES (?1, ?2, ?3)",
-        params![id.to_string(), name, now()],
+        "INSERT INTO runs (id, name, created_at, starting_commit, bound_commit) VALUES (?1, ?2, ?3, ?4, ?4)",
+        params![id.to_string(), name, now(), starting_commit],
     )
     .map_err(sql_error)?;
     {
@@ -330,7 +353,10 @@ pub fn create(root: &Path, name: Option<&str>) -> std::result::Result<RunSummary
     Ok(summary)
 }
 
-fn catalog_members(root: &Path) -> std::result::Result<Vec<(String, String, String)>, CreateError> {
+fn catalog_members(
+    root: &Path,
+    selected: Option<&str>,
+) -> std::result::Result<Vec<(String, String, String)>, CreateError> {
     let config = crate::read_repository_config(root)
         .map_err(|cause| error(cause.code, cause.to_string()))?;
     let managed = config
@@ -349,9 +375,50 @@ fn catalog_members(root: &Path) -> std::result::Result<Vec<(String, String, Stri
     }
     let mut catalog = crate::read_catalog(root, managed)
         .map_err(|cause| error("catalog_load_failed", cause.to_string()))?;
-    catalog.validate(ValidationMode::Publish);
-    if !catalog.diagnostics.is_empty() {
-        return Err(CreateError::InvalidCatalog(Box::new(catalog)));
+    if let Some(selected) = selected {
+        if catalog.diagnostics.iter().any(|issue| {
+            matches!(
+                issue.kind,
+                crate::CatalogDiagnosticKind::Document(
+                    crate::DiagnosticKind::MalformedMetadata
+                        | crate::DiagnosticKind::MisplacedMetadata
+                        | crate::DiagnosticKind::MultipleMetadata
+                )
+            )
+        }) {
+            return Err(error(
+                "ambiguous_catalog",
+                "Fix metadata that can hide case identities before including a new case",
+            )
+            .into());
+        }
+        let occurrences = catalog
+            .documents
+            .iter()
+            .flat_map(|document| {
+                document.parsed.cases.iter().filter(|case| {
+                    case.id_range
+                        .as_ref()
+                        .is_some_and(|range| &document.source[range.clone()] == selected)
+                })
+            })
+            .count();
+        if occurrences != 1 {
+            return Err(error(
+                if occurrences == 0 {
+                    "unknown_case"
+                } else {
+                    "ambiguous_case"
+                },
+                "Include requires one saved case with the selected ID",
+            )
+            .into());
+        }
+    } else {
+        catalog.validate(ValidationMode::Publish);
+        if !catalog.diagnostics.is_empty() {
+            return Err(CreateError::InvalidCatalog(Box::new(catalog)));
+        }
     }
     let mut members = Vec::new();
     for document in catalog.documents {
@@ -363,6 +430,11 @@ fn catalog_members(root: &Path) -> std::result::Result<Vec<(String, String, Stri
             .ok_or_else(|| error("invalid_case_path", "Case paths must be UTF-8"))?
             .join("/");
         for candidate in document.parsed.cases {
+            if selected.is_some_and(
+                |selected| !matches!(&candidate.identity, Identity::Assigned(id) if id == selected),
+            ) {
+                continue;
+            }
             let label = candidate.label(&document.source, &document.parsed.items);
             let Identity::Assigned(id) = candidate.identity else {
                 return Err(error("invalid_catalog", "A case has no unique assigned ID").into());
@@ -395,7 +467,7 @@ pub fn set_included(
         .map_err(sql_error)?;
     let candidate = if included && !exists {
         Some(
-            catalog_members(root)?
+            catalog_members(root, Some(case_id))?
                 .into_iter()
                 .find(|(candidate, _, _)| candidate == case_id)
                 .ok_or_else(|| error("unknown_case", "The case ID is not in the saved catalog"))?,
@@ -434,7 +506,8 @@ pub fn set_included(
 const SUMMARIES: &str = "
     SELECT r.id, name, created_at, closed_at, count(m.case_id),
         count(CASE WHEN status = 'passed' THEN 1 END), count(CASE WHEN status = 'failed' THEN 1 END),
-        count(CASE WHEN status = 'skipped' THEN 1 END), count(CASE WHEN status = 'blocked' THEN 1 END)
+        count(CASE WHEN status = 'skipped' THEN 1 END), count(CASE WHEN status = 'blocked' THEN 1 END),
+        r.starting_commit, r.bound_commit, r.binding_revision
     FROM runs r LEFT JOIN members m ON r.id = m.run_id AND m.included = 1
     LEFT JOIN results o ON m.run_id = o.run_id AND m.case_id = o.case_id
     WHERE (?1 IS NULL OR r.id = ?1)
@@ -476,6 +549,9 @@ fn read_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<RunSummary> {
             blocked,
             not_run: case_count.saturating_sub(completed),
         },
+        starting_commit: row.get(9)?,
+        bound_commit: row.get(10)?,
+        binding_revision: row.get::<_, i64>(11)? as u64,
     })
 }
 
@@ -679,7 +755,7 @@ pub fn export(root: &Path, id: Uuid, destination: &Path) -> Outcome<RunSummary> 
         serde_json::to_writer_pretty(
             &mut writer,
             &Archive {
-                format_version: 1,
+                format_version: 2,
                 run: &run,
                 cases: &cases,
             },
@@ -713,10 +789,22 @@ fn run_state(db: &Connection, id: Uuid) -> Outcome<RunState> {
 }
 
 pub fn close(root: &Path, id: Uuid) -> Outcome<RunSummary> {
+    close_checked(root, id, None)
+}
+
+pub fn close_checked(root: &Path, id: Uuid, expected_binding: Option<u64>) -> Outcome<RunSummary> {
     let mut db = open(root, false)?.ok_or_else(|| unknown_run(id))?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(sql_error)?;
+    if let Some(expected) = expected_binding
+        && summary(&tx, id)?.binding_revision != expected
+    {
+        return Err(error(
+            "revision_conflict",
+            "The run's commit binding changed before closure",
+        ));
+    }
     let changed = tx
         .execute(
             "UPDATE runs SET closed_at = ?2 WHERE id = ?1 AND closed_at IS NULL",
@@ -741,6 +829,96 @@ pub fn close(root: &Path, id: Uuid) -> Outcome<RunSummary> {
     let summary = summary(&tx, id)?;
     tx.commit().map_err(sql_error)?;
     Ok(summary)
+}
+
+#[derive(Serialize)]
+pub struct GitStatus {
+    pub run: RunSummary,
+    pub head: Option<String>,
+    pub dirty: Option<bool>,
+    pub git_error: Option<String>,
+    pub excluded_cases: i64,
+}
+
+pub fn inspect_git(root: &Path, id: Uuid) -> Outcome<GitStatus> {
+    let mut db = open(root, false)?.ok_or_else(|| unknown_run(id))?;
+    let (run, excluded_cases) = {
+        let tx = db.transaction().map_err(sql_error)?;
+        let run = summary(&tx, id)?;
+        let excluded = tx
+            .query_row(
+                "SELECT count(*) FROM members WHERE run_id = ?1 AND included = 0",
+                [id.to_string()],
+                |row| row.get::<_, i64>(0),
+            )
+            .map_err(sql_error)?;
+        (run, excluded)
+    };
+    Ok(match crate::git::working_state(root) {
+        Ok(state) => GitStatus {
+            run,
+            head: state.head,
+            dirty: Some(state.dirty),
+            git_error: None,
+            excluded_cases,
+        },
+        Err(cause) => GitStatus {
+            run,
+            head: None,
+            dirty: None,
+            git_error: Some(cause.to_string()),
+            excluded_cases,
+        },
+    })
+}
+
+pub fn bind_commit(root: &Path, id: Uuid, commit: &str, expected: u64) -> Outcome<RunSummary> {
+    let mut db = open(root, false)?.ok_or_else(|| unknown_run(id))?;
+    if run_state(&db, id)? != RunState::Open {
+        return Err(RunError::Closed.into());
+    }
+    let state = crate::git::working_state(root)
+        .map_err(|cause| error(cause.kind.code(), cause.to_string()))?;
+    if state.dirty {
+        return Err(error(
+            "uncommitted_changes",
+            "Commit or resolve local changes before binding a commit",
+        ));
+    }
+    if state.head.as_deref() != Some(commit) {
+        return Err(error(
+            "git_head_changed",
+            "Select the current local HEAD commit and retry",
+        ));
+    }
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(sql_error)?;
+    if run_state(&tx, id)? != RunState::Open {
+        return Err(RunError::Closed.into());
+    }
+    if expected >= i64::MAX as u64 {
+        return Err(error(
+            "revision_exhausted",
+            "The commit binding revision cannot be incremented",
+        ));
+    }
+    let changed = tx
+        .execute(
+            "UPDATE runs SET bound_commit = ?2, binding_revision = binding_revision + 1
+        WHERE id = ?1 AND binding_revision = ?3",
+            params![id.to_string(), commit, expected as i64],
+        )
+        .map_err(sql_error)?;
+    if changed == 0 {
+        return Err(error(
+            "revision_conflict",
+            "The run's commit binding changed",
+        ));
+    }
+    let run = summary(&tx, id)?;
+    tx.commit().map_err(sql_error)?;
+    Ok(run)
 }
 
 pub fn update(

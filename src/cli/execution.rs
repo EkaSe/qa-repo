@@ -22,8 +22,10 @@ const HELP: &str = "Standalone execution:
   qar result comment RUN ID --expected-revision REV --comment TEXT
   qar result comment RUN ID --expected-revision REV --clear
   qar result reset RUN ID --expected-revision REV
-  qar run close RUN
+  qar run close RUN [--expected-binding-revision REV]
   qar run export RUN --out FILE.json
+  qar run inspect-git RUN
+  qar run bind-commit RUN --commit HASH --expected-binding-revision REV
 All commands accept --repo-root PATH and --format human|json.
 Creation includes saved working files. Writes require configured identity.";
 
@@ -117,6 +119,8 @@ impl<'a> Options<'a> {
                     | "--comment"
                     | "--out"
                     | "--report"
+                    | "--commit"
+                    | "--expected-binding-revision"
             ) {
                 return Err(usage(format!("Unexpected argument {flag}")));
             }
@@ -156,6 +160,21 @@ impl<'a> Options<'a> {
 
 fn id(value: &str) -> Result<Uuid, Error> {
     Uuid::parse_str(value).map_err(|_| usage("Run ID must be a UUID"))
+}
+
+fn binding_revision(options: &mut Options<'_>) -> Result<Option<u64>, Error> {
+    options
+        .take("--expected-binding-revision")
+        .map(|value| {
+            value
+                .parse::<u64>()
+                .ok()
+                .filter(|value| *value <= i64::MAX as u64)
+                .ok_or_else(|| {
+                    usage("Expected binding revision must be a nonnegative signed 64-bit integer")
+                })
+        })
+        .transpose()
 }
 
 fn status(value: &str) -> Result<ResultStatus, Error> {
@@ -269,14 +288,45 @@ fn execute(args: &[OsString]) -> Result<(Value, String), CreateError> {
             Ok((json!(run), one_line(&run)))
         }
         ["run", "close", run] => {
+            let expected = binding_revision(&mut options)?;
             options.finish()?;
-            let run = execution::close(&root, id(run)?)?;
+            let run = execution::close_checked(&root, id(run)?, expected)?;
             let message = format!(
                 "Closed run {} at {}",
                 run.id,
                 run.closed_at.as_deref().unwrap_or_default()
             );
             Ok((json!(run), message))
+        }
+        ["run", "inspect-git", run] => {
+            options.finish()?;
+            let status = execution::inspect_git(&root, id(run)?)?;
+            let message = format!(
+                "{}\nStarting commit: {}\nBound commit: {}\nLocal HEAD: {}\nCheckout: {}\nExcluded cases: {}{}",
+                one_line(&status.run),
+                status.run.starting_commit.as_deref().unwrap_or("unknown"),
+                status.run.bound_commit.as_deref().unwrap_or("none"),
+                status.head.as_deref().unwrap_or("unavailable"),
+                match status.dirty {
+                    Some(true) => "uncommitted changes",
+                    Some(false) => "clean",
+                    None => "unknown",
+                },
+                status.excluded_cases,
+                status
+                    .git_error
+                    .as_ref()
+                    .map_or(String::new(), |error| format!("\nGit inspection: {error}"))
+            );
+            Ok((json!(status), message))
+        }
+        ["run", "bind-commit", run] => {
+            let commit = options.require("--commit")?;
+            let expected = binding_revision(&mut options)?
+                .ok_or_else(|| usage("Missing --expected-binding-revision"))?;
+            options.finish()?;
+            let run = execution::bind_commit(&root, id(run)?, commit, expected)?;
+            Ok((json!(run), one_line(&run)))
         }
         ["run", "export", run] => {
             let destination = options.require("--out")?;
