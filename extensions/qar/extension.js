@@ -2,7 +2,7 @@ const path = require("node:path");
 const vscode = require("vscode");
 const { invoke } = require("./cli");
 const { labels, fingerprint, filesystemPath, fileKey, workspaceModel, inside, bufferOverlays, detailIds, nextOutstanding, savedCase,
-    resultFields, recentCaseHistory, recentHistoryLimit, filterCases, rebaseRange } = require("./model");
+    resultFields, recentCaseHistory, recentHistoryLimit, filterCases, rebaseRange, closeAdvice } = require("./model");
 const { captureTarget, captureExistingTarget, recordFirstResult, editExistingResult } = require("./record");
 const { createTestingPrototype } = require("./testing");
 
@@ -230,6 +230,9 @@ function activate(context) {
         const progress = new vscode.TreeItem(`${run.completed}/${run.case_count} executed`);
         progress.description = run.state === "closed" ? "Closed" : "Open";
         const items = [...warnings, progress];
+        const binding = new vscode.TreeItem(`Bound commit: ${run.bound_commit?.slice(0, 10) ?? "None"}`);
+        binding.tooltip = `Starting commit: ${run.starting_commit ?? "Unknown"}\nBound commit: ${run.bound_commit ?? "None"}`;
+        items.push(binding);
         const filter = state.caseFilter ?? "all";
         const filterLabel = { all: "All cases", automation: "Automated results", manual: "Manual results",
             agent: "Agent results", outside: "Not included in run" }[filter];
@@ -423,6 +426,7 @@ function activate(context) {
         tree.description = run ? run.name || run.id.slice(0, 8) : undefined;
         void vscode.commands.executeCommand("setContext", "qar.runActive", !!state?.runId);
         void vscode.commands.executeCommand("setContext", "qar.runOpen", run?.state === "open");
+        void vscode.commands.executeCommand("setContext", "qar.runClosed", run?.state === "closed");
         changed.fire(undefined);
         const signature = JSON.stringify([...states].map(([key, state]) => [key, state.snapshot?.run,
             state.snapshot?.absenceReliable, [...(state.snapshot?.files.values() ?? [])].map((file) =>
@@ -607,21 +611,12 @@ function activate(context) {
                 if (choice && states.get(keyOf(state.folder)) === state) {
                     await select(state, choice.run.id);
                 }
-            } else if (action === "close") {
-                const run = state.snapshot?.run;
-                if (run?.state !== "open") {
-                    return;
-                }
-                const confirm = await vscode.window.showWarningMessage(
-                    `Close ${run.name || run.id}?`, { modal: true, detail: "Closure freezes included cases and their results. Excluded cases and their saved results are permanently removed from this run." }, "Close Run",
-                );
-                if (confirm === "Close Run" && state.runId === run.id && states.get(keyOf(state.folder)) === state) {
-                    try {
-                        await call(state, ["run", "close", run.id]);
-                    } finally {
-                        await refresh(state);
-                    }
-                }
+            } else if (action === "close" || action === "close-export") {
+                await closeRun(state, action === "close-export");
+            } else if (action === "export") {
+                if (state.snapshot?.run.state === "closed") await exportRun(state, state.snapshot.run);
+            } else if (action === "bind") {
+                await bindRun(state);
             } else {
                 const requireSaved = async () => {
                     const disk = await call(state, ["catalog", "index"]);
@@ -668,6 +663,99 @@ function activate(context) {
             if (action === "start") {
                 await refresh(state, true);
             }
+        }
+    }
+
+    function runStoragePath(state) {
+        return path.join(state.snapshot?.root ?? state.folder.uri.fsPath, ".qar", "runs.db");
+    }
+
+    function unsavedInCheckout(state) {
+        const root = state.snapshot?.root ?? state.folder.uri.fsPath;
+        return vscode.workspace.textDocuments.filter((document) =>
+            document.uri.scheme === "file" && document.isDirty && inside(root, document.uri.fsPath)).length;
+    }
+
+    async function exportRun(state, run) {
+        const destination = await vscode.window.showSaveDialog({
+            title: "Export closed qar run", saveLabel: "Export",
+            defaultUri: vscode.Uri.file(path.join(state.snapshot?.root ?? state.folder.uri.fsPath, `qar-run-${run.id}.json`)),
+            filters: { JSON: ["json"] },
+        });
+        if (!destination) return;
+        if (destination.scheme !== "file" || states.get(keyOf(state.folder)) !== state) {
+            throw new Error("Export requires an open local checkout and a local destination.");
+        }
+        try {
+            await call(state, ["run", "export", run.id, "--out", destination.fsPath]);
+        } catch (error) {
+            throw new Error(`The closed run is saved in ${runStoragePath(state)}. Export failed. ${error.message}`);
+        }
+        const action = await vscode.window.showInformationMessage(`Run exported to ${destination.fsPath}`, "Open JSON");
+        if (action === "Open JSON") await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(destination));
+    }
+
+    async function bindRun(state) {
+        const id = state.runId;
+        if (!id) return;
+        const status = await call(state, ["run", "inspect-git", id]);
+        if (status.run.state !== "open") return;
+        if (!closeAdvice(status, unsavedInCheckout(state)).canBind) {
+            vscode.window.showInformationMessage("Binding requires a clean checkout, saved editor documents and a different current HEAD commit.");
+            return;
+        }
+        const confirm = await vscode.window.showWarningMessage(`Bind this run to ${status.head.slice(0, 10)}?`,
+            { modal: true, detail: "The starting commit and execution results are retained. The binding is a repository reference and does not prove which wording was executed." },
+            "Bind Commit");
+        if (confirm !== "Bind Commit" || state.runId !== id || states.get(keyOf(state.folder)) !== state) return;
+        if (unsavedInCheckout(state)) throw new Error("Save editor documents before binding a commit.");
+        try { await call(state, ["run", "bind-commit", id, "--commit", status.head,
+            "--expected-binding-revision", status.run.binding_revision]); }
+        finally { await refresh(state); }
+    }
+
+    async function closeRun(state, exportAfter) {
+        const id = state.runId;
+        if (!id) return;
+        let status = await call(state, ["run", "inspect-git", id]);
+        if (status.run.state !== "open") return;
+        const unsaved = unsavedInCheckout(state);
+        const advice = closeAdvice(status, unsaved);
+        const details = [...advice.warnings];
+        if (status.excluded_cases) details.push(`${status.excluded_cases} excluded case(s) and their results will be permanently removed from this run.`);
+        details.push(`Included cases and results will be frozen in ${runStoragePath(state)}.`);
+        if (exportAfter) details.push("A Save dialog will follow. Cancelling export leaves the run closed and saved.");
+        const closeLabel = advice.warnings.length ? "Close Anyway" : "Close Run";
+        const bindLabel = status.run.bound_commit ? "Update Binding and Close" : "Bind Commit and Close";
+        const confirm = await vscode.window.showWarningMessage(`Close ${status.run.name || id}?`,
+            { modal: true, detail: details.join("\n\n") }, ...(advice.canBind ? [bindLabel, closeLabel] : [closeLabel]));
+        if (!confirm || state.runId !== id || states.get(keyOf(state.folder)) !== state) return;
+        if (unsavedInCheckout(state) !== unsaved) {
+            throw new Error("Editor documents changed during confirmation. Review Close Run again.");
+        }
+        if (confirm === bindLabel) {
+            await call(state, ["run", "bind-commit", id, "--commit", status.head,
+                "--expected-binding-revision", status.run.binding_revision]);
+            status = await call(state, ["run", "inspect-git", id]);
+            if (status.dirty !== false || status.head !== status.run.bound_commit || status.git_error) {
+                throw new Error("The checkout changed after binding. Review Close Run again.");
+            }
+        }
+        const latest = await call(state, ["run", "inspect-git", id]);
+        if (latest.run.binding_revision !== status.run.binding_revision || latest.head !== status.head ||
+            latest.dirty !== status.dirty || latest.git_error !== status.git_error || latest.excluded_cases !== status.excluded_cases ||
+            unsavedInCheckout(state) !== unsaved) {
+            throw new Error("The run or checkout changed during confirmation. Review Close Run again.");
+        }
+        if (state.runId !== id || states.get(keyOf(state.folder)) !== state) return;
+        let closed;
+        try { closed = await call(state, ["run", "close", id,
+            "--expected-binding-revision", status.run.binding_revision]); }
+        finally { await refresh(state); }
+        if (exportAfter) await exportRun(state, closed);
+        else {
+            const action = await vscode.window.showInformationMessage(`Run closed and saved in ${runStoragePath(state)}.`, "Export JSON…");
+            if (action === "Export JSON…") await exportRun(state, closed);
         }
     }
 
@@ -761,9 +849,9 @@ function activate(context) {
             action.command = { command, title, arguments: [argument] };
             actions.push(action);
         };
-        if (row.identity === "missing") {
-            add("Assign ID to this case", "qar.assignCaseId",
-                { uri: document.uri, caseIndex: row.case_index, sha256: file.sha256 });
+        if (row.identity === "missing" || row.identity === "duplicate") {
+            add(row.identity === "duplicate" ? "Assign a new ID to this copy" : "Assign ID to this case", "qar.assignCaseId",
+                { uri: document.uri, caseIndex: row.case_index, sha256: file.sha256, reassign: row.identity === "duplicate" });
         }
         const snapshot = state.snapshot;
         if (row.identity !== "assigned" || snapshot?.run.state !== "open" || !snapshot.absenceReliable) return actions;
@@ -823,7 +911,7 @@ function activate(context) {
                 throw new Error("Save the managed Markdown files and qar.toml before assigning an ID.");
             }
             await call(state, ["fix", "--file", file.path, "--case-index", String(caseIndex),
-                "--expected-hash", file.sha256]);
+                "--expected-hash", file.sha256, ...(target?.reassign ? ["--reassign-duplicate"] : [])]);
             vscode.window.showInformationMessage("Assigned an ID to the selected case.");
         } catch (error) {
             logs.error(`Single-case ID assignment failed: ${error.message}`);
@@ -1070,7 +1158,8 @@ function activate(context) {
         { dispose() { disposed = true; testing.dispose(); clearInterval(timer); states.forEach(stop); } },
         ...Object.entries({
             pickRun: "pick", refresh: "refresh", clearRun: "deactivate", startRun: "start",
-            closeRun: "close", assignIds: "fix", validateCatalog: "refresh",
+            closeRun: "close", closeAndExport: "close-export", exportRun: "export", bindCommit: "bind",
+            assignIds: "fix", validateCatalog: "refresh",
         }).map(([name, action]) => vscode.commands.registerCommand(`qar.${name}`, (uri) => runCommand(action, uri))),
         ...Object.entries({ quickPass: "pass", quickFail: "fail", recordResult: "first", editComment: "comment", changeOutcome: "outcome" })
             .map(([name, action]) => vscode.commands.registerCommand(`qar.${name}`, (context) => updateResult(action, context))),

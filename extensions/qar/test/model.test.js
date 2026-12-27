@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { fileKey, filesystemPath, fingerprint, workspaceModel, bufferOverlays, detailIds, nextOutstanding, savedCase,
-    resultFields, recentCaseHistory, recentHistoryLimit, filterCases, rebaseRange } = require("../model");
+    resultFields, recentCaseHistory, recentHistoryLimit, filterCases, rebaseRange, closeAdvice } = require("../model");
 
 const root = path.resolve("checkout");
 const original = "auth.md";
@@ -59,6 +59,13 @@ assert.deepEqual(rebaseRange(range, [{ range: { start: { line: 12, character: 8 
     text: "more instructions" }]), range);
 assert.equal(rebaseRange(range, [{ range: { start: { line: 12, character: 0 }, end: { line: 13, character: 0 } },
     text: "" }]), undefined);
+
+assert.deepEqual(closeAdvice({ run: { bound_commit: "a" }, head: "a", dirty: false }), { warnings: [], canBind: false });
+assert.equal(closeAdvice({ run: { bound_commit: null }, head: "a", dirty: false }).canBind, true);
+assert.equal(closeAdvice({ run: { bound_commit: "a" }, head: "b", dirty: false }).canBind, true);
+assert.equal(closeAdvice({ run: { bound_commit: "a" }, head: "b", dirty: true }).canBind, false);
+assert.equal(closeAdvice({ run: { bound_commit: "a" }, head: "b", dirty: false }, 1).canBind, false);
+assert.ok(closeAdvice({ run: {}, head: null, dirty: null, git_error: "Git missing" }).warnings.length >= 2);
 
 const incomplete = workspaceModel({ ...index, absence_reliable: false }, run);
 assert.deepEqual(incomplete.orphaned, []);

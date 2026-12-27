@@ -2,7 +2,7 @@
   "name": "qar",
   "displayName": "qar",
   "description": "Inspect and record results for a standalone qar run beside your Markdown checklist.",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "publisher": "EkaSe",
   "engines": {
     "vscode": "^1.85.0"
@@ -41,6 +41,25 @@
       }
     },
     "commands": [
+      {
+        "command": "qar.exportRun",
+        "title": "Export JSON...",
+        "category": "qar",
+        "icon": "$(export)",
+        "enablement": "qar.runClosed"
+      },
+      {
+        "command": "qar.closeAndExport",
+        "title": "Close and Export...",
+        "category": "qar",
+        "enablement": "qar.runOpen"
+      },
+      {
+        "command": "qar.bindCommit",
+        "title": "Bind Current Commit...",
+        "category": "qar",
+        "enablement": "qar.runOpen"
+      },
       {
         "command": "qar.assignCaseId",
         "title": "Assign ID to Case",
@@ -167,6 +186,19 @@
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "qar.exportRun",
+          "when": "view == qar.run && qar.runClosed",
+          "group": "navigation@4"
+        },
+        {
+          "command": "qar.closeAndExport",
+          "when": "view == qar.run && qar.runOpen"
+        },
+        {
+          "command": "qar.bindCommit",
+          "when": "view == qar.run && qar.runOpen"
+        },
         {
           "command": "qar.filterCases",
           "when": "view == qar.run && qar.runActive",

@@ -72,7 +72,7 @@ async function expectGutterIcon(page, checkbox, icon) {
     }, { checkbox, icon }, { timeout: 15_000 });
 }
 
-async function check(page, cli, runId, report, source) {
+async function check(page, cli, runId, report, source, commit, archive) {
     await page.locator(".monaco-workbench").waitFor();
     await pick(page, "Control+p", "checklist.md", /checklist.md/);
     await page.locator(".activitybar [aria-label^='Testing']").first().click();
@@ -122,8 +122,6 @@ async function check(page, cli, runId, report, source) {
         )));
     assert.match(await fs.readFile(source, "utf8"), /Added during execution <!-- test id=19 -->/);
     assert.match(await fs.readFile(source, "utf8"), /- \[ \] Other draft\n/);
-    await cli("fix");
-    await page.waitForFunction(() => document.querySelectorAll(".monaco-editor .squiggly-error").length === 0);
     await goLine(page, 3, 35);
     await page.keyboard.press("Control+.");
     await page.locator(".action-widget .monaco-list-row").filter({ hasText: "Include in Run" }).click();
@@ -132,6 +130,8 @@ async function check(page, cli, runId, report, source) {
     assert.equal(members.cases.length, 3);
     assert.equal(members.cases.find((row) => row.label === "Added during execution").included, true);
     assert.equal(await page.locator(".codelens-decoration").getByText("Include in Run", { exact: true }).count(), 0);
+    await cli("fix");
+    await page.waitForFunction(() => document.querySelectorAll(".monaco-editor .squiggly-error").length === 0);
 
     await goLine(page, 2, 10);
     await page.locator(".codelens-decoration").first().waitFor();
@@ -162,7 +162,7 @@ async function check(page, cli, runId, report, source) {
         JSON.stringify(sample) !== JSON.stringify(samples[index - 1]));
     assert.ok(Math.max(...tops) - Math.min(...tops) <= 1,
         `CodeLens must not shift the instruction row while typing: ${JSON.stringify(changes)}`);
-    await page.keyboard.press("Control+z");
+    await pick(page, "Control+Shift+p", ">File: Revert File", /File: Revert File/);
 
     await filter(page, "Automated results");
     const listing = sidebar.locator("[role='treeitem'][aria-level='2']");
@@ -172,6 +172,71 @@ async function check(page, cli, runId, report, source) {
     await filter(page, "Manual results");
     await cli("result", "record", runId, "18", "--status", "passed", "--execution-source", "manual");
     await listing.getByText(`#18 · ${otherCase}`, { exact: true }).waitFor();
+
+    await fs.appendFile(source, "- [ ] Copied case <!-- test id=19 -->\n");
+    await page.locator(".monaco-editor .view-line").filter({ hasText: "Copied case" }).waitFor();
+    await page.waitForFunction(() => document.querySelectorAll(".monaco-editor .squiggly-error").length > 0);
+    await goLine(page, 5, 28);
+    await page.keyboard.press("Control+.");
+    await page.locator(".action-widget .monaco-list-row").filter({ hasText: "Assign a new ID to this copy" }).click();
+    await page.waitForFunction(() => [...document.querySelectorAll(".monaco-editor .view-line")]
+        .some((row) => row.textContent.replace(/\s/g, " ").includes("Copied case <!-- test id=21 -->")));
+    const saved = await fs.readFile(source, "utf8");
+    assert.match(saved, /Added during execution <!-- test id=19 -->/);
+    assert.match(saved, /Copied case <!-- test id=21 -->/);
+    assert.equal((await cli("run", "cases", runId, "--id", "19")).cases[0].included, true);
+
+    await pick(page, "Control+Shift+p", ">qar: Close Run", /qar: Close Run/);
+    const dialog = page.locator(".monaco-dialog-box[role='dialog']");
+    await dialog.getByText(/This run has no bound Git commit/).waitFor();
+    const warning = await dialog.innerText();
+    assert.match(warning, /uncommitted changes/);
+    assert.match(warning, /runs\.db/);
+    assert.doesNotMatch(warning, /excluded case\(s\)/);
+    await page.keyboard.press("Escape");
+    assert.equal((await cli("run", "list")).runs[0].state, "open");
+
+    const hash = await commit();
+    await pick(page, "Control+Shift+p", ">qar: Close and Export", /qar: Close and Export/);
+    await dialog.getByRole("button", { name: "Bind Commit and Close", exact: true }).click();
+    await saveArchive(page, archive);
+    const archiveText = await readExport(archive);
+    const exported = JSON.parse(archiveText);
+    assert.equal(exported.format_version, 2);
+    assert.equal(exported.run.state, "closed");
+    assert.equal(exported.run.starting_commit, null);
+    assert.equal(exported.run.bound_commit, hash);
+    assert.equal(exported.run.binding_revision, "1");
+    assert.equal(exported.cases.length, 3);
+
+    await pick(page, "Control+Shift+p", ">qar: Export JSON", /qar: Export JSON/);
+    await saveArchive(page, `${archive}.copy.json`);
+    assert.equal(archiveText, await readExport(`${archive}.copy.json`));
+    await pick(page, "Control+Shift+p", ">qar: Export JSON", /qar: Export JSON/);
+    await page.locator(".quick-input-widget").getByText("Export closed qar run", { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator(".quick-input-widget").waitFor({ state: "hidden" });
+    assert.equal((await cli("run", "list")).runs[0].state, "closed");
+}
+
+async function readExport(file) {
+    for (let attempt = 0; attempt < 100; attempt++) {
+        try { return await fs.readFile(file, "utf8"); }
+        catch (error) { if (error.code !== "ENOENT") throw error; }
+        await delay(100);
+    }
+    throw new Error(`The UI did not export ${file}`);
+}
+
+async function saveArchive(page, destination) {
+    await page.locator(".quick-input-widget").getByText("Export closed qar run", { exact: true }).waitFor();
+    const input = page.locator(".quick-input-widget input");
+    await input.waitFor();
+    await input.fill(destination);
+    // The simple file picker resolves a typed path asynchronously before acceptance.
+    await page.waitForTimeout(300);
+    await page.locator(".quick-input-widget").getByRole("button", { name: "OK", exact: true }).click();
+    await page.locator(".quick-input-widget").waitFor({ state: "hidden" });
 }
 
 async function main() {
@@ -219,6 +284,7 @@ async function main() {
                 "workbench.startupEditor": "none",
                 "workbench.list.openMode": "singleClick",
                 "window.dialogStyle": "custom",
+                "files.simpleDialog.enable": true,
                 "chat.disableAIFeatures": true,
                 "telemetry.telemetryLevel": "off",
                 "update.mode": "none",
@@ -254,8 +320,16 @@ async function main() {
         });
         page.on("pageerror", (error) => { diagnostics = (diagnostics + "\n" + error.stack).slice(-12000); });
         page.setDefaultTimeout(15_000);
-        await check(page, cli, run.id, report, path.join(checkout, "cases", "checklist.md"));
-        console.log("Verified live results, membership, single-ID/comment actions, filtering and stable editor annotations.");
+        const commit = async () => {
+            const options = { cwd: checkout, env, windowsHide: true };
+            await execute("git", ["add", "."], options);
+            await execute("git", ["-c", "user.name=UI fixture", "-c", "user.email=fixture@example.invalid",
+                "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Saved checklist"], options);
+            return (await execute("git", ["rev-parse", "HEAD"], options)).stdout.trim();
+        };
+        await check(page, cli, run.id, report, path.join(checkout, "cases", "checklist.md"),
+            commit, path.join(scratch, "closed-run.json"));
+        console.log("Verified live results, membership, copied-case IDs, stable annotations, commit binding and closed-run UI export.");
     } catch (error) {
         if (page) {
             const screenshot = path.join(output, "junit-refresh-failure.png");

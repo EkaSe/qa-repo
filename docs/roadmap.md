@@ -7,8 +7,8 @@
 - Markdown checklist parsing, source-preserving ID insertion, offline allocation, and draft/publish validation of working files or Git commits.
 - Working-tree run creation and explicit open-run inclusion/exclusion in SQLite. The standalone CLI lists runs, queries cases, records revision-checked outcomes and comments, resets results, and closes runs.
 - Local JUnit XML import for first results explicitly linked by QAR case ID, with a dry run.
-- Deterministic closed-run JSON export. SQLite is the sole execution backend.
-- Native VS Code execution with per-folder run lifecycle, live CLI refresh, saved and unsaved indexing, Test Explorer, Pass and Fail CodeLens actions, revision-checked edits, and a case sidebar with recent local history.
+- Deterministic closed-run JSON export through CLI and VS Code, with Close and Export and advisory commit binding. SQLite is the sole execution backend.
+- Native VS Code execution with per-folder run lifecycle, live CLI refresh, saved and unsaved indexing, Test Explorer, Pass and Fail CodeLens actions, revision-checked edits, selected/copied ID fixes, and a case sidebar with recent local history. Inclusion checks target uniqueness without requiring unrelated drafts to be complete.
 - Windows/Linux CI, managed self-test catalog, and standalone release build.
 
 The shared-execution implementation and its documentation are preserved on [codex/shared-execution](https://github.com/EkaSe/qa-repo/tree/codex/shared-execution).

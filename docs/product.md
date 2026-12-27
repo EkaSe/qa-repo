@@ -16,6 +16,8 @@ Use `qar init` to configure the managed directory. Write checklists in your edit
 4. **Resume** by choosing a run from a list showing name, creation date, progress, and open or closed state. Resuming preserves membership and results across repository changes.
 5. **Close** even with unexecuted or orphaned cases and uncommitted edits. Permanently remove excluded cases and their results from this run, then freeze included membership, labels, paths, results, and closure time. A second close fails and preserves the original timestamp.
 
+Creation records the observed Git HEAD when available as the immutable starting commit and initial bound commit. Existing runs start with unknown commit metadata. Binding is advisory: it associates a run with a commit without asserting which instructions were executed. Explicitly bind or update to the current HEAD only from a clean checkout. QAR creates no Git commits and never changes membership or results when binding.
+
 ## VS Code execution
 
 VS Code is the primary interactive interface. Activate one run per workspace folder. Switching or deactivating a run changes the annotations while preserving editor tabs and cursor positions. Edit and save the original Markdown as usual. Git handles review and publication.
@@ -28,7 +30,9 @@ Use **qar: Edit Comment...** to edit or clear a saved single-line comment. Use *
 
 Unsaved edits in existing managed files participate in gutter matching and Problems diagnostics. A write requires the same unique ID in the saved file and the current editor index. Save newly assigned or moved IDs before recording against them. **qar: Assign Missing IDs** runs the existing allocator explicitly after you save the managed files. Use **qar: Validate Catalog** to check the catalog without activating a run.
 
-Use **Include in Run** from the identity comment's suggested actions or the QAR view. New members require a valid saved catalog. **Exclude from Run** removes the selected case from progress and disables result writes. Its result and comment remain available for re-inclusion while the run is open. The sidebar lists excluded cases for restoration, including those absent from the workspace. Closing permanently discards these excluded records from the run, its history and export. Source files are unaffected. **Assign ID to this case** allocates only the selected case after saving managed files. The explicit bulk allocation command remains available.
+Use **Include in Run** from the identity comment's suggested actions or the QAR view. A new member needs a unique saved ID; unrelated missing IDs or duplicates do not block inclusion. Unreadable files and malformed metadata that could hide the target ID still block it. **Exclude from Run** removes the selected case from progress and disables result writes. Its result and comment remain available for re-inclusion while the run is open. The sidebar lists excluded cases for restoration, including those absent from the workspace. Closing permanently discards these excluded records from the run, its history and export. Source files are unaffected. **Assign ID to this case** allocates only the selected case after saving managed files. A copied case with a duplicate ID offers **Assign a new ID to this copy**, replacing only its ID and leaving the original and its result intact. The explicit bulk allocation command remains available.
+
+**Close Run** and **Close and Export** warn about a missing commit binding, changed HEAD, uncommitted files and unsaved editor buffers. Users can bind/update to a clean current commit, cancel to resolve changes in Git, or explicitly close anyway. The confirmation shows the local database location and warns about excluded cases only when any exist. These warnings do not prevent closure.
 
 The QAR view's filter lists all cases, automated results, manual results, agent results, or cases outside the run. Execution filters use the latest outcome's execution source. They describe recorded executions. Not Included covers both excluded members and saved cases added since creation. Filtering changes the displayed list and leaves run membership intact.
 
@@ -58,5 +62,7 @@ To record a completed automated suite, import its [JUnit XML report](cli.md#juni
 ## Archives and history
 
 Export a closed run to one versioned JSON file. Users may commit it outside the managed catalog. The archive contains the full execution record, including orphaned members, and can be read without Git history or the original workspace. It preserves labels, not complete instructions. A future static HTML report can display the archived state.
+
+In the QAR view, select a closed run and choose **Export JSON…**, or use **Close and Export…** on an open run. Choose the destination in a Save dialog. Closure always saves to `.qar/runs.db`; it does not automatically create an archive or Git commit. Cancelling or failing export leaves the closed run available to export later. Closed runs remain selectable through **Select Run**.
 
 The VS Code **qar Run** view shows the current case’s status and comment and can load its final results from recent closed runs in the checkout. Each history entry includes the run label, original case path, date and outcome to help identify possible ID reuse. The case ID links the entries. Repository archive discovery is a later increment.

@@ -7,7 +7,7 @@ Verify the executable from `cargo build-local` on native Windows and Linux. Foll
 | Area | Coverage |
 | --- | --- |
 | Markdown and Git | Rust fixtures and CLI tests cover Unicode, CRLF, exact source ranges, byte-preserving ID insertion, working-file and committed validation, and identity conflicts across files. |
-| Allocation | Rust integration tests cover linked worktrees, shared locking, pending legacy seed and counter reconciliation, corrupt counters, and partially failed edits. |
+| Allocation | Rust integration tests cover linked worktrees, shared locking, pending legacy seed and counter reconciliation, corrupt counters, selected copied-ID replacement, and partially failed edits. |
 | Execution and archives | Separate CLI processes test saved working-file creation, explicit inclusion/exclusion, result preservation until closure, schema migration, result writes without source, revision conflicts, bounded contention, closure ordering, provenance, closed-only export, deterministic JSON and competing exports. |
 
 Run `cargo test --locked` and repeat the [release smoke](../cases/README.md#release-smoke) on the final packaged binary. For a recovery trial, terminate only a disposable writer, reopen the database, and confirm the last acknowledged state is intact. Review both stdout and stderr. Keep inputs and command output for failures, then clean up temporary files and processes.
@@ -19,7 +19,7 @@ Use the [managed cases](../cases/README.md) to work through release scenarios. U
 ### End-to-end test candidates
 
 - **Packaged CLI.** The current Rust subprocess tests cover CLI behavior. A small Python release harness would be useful for driving an unpacked binary on Windows and Linux if we need release fixtures that run without Cargo. The first scenario would cover run creation, JUnit import, concurrent or repeated writes, closure, and export.
-- **VS Code desktop.** The [Playwright regression](development.md#vs-code-preview) opens an isolated Development Host and checks live JUnit results, membership, single-ID/comment actions, filtered listings and annotation stability while typing. Keep a focused manual smoke check for gutter clicks and keyboard behavior.
+- **VS Code desktop.** The [Playwright regression](development.md#vs-code-preview) opens an isolated Development Host and checks live JUnit results, membership, selected/copied ID actions, filtering, annotation stability, advisory commit binding and closed-run export/cancellation. Keep a focused manual smoke check for gutter clicks and keyboard behavior.
 - **Browser workflows.** [pytest with Playwright](https://playwright.dev/python/docs/intro) fits browser applications being tested through qar and a future HTML archive report. Attach explicit case IDs to the JUnit results when the browser scenario covers a managed checklist case.
 
 ## Performance checks
