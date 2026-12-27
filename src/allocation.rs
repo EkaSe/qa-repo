@@ -168,6 +168,39 @@ pub struct FixSession {
     _lock: storage_fs::LockGuard,
 }
 
+/// Owns one persisted reservation and its catalog lock until applied or dropped.
+/// It cannot be constructed from a caller-supplied range or applied twice.
+///
+/// ```compile_fail
+/// fn reuse(reservation: qar::allocation::ReservedFix) {
+///     let _ = reservation.apply();
+///     let _ = reservation.apply();
+/// }
+/// ```
+pub struct ReservedFix {
+    session: FixSession,
+    allocation: Option<Allocation>,
+}
+
+impl std::fmt::Debug for ReservedFix {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ReservedFix")
+            .field("allocation", &self.allocation)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ReservedFix {
+    pub fn allocation(&self) -> Option<&Allocation> {
+        self.allocation.as_ref()
+    }
+
+    pub fn apply(self) -> Result<FixReport, Error> {
+        self.session.apply(AllocationMode::Offline, self.allocation)
+    }
+}
+
 impl FixSession {
     pub fn open(start: &Path) -> Result<Self, Error> {
         Self::load(start, false)
@@ -337,7 +370,15 @@ impl FixSession {
         Ok(())
     }
 
-    pub fn allocate_offline(&self) -> Result<Option<Allocation>, Error> {
+    pub fn allocate_offline(self) -> Result<ReservedFix, Error> {
+        let allocation = self.reserve_offline()?;
+        Ok(ReservedFix {
+            session: self,
+            allocation,
+        })
+    }
+
+    fn reserve_offline(&self) -> Result<Option<Allocation>, Error> {
         if self.count == 0 {
             return Ok(None);
         }
@@ -482,7 +523,7 @@ impl FixSession {
         Ok(edited)
     }
 
-    pub fn apply(
+    fn apply(
         self,
         mode: AllocationMode,
         allocation: Option<Allocation>,

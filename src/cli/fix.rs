@@ -79,17 +79,14 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
                 .into(),
         );
     }
-    let allocation = session.allocate_offline().map_err(|e| e.to_string())?;
-    let consumed = allocation
-        .as_ref()
+    let reservation = session.allocate_offline().map_err(|e| e.to_string())?;
+    let consumed = reservation
+        .allocation()
         .map(|range| format!("{}..{}", range.first, range.last));
-    let report =
-        session
-            .apply(AllocationMode::Offline, allocation)
-            .map_err(|e| match consumed {
-                Some(range) => format!("{e}; allocated range {range} remains consumed"),
-                None => e.to_string(),
-            })?;
+    let report = reservation.apply().map_err(|e| match consumed {
+        Some(range) => format!("{e}; allocated range {range} remains consumed"),
+        None => e.to_string(),
+    })?;
     if format == "json" {
         return Ok(format!(
             "{}\n",

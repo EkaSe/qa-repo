@@ -1,4 +1,4 @@
-use qar::{AllocationMode, allocation::FixSession};
+use qar::allocation::FixSession;
 use std::{fs, path::Path, process::Command};
 use tempfile::{TempDir, tempdir};
 
@@ -35,13 +35,38 @@ fn repository() -> TempDir {
 }
 fn fix(root: &Path) -> qar::allocation::FixReport {
     let session = FixSession::open(root).unwrap();
-    let allocation = session.allocate_offline().unwrap();
-    session.apply(AllocationMode::Offline, allocation).unwrap()
+    let reservation = session.allocate_offline().unwrap();
+    reservation.apply().unwrap()
 }
 fn counter(root: &Path) -> String {
     let value: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join(".git/qar-allocation.json")).unwrap()).unwrap();
     value["last_id"].as_str().unwrap().into()
+}
+
+#[test]
+fn dropping_a_reservation_consumes_its_range_without_editing_source() {
+    let repo = repository();
+    let path = repo.path().join("cases/a.md");
+    fs::write(&path, "- [ ] Original\n").unwrap();
+    let reservation = FixSession::open(repo.path())
+        .unwrap()
+        .allocate_offline()
+        .unwrap();
+    assert_eq!(reservation.allocation().unwrap().first, "1");
+    drop(reservation);
+    assert_eq!(counter(repo.path()), "1");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "- [ ] Original\n");
+    let next = FixSession::open(repo.path())
+        .unwrap()
+        .allocate_offline()
+        .unwrap();
+    assert_eq!(next.allocation().unwrap().first, "2");
+    next.apply().unwrap();
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "- [ ] Original <!-- test id=2 -->\n"
+    );
 }
 
 #[test]
@@ -59,8 +84,8 @@ fn copied_case_gets_one_fresh_id_without_changing_original_or_other_duplicates()
         &qar::source_fingerprint(source),
     )
     .unwrap();
-    let allocation = session.allocate_offline().unwrap();
-    let report = session.apply(AllocationMode::Offline, allocation).unwrap();
+    let reservation = session.allocate_offline().unwrap();
+    let report = reservation.apply().unwrap();
     assert_eq!(report.assigned, 1);
     assert_eq!(counter(root.path()), "901");
     assert_eq!(
@@ -170,15 +195,9 @@ fn source_changes_consume_numbers_without_overwriting_the_edit() {
     let root = repo.path();
     fs::write(root.join("cases/a.md"), "- [ ] Original\n").unwrap();
     let session = FixSession::open(root).unwrap();
-    let allocation = session.allocate_offline().unwrap();
+    let reservation = session.allocate_offline().unwrap();
     fs::write(root.join("cases/a.md"), "- [ ] Edited\n").unwrap();
-    assert_eq!(
-        session
-            .apply(AllocationMode::Offline, allocation)
-            .unwrap_err()
-            .code,
-        "source_changed"
-    );
+    assert_eq!(reservation.apply().unwrap_err().code, "source_changed");
     assert_eq!(counter(root), "1");
     assert_eq!(fix(root).allocation.unwrap().first, "2");
     assert_eq!(
@@ -265,8 +284,8 @@ fn partial_file_failure_keeps_successful_edits_and_consumes_the_range() {
     readonly.set_readonly(true);
     fs::set_permissions(&blocked, readonly).unwrap();
     let session = FixSession::open(root).unwrap();
-    let allocation = session.allocate_offline().unwrap();
-    let result = session.apply(AllocationMode::Offline, allocation);
+    let reservation = session.allocate_offline().unwrap();
+    let result = reservation.apply();
     fs::set_permissions(&blocked, permissions).unwrap();
     let error = result.unwrap_err();
     assert_eq!(error.code, "readonly_source");
