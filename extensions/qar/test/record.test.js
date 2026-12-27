@@ -97,6 +97,23 @@ async function testExecution() {
         assert.equal(ordinary.result.status, "blocked");
         assert.equal(ordinary.result.execution_source, "manual");
         assert.equal(ordinary.result.attribution.writer.name, "Editor test");
+        const cancellationRun = await create();
+        const cancellationTarget = await target(cancellationRun);
+        let currentTarget = true;
+        const cancelledCall = async (args) => {
+            assert.notEqual(args[0], "result", "a cancelled submission must not reach a result write");
+            const response = await call(args);
+            if (args[0] === "catalog") currentTarget = false;
+            return response;
+        };
+        await assert.rejects(recordFirstResult(cancelledCall, cancellationTarget, "passed", () => currentTarget),
+            code("action_cancelled"));
+        assert.equal((await getRun(cancellationRun.id)).cases[0].result, null);
+        currentTarget = true;
+        const existingTarget = await target(run, 1, captureExistingTarget);
+        await assert.rejects(editExistingResult(cancelledCall, existingTarget,
+            { kind: "comment", comment: "Not saved after the target changed" }, () => currentTarget), code("action_cancelled"));
+        assert.deepEqual((await getRun(run.id)).cases[1].result, ordinary.result);
         await call(["result", "reset", run.id, "2", "--expected-revision", ordinary.result.revision]);
         await assert.rejects(() => target(run, 1), code("result_exists"));
         assert.equal((await getRun(run.id)).cases[1].result.status, "not_run");

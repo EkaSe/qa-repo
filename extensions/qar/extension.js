@@ -2,8 +2,8 @@ const path = require("node:path");
 const vscode = require("vscode");
 const { invoke } = require("./cli");
 const { labels, fingerprint, filesystemPath, fileKey, workspaceModel, inside, bufferOverlays, detailIds, nextOutstanding, savedCase,
-    resultFields, recentCaseHistory, recentHistoryLimit, filterCases, rebaseRange, closeAdvice } = require("./model");
-const { captureTarget, captureExistingTarget, recordFirstResult, editExistingResult } = require("./record");
+    resultFields, recentCaseHistory, recentHistoryLimit, filterCases, rebaseRange, closeAdvice, isCatalogDocument } = require("./model");
+const { captureTarget, captureExistingTarget, recordFirstResult, editExistingResult, ensureCurrent } = require("./record");
 const { createTestingPrototype } = require("./testing");
 
 const outcomeOptions = ["passed", "failed", "skipped", "blocked"].map((status) => ({
@@ -79,7 +79,6 @@ function activate(context) {
     let disposed = false;
     let focused;
     let recording = false;
-    let editorVersion = 0;
     let panelCursor;
     const bundled = context.asAbsolutePath(path.join("bin", process.platform === "win32" ? "qar.exe" : "qar"));
     const folders = () => vscode.env.remoteName ? [] : (vscode.workspace.workspaceFolders ?? [])
@@ -966,7 +965,10 @@ function activate(context) {
         }
         const expectedRun = nativeCase?.runId ?? editorContext?.runId;
         const expectedCase = nativeCase?.id ?? editorContext?.caseId;
-        if (expectedRun && expectedRun !== activeRun) return;
+        if (expectedRun && expectedRun !== activeRun) {
+            vscode.window.showWarningMessage("The active run changed. The result was not saved. Review the current run and try again.");
+            return;
+        }
 
         const line = contextual ? editorContext.lineNumber - 1 : editor.selection.active.line;
         const version = document.version;
@@ -976,7 +978,7 @@ function activate(context) {
         let checkedVersion;
         const sameTarget = () => !token?.isCancellationRequested && sameRun() && vscode.window.visibleTextEditors.includes(editor) &&
             (contextual || (vscode.window.activeTextEditor === editor && editor.selection.active.line === line)) &&
-            document.version === version && (checkedVersion === undefined || editorVersion === checkedVersion) &&
+            document.version === version && (checkedVersion === undefined || state.catalogVersion === checkedVersion) &&
             vscode.workspace.getConfiguration("qar").get("executablePath") === executable;
         let attempted = false;
         let draft;
@@ -990,7 +992,7 @@ function activate(context) {
                 if (args[0] !== "catalog") {
                     return read(args);
                 }
-                checkedVersion = editorVersion;
+                checkedVersion = state.catalogVersion;
                 const { disk, index, root } = await readIndex(state, undefined, read);
                 if (!savedCase(disk, root, target.fileKey, target.caseId)) {
                     throw new Error("Save the case with a unique ID and resolve any saved catalog errors before recording.");
@@ -1002,29 +1004,28 @@ function activate(context) {
             if (nativeCase) {
                 const location = observedModel.locations.find((row) =>
                     row.id === nativeCase.id && fileKey(row.absolute) === file && row.range.start.line === line);
-                if (!location || !sameTarget()) return;
+                ensureCurrent(() => !!location && sameTarget());
                 const observed = await read(["run", "cases", activeRun, "--id", nativeCase.id]);
-                if (!sameTarget()) return;
+                ensureCurrent(sameTarget);
                 observedModel = workspaceModel(state.index, observed);
                 action = observedModel.members.get(nativeCase.id)?.result ? "outcome" : "first";
             }
             if (action === "comment" || action === "outcome") {
                 if (!nativeCase) {
                     const initial = captureExistingTarget(observedModel, file, line, sha256);
-                    if (expectedCase && initial.caseId !== expectedCase) return;
+                    ensureCurrent(() => !expectedCase || initial.caseId === expectedCase);
                     const observed = await read(["run", "cases", activeRun, "--id", initial.caseId]);
-                    if (!sameTarget()) return;
+                    ensureCurrent(sameTarget);
                     observedModel = workspaceModel(state.index, observed);
                 }
-                if (!sameTarget()) {
-                    return;
-                }
+                ensureCurrent(sameTarget);
                 target = captureExistingTarget(observedModel, file, line, sha256);
-                if (expectedCase && target.caseId !== expectedCase) return;
+                ensureCurrent(() => !expectedCase || target.caseId === expectedCase);
                 const prefix = `${keyOf(state.folder)}:${target.runId}:${target.caseId}:`;
                 let key = prefix + action;
                 let choice = await chooseEdit(target, action, drafts.get(key), token, !!nativeCase);
-                if (choice?.comment && sameTarget()) {
+                if (choice?.comment) {
+                    ensureCurrent(sameTarget);
                     key = prefix + "comment";
                     choice = await chooseEdit(target, "comment", drafts.get(key), token);
                 }
@@ -1037,15 +1038,14 @@ function activate(context) {
                     return;
                 }
                 drafts.set(key, draft);
-                if (sameTarget()) {
-                    attempted = true;
-                    if (await editExistingResult(callForTarget, target, draft, sameTarget)) {
-                        drafts.delete(key);
-                    }
+                ensureCurrent(sameTarget);
+                attempted = true;
+                if (await editExistingResult(callForTarget, target, draft, sameTarget)) {
+                    drafts.delete(key);
                 }
             } else {
                 target = captureTarget(observedModel, file, line, sha256);
-                if (expectedCase && target.caseId !== expectedCase) return;
+                ensureCurrent(() => !expectedCase || target.caseId === expectedCase);
                 if (editorContext?.caseId) editor.selection = new vscode.Selection(line, 0, line, 0);
                 let status = { pass: "passed", fail: "failed" }[action];
                 if (!status) {
@@ -1053,13 +1053,16 @@ function activate(context) {
                         placeHolder: `Record a result for case ${target.caseId}`,
                     }, token))?.status;
                 }
-                if (status && sameTarget()) {
+                if (status) {
+                    ensureCurrent(sameTarget);
                     attempted = true;
                     await recordFirstResult(callForTarget, target, status, sameTarget);
                 }
             }
         } catch (error) {
-            if (sameRun()) {
+            if (error.code === "action_cancelled" && !disposed) {
+                vscode.window.showWarningMessage(error.message + (draft ? " Your draft is retained for review." : ""));
+            } else if (sameRun()) {
                 if (error.code === "result_exists") {
                     vscode.window.showWarningMessage("This case already has a saved result. qar kept it.");
                 } else if (error.code === "run_closed") {
@@ -1105,7 +1108,7 @@ function activate(context) {
         for (const folder of available) {
             const key = keyOf(folder);
             if (!states.has(key)) {
-                const state = { folder, runId: saved[key], watchers: [], selection: 0 };
+                const state = { folder, runId: saved[key], watchers: [], selection: 0, catalogVersion: 0 };
                 states.set(key, state);
                 if (state.runId) {
                     void refresh(state, true);
@@ -1117,8 +1120,8 @@ function activate(context) {
 
     function editorChanged(document) {
         const state = stateFor(document.uri);
-        if (state && (path.extname(document.fileName) === ".md" || path.basename(document.fileName) === "qar.toml")) {
-            editorVersion += 1;
+        if (state && isCatalogDocument(state.index, document.fileName)) {
+            state.catalogVersion += 1;
             schedule(state, true);
         }
     }

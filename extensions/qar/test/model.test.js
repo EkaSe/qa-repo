@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { fileKey, filesystemPath, fingerprint, workspaceModel, bufferOverlays, detailIds, nextOutstanding, savedCase,
-    resultFields, recentCaseHistory, recentHistoryLimit, filterCases, rebaseRange, closeAdvice } = require("../model");
+    resultFields, recentCaseHistory, recentHistoryLimit, filterCases, rebaseRange, closeAdvice, isCatalogDocument } = require("../model");
 
 const root = path.resolve("checkout");
 const original = "auth.md";
@@ -28,6 +28,12 @@ const files = [
     { path: "unopened.md", cases: [{ id: "3", identity: "duplicate", range }] },
 ];
 const index = { repository_root: root, managed_directory: "cases", files, absence_reliable: true };
+assert.equal(isCatalogDocument(index, path.join(root, "cases", "auth.md")), true);
+assert.equal(isCatalogDocument(index, path.join(root, "qar.toml")), true);
+assert.equal(isCatalogDocument(index, path.join(root, "notes.md")), false);
+assert.equal(isCatalogDocument(index, path.join(root, "other", "qar.toml")), false);
+assert.equal(isCatalogDocument(index, path.resolve("another-checkout", "cases", "auth.md")), false);
+assert.equal(isCatalogDocument(index, path.join(root, "cases", "data.json")), false);
 const model = workspaceModel(index, run);
 assert.deepEqual(model.orphaned.map((member) => member.id), ["2"]);
 assert.deepEqual(model.unresolved.map((member) => member.id), ["3"]);

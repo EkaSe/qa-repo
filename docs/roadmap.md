@@ -35,6 +35,7 @@ The [target standalone workflow](product.md#local-run-workflow) supersedes the e
 - Historical ID reuse policy, coordination across independent clones, and reservation administration; no smart restoration.
 - Manual label editing and workspace handling of reused IDs.
 - Artifact replacement generation guards. Overwrite history is not required.
+- Incremental editor refresh-lifecycle extraction and stronger protocol/domain types, guided by concurrency tests.
 - Reopening, attempts/audit logs, timeout reconciliation, retention/deletion/GC, hostile filesystem races and validation-cache versioning.
 - Separately versioned suites and cross-repository runs remain outside scope.
 

@@ -55,6 +55,13 @@ function inside(directory, file) {
     return !!relative && relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
 }
 
+function isCatalogDocument(index, file) {
+    if (!index) return path.extname(file) === ".md" || path.basename(file) === "qar.toml";
+    const root = filesystemPath(index.repository_root);
+    return fileKey(file) === fileKey(path.join(root, "qar.toml")) ||
+        (path.extname(file) === ".md" && inside(path.join(root, index.managed_directory), file));
+}
+
 function bufferOverlays(index, dirty) {
     const root = path.join(filesystemPath(index.repository_root), index.managed_directory);
     return Object.fromEntries(index.files.flatMap((file) => {
@@ -217,4 +224,5 @@ module.exports = {
     resultFields, recentCaseHistory, recentHistoryLimit,
     filterCases, rebaseRange,
     closeAdvice,
+    isCatalogDocument,
 };

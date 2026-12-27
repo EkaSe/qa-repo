@@ -110,6 +110,19 @@ async function check(page, cli, runId, report, source, commit, archive) {
     assert.deepEqual(restored.cases[0].result, excluded.cases[0].result);
     console.log("Verified external JUnit refresh and UI exclusion/restoration.");
 
+    await goLine(page, 2);
+    await pick(page, "Control+Shift+p", ">qar: Record Result", /qar: Record Result/);
+    await page.getByRole("option", { name: "Passed", exact: true }).waitFor();
+    const original = await fs.readFile(source, "utf8");
+    await fs.writeFile(source, original.replace(otherCase, `${otherCase} changed`));
+    await page.locator(".monaco-editor .view-line").filter({ hasText: `${otherCase} changed` }).waitFor();
+    await page.getByRole("option", { name: "Passed", exact: true }).click();
+    await page.getByText("The selected case, run or catalog changed. The result was not saved. Review it and try again.", { exact: true }).waitFor();
+    assert.equal((await cli("run", "cases", runId, "--id", "18")).cases[0].result, null);
+    await fs.writeFile(source, original);
+    await page.waitForFunction(() => ![...document.querySelectorAll(".monaco-editor .view-line")]
+        .some((row) => row.textContent.includes("outstanding changed")));
+
     await fs.appendFile(source, "- [ ] Added during execution\n- [ ] Other draft\n");
     await page.locator(".monaco-editor .view-line").filter({ hasText: "Added during execution" }).waitFor();
     await page.waitForFunction(() => document.querySelectorAll(".monaco-editor .squiggly-error").length === 2);

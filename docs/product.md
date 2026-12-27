@@ -49,7 +49,7 @@ An orphan is relative to the workspace being viewed. A branch switch can make it
 
 - Keep one current annotation per member. Outcomes are passed, failed, skipped, or blocked. Untouched cases have no record. Resetting to “Not run” retains a revisioned record.
 - First write requires absence and creates revision 1. Replacement requires the observed revision and increments it. Explicit replacement replaces all details, including clearing omitted details. Editor comment changes preserve unrelated JSON fields.
-- Refresh saved outcomes and progress when another client writes. Preserve drafts on conflicts or uncertain delivery and require review before replacement. Closure disables writes. Recording a result never changes the Markdown checkbox.
+- Refresh saved outcomes and progress when another client writes. Preserve drafts on conflicts or uncertain delivery and require review before replacement. If a changed case, run or catalog cancels submission, explicitly report that the result was not saved. Closure disables writes. Recording a result never changes the Markdown checkbox.
 
 ### Local attribution
 

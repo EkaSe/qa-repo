@@ -2,7 +2,7 @@
   "name": "qar",
   "displayName": "qar",
   "description": "Inspect and record results for a standalone qar run beside your Markdown checklist.",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "publisher": "EkaSe",
   "engines": {
     "vscode": "^1.85.0"

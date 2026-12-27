@@ -102,7 +102,7 @@ The **Execution sources** row counts the current outcomes recorded by automation
 
 Run `npm --prefix extensions/qar test` for extension checks and `cargo test --locked --test catalog_index` for the index contract. Run `cargo build-local` followed by `npm --prefix extensions/qar run test:execution` for the CLI integration checks, including concurrent edits, closure during a save, and preservation of evidence and execution source. The integration script also accepts an absolute executable path after `--`.
 
-The opt-in Desktop end-to-end test uses Playwright to check live JUnit results, membership changes with unrelated drafts, selected/copied ID assignment, filtered listings, stable annotations while typing, commit binding and closed-run export/cancellation. Run it from a graphical session with Node.js 22 or newer and VS Code Desktop installed. From the repository root, build qar and run the test with the actual VS Code executable (`Code.exe` on Windows).
+The opt-in Desktop end-to-end test uses Playwright to check live JUnit results, membership changes with unrelated drafts, selected/copied ID assignment, filtered listings, stable annotations while typing, commit binding, visible cancellation of changed-target submissions and closed-run export/cancellation. Run it from a graphical session with Node.js 22 or newer and VS Code Desktop installed. From the repository root, build qar and run the test with the actual VS Code executable (`Code.exe` on Windows).
 
 ```text
 cargo build --locked

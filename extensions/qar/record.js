@@ -1,6 +1,12 @@
 const { QarError } = require("./cli");
 const { workspaceModel } = require("./model");
 
+function ensureCurrent(isCurrent) {
+    if (!isCurrent()) {
+        throw new QarError("action_cancelled", "The selected case, run or catalog changed. The result was not saved. Review it and try again.");
+    }
+}
+
 function captureCase(model, fileKey, line, sha256) {
     if (model.run.state !== "open") {
         throw new QarError("run_closed", "This run is closed.");
@@ -41,13 +47,12 @@ function captureExistingTarget(...args) {
 }
 
 async function recheckTarget(call, target, isCurrent) {
+    ensureCurrent(isCurrent);
     const [index, run] = await Promise.all([
         call(["catalog", "index"]),
         call(["run", "cases", target.runId, "--id", target.caseId]),
     ]);
-    if (!isCurrent()) {
-        return;
-    }
+    ensureCurrent(isCurrent);
     const current = captureCase(workspaceModel(index, run), target.fileKey, target.line, target.sha256);
     if (current.caseId !== target.caseId || current.runId !== target.runId) {
         throw new QarError("source_changed", "The selected case changed. Refresh and try again.");
@@ -69,9 +74,6 @@ async function submit(call, args) {
 
 async function recordFirstResult(call, target, status, isCurrent) {
     const current = await recheckTarget(call, target, isCurrent);
-    if (!current) {
-        return;
-    }
     if (current.result !== null) {
         throw new QarError("result_exists", "This case already has a saved result.");
     }
@@ -83,9 +85,6 @@ async function recordFirstResult(call, target, status, isCurrent) {
 
 async function editExistingResult(call, target, edit, isCurrent) {
     const current = await recheckTarget(call, target, isCurrent);
-    if (!current) {
-        return;
-    }
     const revision = target.result.revision;
     if (current.result?.revision !== revision) {
         throw new QarError("revision_conflict", "This result changed while you were editing.");
@@ -102,4 +101,4 @@ async function editExistingResult(call, target, edit, isCurrent) {
     return submit(call, ["result", "set-status", ...expected, "--status", edit.status, "--execution-source", "manual"]);
 }
 
-module.exports = { captureTarget, captureExistingTarget, recordFirstResult, editExistingResult };
+module.exports = { captureTarget, captureExistingTarget, recordFirstResult, editExistingResult, ensureCurrent };
