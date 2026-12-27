@@ -415,6 +415,94 @@ fn schema_three_keeps_the_latest_run_commit_and_preserves_results() {
 }
 
 #[test]
+fn namespaced_junit_outcomes_reject_the_report_without_recording_false_passes() {
+    let lab = Checkout::new();
+    lab.source("- [ ] First <!-- test id=1 -->\n- [ ] Second <!-- test id=2 -->\n");
+    let run = lab.create();
+    let report = lab.root().join("namespaced.xml");
+    for outcome in ["failure", "error", "skipped"] {
+        for element in [
+            format!("<{outcome} xmlns='urn:unsupported'/>"),
+            format!("<x:{outcome} xmlns:x='urn:unsupported'/>"),
+        ] {
+            fs::write(&report, format!("<testsuite><testcase><properties><property name='qar.case_id' value='1'/></properties></testcase><testcase><properties><property name='qar.case_id' value='2'/></properties>{element}</testcase></testsuite>")).unwrap();
+            for preview in [false, true] {
+                let mut args = vec![
+                    "result",
+                    "import-junit",
+                    &run,
+                    "--report",
+                    report.to_str().unwrap(),
+                ];
+                if preview {
+                    args.push("--dry-run");
+                }
+                rejected(
+                    &lab.command(&args).output().unwrap(),
+                    2,
+                    "invalid_junit_report",
+                );
+                assert!(
+                    lab.run(&["run", "cases", &run])["cases"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|case| case["result"].is_null())
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn explicit_null_and_absent_details_allow_the_same_comment_operations() {
+    let lab = Checkout::new();
+    lab.source("- [ ] First <!-- test id=1 -->\n- [ ] Second <!-- test id=2 -->\n");
+    let run = lab.create();
+    let details = lab.root().join("details.json");
+    fs::write(&details, "null").unwrap();
+    for id in ["1", "2"] {
+        let mut args = vec![
+            "result",
+            "record",
+            &run,
+            id,
+            "--status",
+            "passed",
+            "--execution-source",
+            "automation",
+        ];
+        if id == "2" {
+            args.extend(["--details-file", details.to_str().unwrap()]);
+        }
+        lab.run(&args);
+        let cleared = lab.run(&[
+            "result",
+            "comment",
+            &run,
+            id,
+            "--expected-revision",
+            "1",
+            "--clear",
+        ]);
+        assert!(cleared["result"]["details"].is_null());
+        let edited = lab.run(&[
+            "result",
+            "comment",
+            &run,
+            id,
+            "--expected-revision",
+            "2",
+            "--comment",
+            "Evidence",
+        ]);
+        assert_eq!(edited["result"]["details"], json!({"comment":"Evidence"}));
+        assert_eq!(edited["result"]["execution_source"], "automation");
+        assert_eq!(edited["result"]["status"], "passed");
+    }
+}
+
+#[test]
 fn exclusion_serializes_with_external_result_writes() {
     let lab = Checkout::new();
     lab.source("- [ ] First <!-- test id=1 -->\n");

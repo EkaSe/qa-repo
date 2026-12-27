@@ -989,9 +989,9 @@ pub fn update(
         )?,
         Change::Comment { comment, .. } => {
             let prior = prior.ok_or(RunError::ResultMissing)?;
-            let absent = prior.details.is_none();
+            let absent = matches!(prior.details, None | Some(Value::Null));
             let mut details = match prior.details {
-                None => serde_json::Map::new(),
+                None | Some(Value::Null) => serde_json::Map::new(),
                 Some(Value::Object(fields)) => fields,
                 Some(_) => {
                     return Err(error(

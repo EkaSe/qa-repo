@@ -82,6 +82,16 @@ fn mapped_result<'a>(testcase: Node<'a, '_>) -> Result<Option<(&'a str, ResultSt
         .ok_or_else(|| {
             invalid("qar.case_id must have a positive decimal value without leading zeros")
         })?;
+    for node in testcase.children().filter(Node::is_element) {
+        if matches!(node.tag_name().name(), "failure" | "error" | "skipped")
+            && node.tag_name().namespace().is_some()
+        {
+            return Err(invalid(format!(
+                "Case {id} has an unsupported namespace on its {} outcome",
+                node.tag_name().name()
+            )));
+        }
+    }
     let failed = testcase
         .children()
         .any(|node| tag(node, "failure") || tag(node, "error"));
