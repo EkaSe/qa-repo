@@ -302,10 +302,9 @@ fn execute(args: &[OsString]) -> Result<(Value, String), CreateError> {
             options.finish()?;
             let status = execution::inspect_git(&root, id(run)?)?;
             let message = format!(
-                "{}\nStarting commit: {}\nBound commit: {}\nLocal HEAD: {}\nCheckout: {}\nExcluded cases: {}{}",
+                "{}\nCommit: {}\nLocal HEAD: {}\nCheckout: {}\nExcluded cases: {}{}",
                 one_line(&status.run),
-                status.run.starting_commit.as_deref().unwrap_or("unknown"),
-                status.run.bound_commit.as_deref().unwrap_or("none"),
+                status.run.commit_id.as_deref().unwrap_or("none"),
                 status.head.as_deref().unwrap_or("unavailable"),
                 match status.dirty {
                     Some(true) => "uncommitted changes",

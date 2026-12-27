@@ -229,8 +229,7 @@ fn commit_binding_is_advisory_revision_checked_and_frozen_on_close() {
     let first = git(&["rev-parse", "HEAD"]);
     let run = lab.create();
     let initial = lab.run(&["run", "inspect-git", &run]);
-    assert_eq!(initial["run"]["starting_commit"], first);
-    assert_eq!(initial["run"]["bound_commit"], first);
+    assert_eq!(initial["run"]["commit_id"], first);
     assert_eq!(initial["dirty"], false);
     lab.source("- [ ] Updated <!-- test id=1 -->\n");
     assert_eq!(lab.run(&["run", "inspect-git", &run])["dirty"], true);
@@ -261,8 +260,7 @@ fn commit_binding_is_advisory_revision_checked_and_frozen_on_close() {
         "--expected-binding-revision",
         "0",
     ]);
-    assert_eq!(bound["starting_commit"], first);
-    assert_eq!(bound["bound_commit"], second);
+    assert_eq!(bound["commit_id"], second);
     assert_eq!(bound["binding_revision"], "1");
     rejected(
         &lab.command(&[
@@ -287,7 +285,7 @@ fn commit_binding_is_advisory_revision_checked_and_frozen_on_close() {
         "revision_conflict",
     );
     let closed = lab.run(&["run", "close", &run, "--expected-binding-revision", "1"]);
-    assert_eq!(closed["bound_commit"], second);
+    assert_eq!(closed["commit_id"], second);
     rejected(
         &lab.command(&[
             "run",
@@ -324,7 +322,7 @@ fn schema_one_migrates_existing_members_and_preserves_saved_results() {
     let db = rusqlite::Connection::open(lab.root().join(".qar/runs.db")).unwrap();
     db.execute_batch(
         "ALTER TABLE members DROP COLUMN included;
-        ALTER TABLE runs DROP COLUMN starting_commit; ALTER TABLE runs DROP COLUMN bound_commit;
+        ALTER TABLE runs DROP COLUMN commit_id;
         ALTER TABLE runs DROP COLUMN binding_revision; PRAGMA user_version = 1;",
     )
     .unwrap();
@@ -334,7 +332,7 @@ fn schema_one_migrates_existing_members_and_preserves_saved_results() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .unwrap(),
-        3
+        4
     );
 }
 
@@ -357,17 +355,63 @@ fn schema_two_preserves_excluded_results_and_adds_unknown_commit_metadata() {
     let before = lab.run(&["run", "cases", &run]);
     let db = rusqlite::Connection::open(lab.root().join(".qar/runs.db")).unwrap();
     db.execute_batch(
-        "ALTER TABLE runs DROP COLUMN starting_commit;
-        ALTER TABLE runs DROP COLUMN bound_commit; ALTER TABLE runs DROP COLUMN binding_revision;
+        "ALTER TABLE runs DROP COLUMN commit_id; ALTER TABLE runs DROP COLUMN binding_revision;
         PRAGMA user_version = 2;",
     )
     .unwrap();
     drop(db);
     assert_eq!(lab.run(&["run", "cases", &run]), before);
     let run = &lab.run(&["run", "list"])["runs"][0];
-    assert_eq!(run["starting_commit"], Value::Null);
-    assert_eq!(run["bound_commit"], Value::Null);
+    assert_eq!(run["commit_id"], Value::Null);
     assert_eq!(run["binding_revision"], "0");
+}
+
+#[test]
+fn schema_three_keeps_the_latest_run_commit_and_preserves_results() {
+    let lab = Checkout::new();
+    lab.source("- [ ] First <!-- test id=1 -->\n");
+    let run = lab.create();
+    lab.run(&[
+        "result",
+        "record",
+        &run,
+        "1",
+        "--status",
+        "passed",
+        "--execution-source",
+        "manual",
+    ]);
+    lab.run(&["run", "close", &run]);
+    let before = lab.run(&["run", "cases", &run]);
+    let db = rusqlite::Connection::open(lab.root().join(".qar/runs.db")).unwrap();
+    db.execute_batch(
+        "ALTER TABLE runs RENAME COLUMN commit_id TO bound_commit;
+        ALTER TABLE runs ADD COLUMN starting_commit TEXT;
+        UPDATE runs SET starting_commit = 'earlier', bound_commit = 'latest', binding_revision = 7;
+        PRAGMA user_version = 3;",
+    )
+    .unwrap();
+    drop(db);
+    let after = lab.run(&["run", "cases", &run]);
+    assert_eq!(after["cases"], before["cases"]);
+    assert_eq!(after["run"]["closed_at"], before["run"]["closed_at"]);
+    assert_eq!(after["run"]["commit_id"], "latest");
+    assert_eq!(after["run"]["binding_revision"], "7");
+    assert!(after["run"].get("starting_commit").is_none());
+    assert!(after["run"].get("bound_commit").is_none());
+    let db = rusqlite::Connection::open(lab.root().join(".qar/runs.db")).unwrap();
+    let columns = db
+        .prepare("SELECT name FROM pragma_table_info('runs')")
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert!(
+        !columns
+            .iter()
+            .any(|name| name == "starting_commit" || name == "bound_commit")
+    );
 }
 
 #[test]
@@ -907,7 +951,7 @@ fn closed_archive_is_deterministic_complete_and_never_replaces_a_file() {
     assert_eq!(saved, fs::read(&second).unwrap());
     assert_eq!(
         serde_json::from_slice::<Value>(&saved).unwrap(),
-        json!({"format_version":2,"run":closed,"cases":expected_cases}),
+        json!({"format_version":3,"run":closed,"cases":expected_cases}),
     );
     assert_eq!(expected_cases[0]["id"], "3");
     assert_eq!(expected_cases[0]["result"], Value::Null);

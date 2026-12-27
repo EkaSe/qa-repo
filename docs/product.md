@@ -16,7 +16,7 @@ Use `qar init` to configure the managed directory. Write checklists in your edit
 4. **Resume** by choosing a run from a list showing name, creation date, progress, and open or closed state. Resuming preserves membership and results across repository changes.
 5. **Close** even with unexecuted or orphaned cases and uncommitted edits. Permanently remove excluded cases and their results from this run, then freeze included membership, labels, paths, results, and closure time. A second close fails and preserves the original timestamp.
 
-Creation records the observed Git HEAD when available as the immutable starting commit and initial bound commit. Existing runs start with unknown commit metadata. Binding is advisory: it associates a run with a commit without asserting which instructions were executed. Explicitly bind or update to the current HEAD only from a clean checkout. QAR creates no Git commits and never changes membership or results when binding.
+Each run has one optional Git commit reference, initialized from the observed HEAD when available. Explicitly binding or updating to a clean current HEAD replaces this reference. Older runs can have no commit. The reference is advisory and does not establish which instructions were executed. QAR creates no Git commits and never changes membership or results when binding.
 
 ## VS Code execution
 

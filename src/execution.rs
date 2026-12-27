@@ -23,8 +23,7 @@ const SCHEMA: &str = "
         name TEXT,
         created_at TEXT NOT NULL,
         closed_at TEXT,
-        starting_commit TEXT,
-        bound_commit TEXT,
+        commit_id TEXT,
         binding_revision INTEGER NOT NULL DEFAULT 0 CHECK (binding_revision >= 0)
     ) STRICT;
     CREATE TABLE members (
@@ -48,7 +47,7 @@ const SCHEMA: &str = "
         CHECK ((status = 'not_run') = (execution_source IS NULL))
     ) STRICT;
     PRAGMA application_id = 1363235377;
-    PRAGMA user_version = 3;
+    PRAGMA user_version = 4;
 ";
 const APPLICATION_ID: i32 = 1363235377; // QAR1
 
@@ -74,8 +73,7 @@ pub struct RunSummary {
     pub case_count: i64,
     pub completed: i64,
     pub counts: Counts,
-    pub starting_commit: Option<String>,
-    pub bound_commit: Option<String>,
+    pub commit_id: Option<String>,
     #[serde(serialize_with = "serialize_revision")]
     pub binding_revision: u64,
 }
@@ -280,7 +278,7 @@ fn open(root: &Path, create: bool) -> Outcome<Option<Connection>> {
                 .map_err(sql_error)?;
             if empty {
                 tx.execute_batch(SCHEMA).map_err(sql_error)?;
-                identity = (APPLICATION_ID, 3);
+                identity = (APPLICATION_ID, 4);
             }
         }
         tx.commit().map_err(sql_error)?;
@@ -311,10 +309,26 @@ fn open(root: &Path, create: bool) -> Outcome<Option<Connection>> {
         identity = identify(&tx).map_err(sql_error)?;
         tx.commit().map_err(sql_error)?;
     }
-    if identity != (APPLICATION_ID, 3) {
+    if identity == (APPLICATION_ID, 3) {
+        let tx = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        if identify(&tx).map_err(sql_error)? == (APPLICATION_ID, 3) {
+            tx.execute_batch(
+                "UPDATE runs SET bound_commit = coalesce(bound_commit, starting_commit);
+                ALTER TABLE runs DROP COLUMN starting_commit;
+                ALTER TABLE runs RENAME COLUMN bound_commit TO commit_id;
+                PRAGMA user_version = 4;",
+            )
+            .map_err(sql_error)?;
+        }
+        identity = identify(&tx).map_err(sql_error)?;
+        tx.commit().map_err(sql_error)?;
+    }
+    if identity != (APPLICATION_ID, 4) {
         return Err(error(
             "unsupported_run_database",
-            "Expected a qar run database with schema version 3",
+            "Expected a qar run database with schema version 4",
         ));
     }
     Ok(Some(connection))
@@ -325,7 +339,7 @@ pub fn create(root: &Path, name: Option<&str>) -> std::result::Result<RunSummary
         return Err(error("invalid_name", "Run name must be a nonempty single line").into());
     }
     let members = catalog_members(root, None)?;
-    let starting_commit = crate::git::working_state(root)
+    let commit_id = crate::git::working_state(root)
         .ok()
         .and_then(|state| state.head);
     let id = Uuid::new_v4();
@@ -334,8 +348,8 @@ pub fn create(root: &Path, name: Option<&str>) -> std::result::Result<RunSummary
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(sql_error)?;
     tx.execute(
-        "INSERT INTO runs (id, name, created_at, starting_commit, bound_commit) VALUES (?1, ?2, ?3, ?4, ?4)",
-        params![id.to_string(), name, now(), starting_commit],
+        "INSERT INTO runs (id, name, created_at, commit_id) VALUES (?1, ?2, ?3, ?4)",
+        params![id.to_string(), name, now(), commit_id],
     )
     .map_err(sql_error)?;
     {
@@ -507,7 +521,7 @@ const SUMMARIES: &str = "
     SELECT r.id, name, created_at, closed_at, count(m.case_id),
         count(CASE WHEN status = 'passed' THEN 1 END), count(CASE WHEN status = 'failed' THEN 1 END),
         count(CASE WHEN status = 'skipped' THEN 1 END), count(CASE WHEN status = 'blocked' THEN 1 END),
-        r.starting_commit, r.bound_commit, r.binding_revision
+        r.commit_id, r.binding_revision
     FROM runs r LEFT JOIN members m ON r.id = m.run_id AND m.included = 1
     LEFT JOIN results o ON m.run_id = o.run_id AND m.case_id = o.case_id
     WHERE (?1 IS NULL OR r.id = ?1)
@@ -549,9 +563,8 @@ fn read_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<RunSummary> {
             blocked,
             not_run: case_count.saturating_sub(completed),
         },
-        starting_commit: row.get(9)?,
-        bound_commit: row.get(10)?,
-        binding_revision: row.get::<_, i64>(11)? as u64,
+        commit_id: row.get(9)?,
+        binding_revision: row.get::<_, i64>(10)? as u64,
     })
 }
 
@@ -755,7 +768,7 @@ pub fn export(root: &Path, id: Uuid, destination: &Path) -> Outcome<RunSummary> 
         serde_json::to_writer_pretty(
             &mut writer,
             &Archive {
-                format_version: 2,
+                format_version: 3,
                 run: &run,
                 cases: &cases,
             },
@@ -905,7 +918,7 @@ pub fn bind_commit(root: &Path, id: Uuid, commit: &str, expected: u64) -> Outcom
     }
     let changed = tx
         .execute(
-            "UPDATE runs SET bound_commit = ?2, binding_revision = binding_revision + 1
+            "UPDATE runs SET commit_id = ?2, binding_revision = binding_revision + 1
         WHERE id = ?1 AND binding_revision = ?3",
             params![id.to_string(), commit, expected as i64],
         )
