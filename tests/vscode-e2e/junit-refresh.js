@@ -114,6 +114,12 @@ async function check(page, cli, runId, report, source, commit, archive) {
     await page.locator(".monaco-editor .view-line").filter({ hasText: "Added during execution" }).waitFor();
     await page.waitForFunction(() => document.querySelectorAll(".monaco-editor .squiggly-error").length === 2);
     await goLine(page, 3);
+    await page.keyboard.press("Control+k");
+    await page.keyboard.press("Control+i");
+    const hoverActions = page.locator(".monaco-hover").getByRole("link", { name: "Case actions…", exact: true });
+    await hoverActions.first().waitFor();
+    assert.equal(await hoverActions.count(), 1, "a missing-ID row must offer only one QAR hover action");
+    await page.keyboard.press("Escape");
     await page.keyboard.press("Control+.");
     await page.locator(".action-widget .monaco-list-row").filter({ hasText: "Assign ID to this case" }).click();
     await page.waitForFunction(() => [...document.querySelectorAll(".monaco-editor .view-line")]
@@ -202,10 +208,9 @@ async function check(page, cli, runId, report, source, commit, archive) {
     await saveArchive(page, archive);
     const archiveText = await readExport(archive);
     const exported = JSON.parse(archiveText);
-    assert.equal(exported.format_version, 2);
+    assert.equal(exported.format_version, 3);
     assert.equal(exported.run.state, "closed");
-    assert.equal(exported.run.starting_commit, null);
-    assert.equal(exported.run.bound_commit, hash);
+    assert.equal(exported.run.commit_id, hash);
     assert.equal(exported.run.binding_revision, "1");
     assert.equal(exported.cases.length, 3);
 
@@ -239,10 +244,41 @@ async function saveArchive(page, destination) {
     await page.locator(".quick-input-widget").waitFor({ state: "hidden" });
 }
 
+async function checkEmptyRepository(page, cli, checkout) {
+    await page.locator(".monaco-workbench").waitFor();
+    await pick(page, "Control+p", "README.md", /README.md/);
+    await page.locator(".monaco-editor .view-line").filter({ hasText: "Unmanaged case" }).waitFor();
+    await page.locator(".activitybar [aria-label^='Testing']").first().click();
+    await page.getByText("Select a run", { exact: true }).click();
+    await page.getByText("No qar runs yet. Use qar: Start Run.", { exact: true }).waitFor();
+    assert.deepEqual((await cli("run", "list")).runs, []);
+    for (const relative of ["qar.toml", ".qar/runs.db", "cases"]) {
+        await assert.rejects(fs.stat(path.join(checkout, relative)), { code: "ENOENT" });
+    }
+    assert.equal(await page.locator(".monaco-editor .codelens-decoration").count(), 0);
+
+    await cli("init");
+    await pick(page, "Control+Shift+p", ">qar: Start Run", /qar: Start Run/);
+    await page.locator(".quick-input-widget").getByText("Start qar Run", { exact: true }).waitFor();
+    await page.locator(".quick-input-widget input").fill("Empty catalog");
+    await page.keyboard.press("Enter");
+    const sidebar = page.locator(".part.sidebar");
+    await sidebar.getByText("0/0 executed", { exact: true }).waitFor();
+    assert.equal(await page.locator(".monaco-editor .codelens-decoration").count(), 0);
+    assert.equal(await page.locator(".monaco-editor .codicon-testing-run-icon").count(), 0);
+    const runs = (await cli("run", "list")).runs;
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].case_count, 0);
+    assert.deepEqual((await cli("run", "cases", runs[0].id)).cases, []);
+    assert.equal((await fs.readFile(path.join(checkout, "README.md"), "utf8")),
+        "# Ordinary repository\n\n- [ ] Unmanaged case <!-- test id=17 -->\n");
+    console.log("Verified an unconfigured repository stays untouched and an empty catalog ignores outside Markdown.");
+}
+
 async function main() {
-    const [codePath, binaryPath] = process.argv.slice(2);
-    if (!codePath || !binaryPath) {
-        throw new Error("Usage: node tests/vscode-e2e/junit-refresh.js PATH_TO_CODE_EXECUTABLE PATH_TO_QAR");
+    const [codePath, binaryPath, mode] = process.argv.slice(2);
+    if (!codePath || !binaryPath || (mode !== undefined && mode !== "--empty")) {
+        throw new Error("Usage: node tests/vscode-e2e/junit-refresh.js PATH_TO_CODE_EXECUTABLE PATH_TO_QAR [--empty]");
     }
     const [code, binary] = await Promise.all([fs.realpath(codePath), fs.realpath(binaryPath)]);
     const output = path.join(await fs.realpath(repository), "target", "vscode-e2e");
@@ -264,12 +300,13 @@ async function main() {
     let diagnostics = "";
     try {
         await Promise.all([
-            fs.mkdir(path.join(checkout, "cases"), { recursive: true }),
+            fs.mkdir(mode === "--empty" ? checkout : path.join(checkout, "cases"), { recursive: true }),
             fs.mkdir(path.join(profile, "User"), { recursive: true }),
         ]);
         await execute("git", ["init", "--quiet", "--template=", checkout], { env, windowsHide: true });
         await Promise.all([
-            fs.writeFile(path.join(checkout, "cases", "checklist.md"),
+            fs.writeFile(mode === "--empty" ? path.join(checkout, "README.md") : path.join(checkout, "cases", "checklist.md"),
+                mode === "--empty" ? "# Ordinary repository\n\n- [ ] Unmanaged case <!-- test id=17 -->\n" :
                 `- [ ] ${mappedCase} <!-- test id=17 -->\n- [ ] ${otherCase} <!-- test id=18 -->\n`),
             fs.writeFile(report, `<testsuite name="Import">
   <testcase name="Linked"><properties><property name="qar.case_id" value="17"/></properties><failure>Expected a successful sign-in</failure></testcase>
@@ -296,9 +333,12 @@ async function main() {
             });
             return JSON.parse(stdout).result;
         };
-        await cli("init");
-        await cli("config", "identity", "--name", "JUnit UI fixture", "--email", "fixture@example.invalid", "--kind", "automation");
-        const run = await cli("run", "create", "--name", fixture);
+        let run;
+        if (mode !== "--empty") {
+            await cli("init");
+            await cli("config", "identity", "--name", "JUnit UI fixture", "--email", "fixture@example.invalid", "--kind", "automation");
+            run = await cli("run", "create", "--name", fixture);
+        }
         const port = await localPort();
         processHandle = spawn(code, [
             "--user-data-dir", profile,
@@ -320,6 +360,10 @@ async function main() {
         });
         page.on("pageerror", (error) => { diagnostics = (diagnostics + "\n" + error.stack).slice(-12000); });
         page.setDefaultTimeout(15_000);
+        if (mode === "--empty") {
+            await checkEmptyRepository(page, cli, checkout);
+            return;
+        }
         const commit = async () => {
             const options = { cwd: checkout, env, windowsHide: true };
             await execute("git", ["add", "."], options);

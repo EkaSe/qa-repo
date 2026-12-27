@@ -198,18 +198,18 @@ function rebaseRange(range, changes) {
 
 function closeAdvice(status, unsaved = 0) {
     const warnings = [];
-    if (!status.run.bound_commit) warnings.push("This run has no bound Git commit. Bind an existing commit to associate it with the run.");
+    if (!status.run.commit_id) warnings.push("This run has no bound Git commit. Bind an existing commit to associate it with the run.");
     if (status.git_error) warnings.push(`Git state could not be checked. ${status.git_error}`);
     else {
         if (!status.head) warnings.push("The repository has no current commit. Create a commit in Git before binding.");
         if (status.dirty) warnings.push("The checkout has uncommitted changes, including staged or untracked files. Commit or resolve them in Git before binding.");
-        if (status.head && status.run.bound_commit && status.head !== status.run.bound_commit) {
+        if (status.head && status.run.commit_id && status.head !== status.run.commit_id) {
             warnings.push("Local HEAD differs from the run's bound commit. Update the binding or return to Git to review the changes.");
         }
     }
     if (unsaved) warnings.push(`${unsaved} editor document(s) in this checkout have unsaved changes. Save them before binding.`);
     return { warnings, canBind: !!status.head && status.dirty === false && !status.git_error && !unsaved &&
-        status.head !== status.run.bound_commit };
+        status.head !== status.run.commit_id };
 }
 
 module.exports = {

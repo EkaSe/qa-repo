@@ -60,11 +60,11 @@ assert.deepEqual(rebaseRange(range, [{ range: { start: { line: 12, character: 8 
 assert.equal(rebaseRange(range, [{ range: { start: { line: 12, character: 0 }, end: { line: 13, character: 0 } },
     text: "" }]), undefined);
 
-assert.deepEqual(closeAdvice({ run: { bound_commit: "a" }, head: "a", dirty: false }), { warnings: [], canBind: false });
-assert.equal(closeAdvice({ run: { bound_commit: null }, head: "a", dirty: false }).canBind, true);
-assert.equal(closeAdvice({ run: { bound_commit: "a" }, head: "b", dirty: false }).canBind, true);
-assert.equal(closeAdvice({ run: { bound_commit: "a" }, head: "b", dirty: true }).canBind, false);
-assert.equal(closeAdvice({ run: { bound_commit: "a" }, head: "b", dirty: false }, 1).canBind, false);
+assert.deepEqual(closeAdvice({ run: { commit_id: "a" }, head: "a", dirty: false }), { warnings: [], canBind: false });
+assert.equal(closeAdvice({ run: { commit_id: null }, head: "a", dirty: false }).canBind, true);
+assert.equal(closeAdvice({ run: { commit_id: "a" }, head: "b", dirty: false }).canBind, true);
+assert.equal(closeAdvice({ run: { commit_id: "a" }, head: "b", dirty: true }).canBind, false);
+assert.equal(closeAdvice({ run: { commit_id: "a" }, head: "b", dirty: false }, 1).canBind, false);
 assert.ok(closeAdvice({ run: {}, head: null, dirty: null, git_error: "Git missing" }).warnings.length >= 2);
 
 const incomplete = workspaceModel({ ...index, absence_reliable: false }, run);

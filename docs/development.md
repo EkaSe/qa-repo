@@ -108,9 +108,12 @@ The opt-in Desktop end-to-end test uses Playwright to check live JUnit results, 
 cargo build --locked
 npm --prefix tests/vscode-e2e ci
 node tests/vscode-e2e/junit-refresh.js PATH_TO_CODE_EXECUTABLE PATH_TO_QAR
+node tests/vscode-e2e/junit-refresh.js PATH_TO_CODE_EXECUTABLE PATH_TO_QAR --empty
 ```
 
 The test uses a temporary checkout and VS Code profile. On failure it writes a screenshot to `target/vscode-e2e/`. Playwright attaches to the installed VS Code window over loopback and needs no browser download.
+
+The `--empty` scenario checks an unconfigured repository without managed files, then an initialized empty catalog. Opening ordinary Markdown and selecting a run must not create configuration, managed files or a database; starting an explicit empty run must ignore checkbox cases outside the managed directory.
 
 ### Testing settings
 

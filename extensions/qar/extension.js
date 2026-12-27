@@ -230,8 +230,8 @@ function activate(context) {
         const progress = new vscode.TreeItem(`${run.completed}/${run.case_count} executed`);
         progress.description = run.state === "closed" ? "Closed" : "Open";
         const items = [...warnings, progress];
-        const binding = new vscode.TreeItem(`Bound commit: ${run.bound_commit?.slice(0, 10) ?? "None"}`);
-        binding.tooltip = `Starting commit: ${run.starting_commit ?? "Unknown"}\nBound commit: ${run.bound_commit ?? "None"}`;
+        const binding = new vscode.TreeItem(`Commit: ${run.commit_id?.slice(0, 10) ?? "None"}`);
+        binding.tooltip = `Run commit: ${run.commit_id ?? "None"}\nAdvisory repository reference`;
         items.push(binding);
         const filter = state.caseFilter ?? "all";
         const filterLabel = { all: "All cases", automation: "Automated results", manual: "Manual results",
@@ -340,7 +340,8 @@ function activate(context) {
                 if (!byStatus.has(row.status)) {
                     byStatus.set(row.status, []);
                 }
-                byStatus.get(row.status).push(option);
+                // The text decoration owns the hover; sharing it with the gutter repeats its content.
+                byStatus.get(row.status).push({ range: option.range });
             }
         }
         for (const [status, icon] of icons) {
@@ -705,7 +706,7 @@ function activate(context) {
             return;
         }
         const confirm = await vscode.window.showWarningMessage(`Bind this run to ${status.head.slice(0, 10)}?`,
-            { modal: true, detail: "The starting commit and execution results are retained. The binding is a repository reference and does not prove which wording was executed." },
+            { modal: true, detail: "This replaces the run's commit reference and retains execution results. It does not prove which wording was executed." },
             "Bind Commit");
         if (confirm !== "Bind Commit" || state.runId !== id || states.get(keyOf(state.folder)) !== state) return;
         if (unsavedInCheckout(state)) throw new Error("Save editor documents before binding a commit.");
@@ -726,7 +727,7 @@ function activate(context) {
         details.push(`Included cases and results will be frozen in ${runStoragePath(state)}.`);
         if (exportAfter) details.push("A Save dialog will follow. Cancelling export leaves the run closed and saved.");
         const closeLabel = advice.warnings.length ? "Close Anyway" : "Close Run";
-        const bindLabel = status.run.bound_commit ? "Update Binding and Close" : "Bind Commit and Close";
+        const bindLabel = status.run.commit_id ? "Update Binding and Close" : "Bind Commit and Close";
         const confirm = await vscode.window.showWarningMessage(`Close ${status.run.name || id}?`,
             { modal: true, detail: details.join("\n\n") }, ...(advice.canBind ? [bindLabel, closeLabel] : [closeLabel]));
         if (!confirm || state.runId !== id || states.get(keyOf(state.folder)) !== state) return;
@@ -737,7 +738,7 @@ function activate(context) {
             await call(state, ["run", "bind-commit", id, "--commit", status.head,
                 "--expected-binding-revision", status.run.binding_revision]);
             status = await call(state, ["run", "inspect-git", id]);
-            if (status.dirty !== false || status.head !== status.run.bound_commit || status.git_error) {
+            if (status.dirty !== false || status.head !== status.run.commit_id || status.git_error) {
                 throw new Error("The checkout changed after binding. Review Close Run again.");
             }
         }
