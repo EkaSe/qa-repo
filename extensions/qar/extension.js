@@ -5,6 +5,7 @@ const { labels, fingerprint, filesystemPath, fileKey, workspaceModel, inside, bu
     resultFields, recentCaseHistory, recentHistoryLimit, filterCases, rebaseRange, closeAdvice, isCatalogDocument } = require("./model");
 const { captureTarget, captureExistingTarget, recordFirstResult, editExistingResult, ensureCurrent } = require("./record");
 const { createTestingPrototype } = require("./testing");
+const { createRefreshScheduler } = require("./refresh");
 
 const outcomeOptions = ["passed", "failed", "skipped", "blocked"].map((status) => ({
     label: labels[status], status,
@@ -441,12 +442,7 @@ function activate(context) {
     }
 
     function schedule(state, source) {
-        if (disposed || !state.watching) {
-            return;
-        }
-        state.needsIndex ||= source;
-        clearTimeout(state.timer);
-        state.timer = setTimeout(() => { void refresh(state); }, 140);
+        if (!disposed) state?.refresh.schedule(source);
     }
 
     function watch(state) {
@@ -495,75 +491,50 @@ function activate(context) {
         return detailIds(index, root, visible);
     }
 
-    async function refresh(state, source = false) {
-        if (!state || disposed) {
-            return;
-        }
-        state.watching = true;
-        state.needsIndex ||= source || !state.index;
-        state.queued = true;
-        if (state.pending) {
-            return state.pending;
-        }
-        state.pending = (async () => {
-            while (state.queued && !disposed && states.get(keyOf(state.folder)) === state) {
-                state.queued = false;
-                const controller = new AbortController();
-                state.request = controller;
-                const runId = state.runId;
-                const source = state.needsIndex;
-                state.needsIndex = false;
+    function refresh(state, source = false) {
+        if (!disposed) return state?.refresh.refresh(source);
+    }
+
+    async function refreshOnce(state, { source, signal }) {
+        source ||= !state.index;
+        let retrySource = false;
+        const runId = state.runId;
+        try {
+            let index = state.index;
+            let catalogProblem;
+            if (source) {
                 try {
-                    let index = state.index;
-                    let catalogProblem;
-                    if (source) {
-                        try {
-                            index = (await readIndex(state, controller.signal)).index;
-                        } catch (error) {
-                            index = undefined;
-                            catalogProblem = error.message;
-                            state.needsIndex = true;
-                        }
-                    }
-                    if (controller.signal.aborted) {
-                        continue;
-                    }
-                    state.index = index;
-                    if (index) {
-                        watch(state);
-                    }
-                    const run = runId && await call(state, ["run", "view", runId],
-                        controller.signal, index ? visibleIds(index) : []);
-                    if (!controller.signal.aborted) {
-                        const positions = index ?? {
-                            repository_root: state.folder.uri.fsPath, managed_directory: "",
-                            files: [], absence_reliable: false,
-                        };
-                        state.snapshot = run ? workspaceModel(positions, run) : undefined;
-                        state.problem = catalogProblem;
-                    }
+                    index = (await readIndex(state, signal)).index;
                 } catch (error) {
-                    if (!controller.signal.aborted) {
-                        state.snapshot = undefined;
-                        state.problem = error.message;
-                        if (source) {
-                            state.needsIndex = true;
-                        }
-                    }
+                    index = undefined;
+                    catalogProblem = error.message;
+                    retrySource = true;
                 }
-                render();
             }
-        })().finally(() => {
-            state.pending = undefined;
-            if (state.queued && !disposed && states.get(keyOf(state.folder)) === state) {
-                void refresh(state);
-            }
-        });
-        return state.pending;
+            if (signal.aborted) return;
+            state.index = index;
+            if (index) watch(state);
+            const run = runId && await call(state, ["run", "view", runId],
+                signal, index ? visibleIds(index) : []);
+            if (signal.aborted) return;
+            const positions = index ?? {
+                repository_root: state.folder.uri.fsPath, managed_directory: "",
+                files: [], absence_reliable: false,
+            };
+            state.snapshot = run ? workspaceModel(positions, run) : undefined;
+            state.problem = catalogProblem;
+        } catch (error) {
+            if (signal.aborted) return;
+            state.snapshot = undefined;
+            state.problem = error.message;
+            retrySource ||= source;
+        }
+        render();
+        return retrySource;
     }
 
     async function select(state, id) {
-        state.request?.abort();
+        state.refresh.cancel();
         state.history?.request.abort();
         state.history = undefined;
         state.runId = id;
@@ -1090,8 +1061,7 @@ function activate(context) {
     }
 
     function stop(state) {
-        clearTimeout(state.timer);
-        state.request?.abort();
+        state.refresh.dispose();
         state.history?.request.abort();
         state.watchers.forEach((watcher) => watcher.dispose());
     }
@@ -1109,6 +1079,10 @@ function activate(context) {
             const key = keyOf(folder);
             if (!states.has(key)) {
                 const state = { folder, runId: saved[key], watchers: [], selection: 0, catalogVersion: 0 };
+                state.refresh = createRefreshScheduler({
+                    run: (request) => refreshOnce(state, request),
+                    onError: (error) => logs.error(`Refresh failed: ${error.message}`),
+                });
                 states.set(key, state);
                 if (state.runId) {
                     void refresh(state, true);
@@ -1142,7 +1116,7 @@ function activate(context) {
 
     const timer = setInterval(() => {
         for (const state of states.values()) {
-            if (state.runId && !state.pending && (!state.snapshot || state.snapshot.run.state === "open")) {
+            if (state.runId && !state.refresh.pending && (!state.snapshot || state.snapshot.run.state === "open")) {
                 void refresh(state);
             }
         }
@@ -1182,8 +1156,8 @@ function activate(context) {
         vscode.workspace.onDidChangeConfiguration((event) => {
             if (event.affectsConfiguration("qar.executablePath")) {
                 for (const state of states.values()) {
-                    if (state.watching) {
-                        state.request?.abort();
+                    if (state.refresh.active) {
+                        state.refresh.cancel();
                         void refresh(state, true);
                     }
                 }

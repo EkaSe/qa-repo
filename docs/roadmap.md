@@ -8,7 +8,7 @@
 - Working-tree run creation and explicit open-run inclusion/exclusion in SQLite. The standalone CLI lists runs, queries cases, records revision-checked outcomes and comments, resets results, and closes runs.
 - Local JUnit XML import for first results explicitly linked by QAR case ID, with a dry run.
 - Deterministic closed-run JSON export through CLI and VS Code, with Close and Export and advisory commit binding. SQLite is the sole execution backend.
-- Native VS Code execution with per-folder run lifecycle, live CLI refresh, saved and unsaved indexing, Test Explorer, Pass and Fail CodeLens actions, revision-checked edits, selected/copied ID fixes, and a case sidebar with recent local history. Inclusion checks target uniqueness without requiring unrelated drafts to be complete.
+- Native VS Code execution with per-folder run lifecycle, live CLI refresh, saved and unsaved indexing, tested per-workspace refresh scheduling, Test Explorer, Pass and Fail CodeLens actions, revision-checked edits, selected/copied ID fixes, and a case sidebar with recent local history. Inclusion checks target uniqueness without requiring unrelated drafts to be complete.
 - Windows/Linux CI, managed self-test catalog, and standalone release build.
 
 The shared-execution implementation and its documentation are preserved on [codex/shared-execution](https://github.com/EkaSe/qa-repo/tree/codex/shared-execution).
@@ -35,7 +35,7 @@ The [target standalone workflow](product.md#local-run-workflow) supersedes the e
 - Historical ID reuse policy, coordination across independent clones, and reservation administration; no smart restoration.
 - Manual label editing and workspace handling of reused IDs.
 - Artifact replacement generation guards. Overwrite history is not required.
-- Incremental editor refresh-lifecycle extraction and stronger protocol/domain types, guided by concurrency tests.
+- Further editor lifecycle decomposition and stronger protocol/domain types, guided by concurrency tests.
 - Reopening, attempts/audit logs, timeout reconciliation, retention/deletion/GC, hostile filesystem races and validation-cache versioning.
 - Separately versioned suites and cross-repository runs remain outside scope.
 
