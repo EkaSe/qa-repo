@@ -109,11 +109,14 @@ cargo build --locked
 npm --prefix tests/vscode-e2e ci
 node tests/vscode-e2e/junit-refresh.js PATH_TO_CODE_EXECUTABLE PATH_TO_QAR
 node tests/vscode-e2e/junit-refresh.js PATH_TO_CODE_EXECUTABLE PATH_TO_QAR --empty
+node tests/vscode-e2e/junit-refresh.js PATH_TO_CODE_EXECUTABLE PATH_TO_QAR --preflight
 ```
 
 The test uses a temporary checkout and VS Code profile. On failure it writes a screenshot to `target/vscode-e2e/`. Playwright attaches to the installed VS Code window over loopback and needs no browser download.
 
 The `--empty` scenario checks an unconfigured repository without managed files, then an initialized empty catalog. Opening ordinary Markdown and selecting a run must not create configuration, managed files or a database; starting an explicit empty run must ignore checkbox cases outside the managed directory.
+
+The `--preflight` scenario pauses an editor comment submission after the CLI reads the catalog in a disposable two-folder workspace. It checks that switching the active run or introducing an external duplicate in the same catalog cancels the edit and retains its draft. An external duplicate in the other folder leaves the edit eligible to save.
 
 ### Testing settings
 

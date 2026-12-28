@@ -8,6 +8,7 @@ const { setTimeout: delay } = require("node:timers/promises");
 const { promisify } = require("node:util");
 const { pathToFileURL } = require("node:url");
 const { chromium } = require("playwright-core");
+const { prepareExtension, checkPreflight } = require("./preflight");
 
 const execute = promisify(execFile);
 const repository = path.resolve(__dirname, "../..");
@@ -304,8 +305,8 @@ async function checkEmptyRepository(page, cli, checkout) {
 
 async function main() {
     const [codePath, binaryPath, mode] = process.argv.slice(2);
-    if (!codePath || !binaryPath || (mode !== undefined && mode !== "--empty")) {
-        throw new Error("Usage: node tests/vscode-e2e/junit-refresh.js PATH_TO_CODE_EXECUTABLE PATH_TO_QAR [--empty]");
+    if (!codePath || !binaryPath || (mode !== undefined && !["--empty", "--preflight"].includes(mode))) {
+        throw new Error("Usage: node tests/vscode-e2e/junit-refresh.js PATH_TO_CODE_EXECUTABLE PATH_TO_QAR [--empty|--preflight]");
     }
     const [code, binary] = await Promise.all([fs.realpath(codePath), fs.realpath(binaryPath)]);
     const output = path.join(await fs.realpath(repository), "target", "vscode-e2e");
@@ -361,10 +362,27 @@ async function main() {
             return JSON.parse(stdout).result;
         };
         let run;
+        let replacement;
+        let extension = path.join(repository, "extensions", "qar");
+        let workspaceArg = `--folder-uri=${pathToFileURL(checkout).href}`;
         if (mode !== "--empty") {
             await cli("init");
             await cli("config", "identity", "--name", "JUnit UI fixture", "--email", "fixture@example.invalid", "--kind", "automation");
             run = await cli("run", "create", "--name", fixture);
+        }
+        if (mode === "--preflight") {
+            replacement = await cli("run", "create", "--name", "Replacement run");
+            await cli("result", "record", run.id, "17", "--status", "passed", "--execution-source", "automation");
+            const other = path.join(scratch, "other");
+            const options = { cwd: other, env, windowsHide: true };
+            await fs.mkdir(path.join(other, "cases"), { recursive: true });
+            await fs.writeFile(path.join(other, "cases", "secondary.md"), "- [ ] Other folder case <!-- test id=17 -->\n");
+            await execute("git", ["init", "--quiet", "--template="], options);
+            await execute(binary, ["init"], options);
+            await execute(binary, ["run", "create", "--name", "Other folder run"], options);
+            workspaceArg = path.join(scratch, "preflight.code-workspace");
+            await fs.writeFile(workspaceArg, JSON.stringify({ folders: [{ path: "checkout" }, { path: "other" }] }));
+            extension = await prepareExtension(extension, scratch);
         }
         const port = await localPort();
         processHandle = spawn(code, [
@@ -372,8 +390,8 @@ async function main() {
             "--extensions-dir", path.join(scratch, "extensions"),
             "--disable-extensions", "--disable-gpu", "--skip-welcome", "--skip-release-notes",
             "--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${port}`,
-            `--extensionDevelopmentPath=${path.join(repository, "extensions", "qar")}`,
-            `--folder-uri=${pathToFileURL(checkout).href}`,
+            `--extensionDevelopmentPath=${extension}`,
+            workspaceArg,
         ], { env, windowsHide: true });
         for (const stream of [processHandle.stdout, processHandle.stderr]) {
             stream.on("data", (chunk) => { diagnostics = (diagnostics + chunk).slice(-6000); });
@@ -391,6 +409,10 @@ async function main() {
             await checkEmptyRepository(page, cli, checkout);
             return;
         }
+        if (mode === "--preflight") {
+            await checkPreflight(page, pick, cli, scratch, run.id, replacement.id);
+            return;
+        }
         const commit = async () => {
             const options = { cwd: checkout, env, windowsHide: true };
             await execute("git", ["add", "."], options);
@@ -403,7 +425,7 @@ async function main() {
         console.log("Verified live results, membership, copied-case IDs, stable annotations, commit binding and closed-run UI export.");
     } catch (error) {
         if (page) {
-            const screenshot = path.join(output, "junit-refresh-failure.png");
+            const screenshot = path.join(output, mode === "--preflight" ? "preflight-failure.png" : "junit-refresh-failure.png");
             await page.screenshot({ path: screenshot, timeout: 2500 }).catch(() => {});
             console.error(`Failure screenshot, if available: ${screenshot}`);
         }

@@ -445,6 +445,11 @@ function activate(context) {
         if (!disposed) state?.refresh.schedule(source);
     }
 
+    function catalogChanged(state) {
+        state.catalogVersion += 1;
+        schedule(state, true);
+    }
+
     function watch(state) {
         const root = filesystemPath(state.index.repository_root);
         const managed = path.join(root, state.index.managed_directory);
@@ -461,7 +466,7 @@ function activate(context) {
         ].map(([directory, glob, source]) => {
             const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(directory), glob));
             for (const event of [watcher.onDidCreate, watcher.onDidChange, watcher.onDidDelete]) {
-                event(() => schedule(state, source));
+                event(() => source ? catalogChanged(state) : schedule(state, false));
             }
             return watcher;
         });
@@ -1095,8 +1100,7 @@ function activate(context) {
     function editorChanged(document) {
         const state = stateFor(document.uri);
         if (state && isCatalogDocument(state.index, document.fileName)) {
-            state.catalogVersion += 1;
-            schedule(state, true);
+            catalogChanged(state);
         }
     }
 
