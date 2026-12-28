@@ -120,19 +120,19 @@
         "command": "qar.recordResult",
         "title": "Record Result...",
         "category": "qar",
-        "enablement": "qar.runOpen && editorLangId == markdown"
+        "enablement": "qar.runOpen"
       },
       {
         "command": "qar.editComment",
         "title": "Edit Comment...",
         "category": "qar",
-        "enablement": "qar.runOpen && editorLangId == markdown"
+        "enablement": "qar.runOpen"
       },
       {
         "command": "qar.changeOutcome",
         "title": "Change Outcome...",
         "category": "qar",
-        "enablement": "qar.runOpen && editorLangId == markdown"
+        "enablement": "qar.runOpen"
       },
       {
         "command": "qar.startRun",
@@ -185,6 +185,20 @@
       }
     ],
     "menus": {
+      "commandPalette": [
+        {
+          "command": "qar.recordResult",
+          "when": "editorLangId == markdown"
+        },
+        {
+          "command": "qar.editComment",
+          "when": "editorLangId == markdown"
+        },
+        {
+          "command": "qar.changeOutcome",
+          "when": "editorLangId == markdown"
+        }
+      ],
       "view/title": [
         {
           "command": "qar.exportRun",

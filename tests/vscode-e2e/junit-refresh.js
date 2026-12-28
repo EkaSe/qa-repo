@@ -99,6 +99,16 @@ async function check(page, cli, runId, report, source, commit, archive) {
     ]);
     await expectGutterIcon(page, otherCase, "testing-run-icon");
 
+    const quickInput = page.locator(".quick-input-widget");
+    await sidebar.getByText("Edit Comment…", { exact: true }).click();
+    await quickInput.getByText("Comment · Case 17 · Failed · Revision 1", { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await quickInput.waitFor({ state: "hidden" });
+    await sidebar.getByText("Change Status…", { exact: true }).click();
+    await quickInput.getByText("Case 17 · Failed · Revision 1", { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await quickInput.waitFor({ state: "hidden" });
+
     await sidebar.getByText("Exclude from Run", { exact: true }).click();
     await sidebar.getByText("0/1 executed", { exact: true }).waitFor();
     const excluded = await cli("run", "cases", runId, "--id", "17");
@@ -111,6 +121,10 @@ async function check(page, cli, runId, report, source, commit, archive) {
     console.log("Verified external JUnit refresh and UI exclusion/restoration.");
 
     await goLine(page, 2);
+    await sidebar.getByText("Record Status…", { exact: true }).click();
+    await quickInput.getByRole("option", { name: "Passed", exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await quickInput.waitFor({ state: "hidden" });
     await pick(page, "Control+Shift+p", ">qar: Record Result", /qar: Record Result/);
     await page.getByRole("option", { name: "Passed", exact: true }).waitFor();
     const original = await fs.readFile(source, "utf8");
