@@ -24,6 +24,8 @@ VS Code is the primary interactive interface. Activate one run per workspace fol
 
 In a local desktop workspace, use **qar: Start Run**, **qar: Select Run**, and **qar: Close Run** for each checkout folder. The **qar Run** view sits below Test Explorer by default and follows the focused folder. Browse cases by file in Test Explorer, or use **qar: Next Outstanding Case** and **qar: Previous Outstanding Case**. The gutter and sidebar refresh as CLI writers record results or close a run. [Editor setup](development.md#install-the-vs-code-extension)
 
+If you clear VS Code’s Test Results, use **qar: Refresh Run** to restore the saved gutter statuses for the selected run.
+
 With the cursor on a case row, **qar: Quick Pass** records Passed and **qar: Record Result...** offers all four outcomes. Both require an untouched case and an open run, and record the execution source as manual. An explicit reset counts as an existing result. A conflicting write or run closure refreshes the editor and preserves the saved state. Recording leaves the Markdown checkbox as written.
 
 Use **qar: Edit Comment...** to edit or clear a saved single-line comment. Use **qar: Change Outcome...** to replace an outcome or reset to Not Run. An outcome change records a manual execution and keeps the saved details. A reset keeps the details and clears the execution source. Hover on the highlighted test identity comment for the result, execution source, last writer and **Case actions…** menu. On a conflict, the saved result stays intact and the draft remains available for review during the editor session.

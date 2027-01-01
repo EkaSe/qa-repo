@@ -9,7 +9,7 @@ function createTestingPrototype(vscode, record, isCurrent, onStatusPublished) {
     let activeCancellation;
     let disposed = false;
 
-    function sync(states) {
+    function sync(states, restoreFolder) {
         const nextRows = new Map();
         function reconcile(collection, specs) {
             const ids = new Set(specs.map((spec) => spec.id));
@@ -85,6 +85,11 @@ function createTestingPrototype(vscode, record, isCurrent, onStatusPublished) {
         }
         reconcile(controller.items, roots);
         rows = nextRows;
+        if (restoreFolder !== undefined) {
+            for (const [item, row] of rows) {
+                if (row.folder === restoreFolder) projected.delete(item);
+            }
+        }
         if (!recording) project();
     }
 

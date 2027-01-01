@@ -417,13 +417,13 @@ function activate(context) {
         return lenses;
     }
 
-    function render() {
+    function render(restoreFolder) {
         if (disposed) {
             return;
         }
         const state = activeState();
         const run = state?.snapshot?.run;
-        testing.sync(states);
+        testing.sync(states, restoreFolder);
         tree.description = run ? run.name || run.id.slice(0, 8) : undefined;
         void vscode.commands.executeCommand("setContext", "qar.runActive", !!state?.runId);
         void vscode.commands.executeCommand("setContext", "qar.runOpen", run?.state === "open");
@@ -502,6 +502,8 @@ function activate(context) {
 
     async function refreshOnce(state, { source, signal }) {
         source ||= !state.index;
+        const restoreStatuses = state.restoreStatuses;
+        state.restoreStatuses = false;
         let retrySource = false;
         const runId = state.runId;
         try {
@@ -534,12 +536,13 @@ function activate(context) {
             state.problem = error.message;
             retrySource ||= source;
         }
-        render();
+        render(restoreStatuses && state.snapshot ? keyOf(state.folder) : undefined);
         return retrySource;
     }
 
     async function select(state, id) {
         state.refresh.cancel();
+        state.restoreStatuses = false;
         state.history?.request.abort();
         state.history = undefined;
         state.runId = id;
@@ -565,7 +568,8 @@ function activate(context) {
             return;
         }
         try {
-            if (action === "refresh") {
+            if (action === "refresh" || action === "validate") {
+                if (action === "refresh" && state.runId) state.restoreStatuses = true;
                 await refresh(state, true);
             } else if (action === "deactivate") {
                 await select(state, undefined);
@@ -1141,7 +1145,7 @@ function activate(context) {
         ...Object.entries({
             pickRun: "pick", refresh: "refresh", clearRun: "deactivate", startRun: "start",
             closeRun: "close", closeAndExport: "close-export", exportRun: "export", bindCommit: "bind",
-            assignIds: "fix", validateCatalog: "refresh",
+            assignIds: "fix", validateCatalog: "validate",
         }).map(([name, action]) => vscode.commands.registerCommand(`qar.${name}`, (uri) => runCommand(action, uri))),
         ...Object.entries({ quickPass: "pass", quickFail: "fail", recordResult: "first", editComment: "comment", changeOutcome: "outcome" })
             .map(([name, action]) => vscode.commands.registerCommand(`qar.${name}`, (context) => updateResult(action, context))),

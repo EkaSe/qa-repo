@@ -100,6 +100,13 @@ async function check(page, cli, runId, report, source, commit, archive) {
     ]);
     await expectGutterIcon(page, otherCase, "testing-run-icon");
 
+    const beforeClear = await cli("run", "cases", runId, "--id", "17");
+    await pick(page, "F1", ">Test: Clear All Results", /Test: Clear All Results/);
+    await expectGutterIcon(page, mappedCase, "testing-run-icon");
+    await pick(page, "F1", ">qar: Refresh Run", /qar: Refresh Run/);
+    await expectGutterIcon(page, mappedCase, "testing-failed-icon");
+    assert.deepEqual(await cli("run", "cases", runId, "--id", "17"), beforeClear);
+
     const quickInput = page.locator(".quick-input-widget");
     await sidebar.getByText("Edit Comment…", { exact: true }).click();
     await quickInput.getByText("Comment · Case 17 · Failed · Revision 1", { exact: true }).waitFor();

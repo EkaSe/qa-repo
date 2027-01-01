@@ -91,6 +91,23 @@ async function checkPrototype() {
     assert.deepEqual(invalidated, [secondItem]);
     assert.equal(runs.length, 2, "an external reset invalidates the old badge without publishing another run");
 
+    const other = member("4", "failed");
+    states.set("other", { folder: { name: "other" }, snapshot: {
+        ...snapshot, members: new Map([[other.id, other]]),
+        locations: [location(other, "other.md", 0)], orphaned: [],
+    } });
+    prototype.sync(states);
+    assert.deepEqual(runs.at(-1).statuses, [["case:4", "failed"]]);
+    prototype.sync(states, "folder");
+    assert.deepEqual(runs.at(-1).statuses, [["case:3", "skipped"]],
+        "explicit refresh republishes only saved outcomes in the selected folder");
+    assert.deepEqual(invalidated, [secondItem], "the refresh leaves Not Run cases alone");
+    const restoredCount = runs.length;
+    prototype.sync(states);
+    assert.equal(runs.length, restoredCount, "ordinary refresh keeps the restored projection");
+    states.delete("other");
+    prototype.sync(states);
+
     await handle({ include: [file], exclude: [secondItem] }, token);
     assert.deepEqual(writes, ["1"]);
     choose = (choices) => choices.find(({ item }) => item.id === "case:2");
