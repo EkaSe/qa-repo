@@ -1,4 +1,5 @@
 const path = require("node:path");
+const fs = require("node:fs/promises");
 const vscode = require("vscode");
 const { invoke } = require("./cli");
 const { labels, fingerprint, filesystemPath, fileKey, workspaceModel, inside, bufferOverlays, detailIds, nextOutstanding, savedCase,
@@ -289,6 +290,76 @@ function activate(context) {
         return [select, ...files];
     }
 
+    function automatedTestItem() {
+        const item = new vscode.TreeItem("Open Automated Test");
+        item.command = { command: "qar.openAutomatedTest", title: item.label };
+        return item;
+    }
+
+    async function openAutomatedTest() {
+        const state = activeState();
+        const caseId = editorRow(state)?.id;
+        if (!caseId || !state.index) {
+            vscode.window.showInformationMessage("Place the cursor on a QAR case with a unique ID.");
+            return;
+        }
+        const root = filesystemPath(state.index.repository_root);
+        const providers = vscode.extensions.all.flatMap(({ packageJSON }) => {
+            const provider = packageJSON.qarTestDiscovery;
+            return provider?.version === 1 && typeof provider.command === "string" &&
+                packageJSON.contributes?.commands?.some(({ command }) => command === provider.command)
+                ? [provider.command] : [];
+        });
+        if (!providers.length) {
+            vscode.window.showInformationMessage("Install a QAR discovery extension, such as QAR Rust, to open linked automated tests.");
+            return;
+        }
+        const found = await Promise.allSettled([...new Set(providers)].map((command) =>
+            vscode.commands.executeCommand(command, { repositoryRoot: root, caseId })));
+        const targets = new Map();
+        let failed = false;
+        for (const result of found) {
+            if (result.status === "rejected" || !Array.isArray(result.value)) {
+                failed = true;
+                logs.warn(`Automated test discovery failed: ${result.reason?.message ?? "Invalid provider response"}`);
+                continue;
+            }
+            for (const target of result.value) {
+                if (typeof target?.path !== "string" ||
+                    target.path.split("/").some((part) => !part || part === "." || part === ".." ||
+                        part.toLowerCase() === ".git" || /[\\:\0]/.test(part)) ||
+                    typeof target.label !== "string" || !target.label.trim() ||
+                    !Number.isSafeInteger(target.line) || target.line < 0) continue;
+                targets.set(JSON.stringify([fileKey(path.join(root, target.path)), target.line]), {
+                    label: target.label, description: `${target.path}:${target.line + 1}`, target,
+                });
+            }
+        }
+        if (failed) vscode.window.showWarningMessage("A QAR discovery provider failed. See the qar log for details.");
+        const choices = [...targets.values()];
+        if (!choices.length) {
+            if (!failed) vscode.window.showInformationMessage(`No linked automated test for case #${caseId}.`);
+            return;
+        }
+        const choice = choices.length === 1 ? choices[0]
+            : await vscode.window.showQuickPick(choices, { title: `Automated tests for case #${caseId}` });
+        if (!choice || states.get(keyOf(state.folder)) !== state) return;
+        const { target } = choice;
+        try {
+            const absolute = await fs.realpath(path.join(root, target.path));
+            if (!inside(await fs.realpath(root), absolute)) throw new Error("The test moved outside this checkout.");
+            const document = await vscode.workspace.openTextDocument(vscode.Uri.file(absolute));
+            if (document.isDirty || target.line >= document.lineCount) {
+                vscode.window.showWarningMessage("Save the test file and retry navigation against its current source.");
+                return;
+            }
+            const position = new vscode.Position(target.line, document.lineAt(target.line).firstNonWhitespaceCharacterIndex);
+            await vscode.window.showTextDocument(document, { selection: new vscode.Range(position, position) });
+        } catch (error) {
+            vscode.window.showWarningMessage(`Could not open the linked automated test. ${error.message}`);
+        }
+    }
+
     function treeItems() {
         const state = activeState();
         if (!state) {
@@ -313,7 +384,8 @@ function activate(context) {
         if (!snapshot) {
             if (!state.runId) {
                 const row = editorRow(state);
-                return [...warnings, ...(row ? [caseHistoryItem(state, undefined, row.id), caseAttributeItem(state, row.id)] : []),
+                return [...warnings, ...(row ? [caseHistoryItem(state, undefined, row.id), caseAttributeItem(state, row.id),
+                    automatedTestItem()] : []),
                     ...catalogItems(state)];
             }
             return warnings.length ? warnings : [new vscode.TreeItem("Loading run…")];
@@ -403,6 +475,7 @@ function activate(context) {
         }
         selected.children.push(caseHistoryItem(state, run.id, member.id));
         selected.children.push(caseAttributeItem(state, member.id));
+        selected.children.push(automatedTestItem());
         return [...items, selected];
     }
 
@@ -1297,6 +1370,7 @@ function activate(context) {
         vscode.commands.registerCommand("qar.filterCases", chooseCaseFilter),
         vscode.commands.registerCommand("qar.openCase", openCase),
         vscode.commands.registerCommand("qar.openCatalogCase", openCatalogCase),
+        vscode.commands.registerCommand("qar.openAutomatedTest", openAutomatedTest),
         vscode.commands.registerCommand("qar.showLog", () => logs.show(true)),
         vscode.commands.registerCommand("qar.nextOutstanding", () => navigate(1)),
         vscode.commands.registerCommand("qar.previousOutstanding", () => navigate(-1)),

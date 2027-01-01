@@ -43,6 +43,11 @@
     },
     "commands": [
       {
+        "command": "qar.openAutomatedTest",
+        "title": "Open Automated Test",
+        "category": "qar"
+      },
+      {
         "command": "qar.exportRun",
         "title": "Export JSON...",
         "category": "qar",

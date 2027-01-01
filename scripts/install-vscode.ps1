@@ -4,14 +4,15 @@
 param(
     [string] $CodeCommand = 'code',
     [string] $VsCodeProfile,
-    [switch] $PackageOnly
+    [switch] $PackageOnly,
+    [switch] $QarRust
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $repository = Split-Path -Parent $PSScriptRoot
-$extension = Join-Path $repository 'extensions/qar'
+$extension = Join-Path $repository $(if ($QarRust) { 'extensions/qar-rust' } else { 'extensions/qar' })
 $manifestFile = Join-Path $extension 'package.json'
 $manifest = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
 $extensionId = "$($manifest.publisher).$($manifest.name)"
@@ -26,9 +27,12 @@ $platform = switch -Regex ($rustTarget) {
     '^aarch64-pc-windows-' { 'win32-arm64'; break }
     '^x86_64-unknown-linux-' { 'linux-x64'; break }
     '^aarch64-unknown-linux-' { 'linux-arm64'; break }
+    '^x86_64-apple-darwin$' { 'darwin-x64'; break }
+    '^aarch64-apple-darwin$' { 'darwin-arm64'; break }
     default { throw "No qar VSIX target for $rustTarget." }
 }
-$binaryName = if ($IsWindows) { 'qar.exe' } else { 'qar' }
+$binaryStem = if ($QarRust) { 'qar-rust-discover' } else { 'qar' }
+$binaryName = if ($IsWindows) { "$binaryStem.exe" } else { $binaryStem }
 
 if (-not $PackageOnly) {
     $codeCli = Get-Command -Name $CodeCommand -CommandType Application -ErrorAction SilentlyContinue |
@@ -46,7 +50,11 @@ if (-not $PackageOnly) {
 
 Push-Location -LiteralPath $repository
 try {
-    & cargo build-local --target $rustTarget
+    if ($QarRust) {
+        & cargo build --locked --release -p qar-test --bin qar-rust-discover --target $rustTarget --target-dir target/standalone
+    } else {
+        & cargo build-local --target $rustTarget
+    }
     if ($LASTEXITCODE -ne 0) { throw 'Building the qar executable failed.' }
 } finally {
     Pop-Location
@@ -73,6 +81,12 @@ function Add-PackageText($archive, [string] $name, [string] $text) {
 
 $description = [Security.SecurityElement]::Escape($manifest.description)
 $displayName = [Security.SecurityElement]::Escape($manifest.displayName)
+$iconTag = ''
+$iconAsset = ''
+if ($manifest.PSObject.Properties['icon']) {
+    $iconTag = "<Icon>extension/$($manifest.icon)</Icon>"
+    $iconAsset = '<Asset Type="Microsoft.VisualStudio.Services.Icons.Default" Path="extension/{0}" Addressable="true" />' -f $manifest.icon
+}
 $vsixManifest = @"
 <?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
@@ -80,7 +94,7 @@ $vsixManifest = @"
     <Identity Language="en-US" Id="$($manifest.name)" Version="$($manifest.version)" Publisher="$($manifest.publisher)" TargetPlatform="$platform" />
     <DisplayName>$displayName</DisplayName>
     <Description xml:space="preserve">$description</Description>
-    <Icon>extension/$($manifest.icon)</Icon>
+    $iconTag
     <Categories>Testing</Categories>
     <Properties>
       <Property Id="Microsoft.VisualStudio.Code.Engine" Value="$($manifest.engines.vscode)" />
@@ -93,7 +107,7 @@ $vsixManifest = @"
   <Assets>
     <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true" />
     <Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true" />
-    <Asset Type="Microsoft.VisualStudio.Services.Icons.Default" Path="extension/$($manifest.icon)" Addressable="true" />
+    $iconAsset
   </Assets>
 </PackageManifest>
 "@
@@ -114,15 +128,20 @@ try {
     try {
         Add-PackageText $archive 'extension.vsixmanifest' $vsixManifest
         Add-PackageText $archive '[Content_Types].xml' $contentTypes
-        foreach ($file in @('package.json', 'README.md', 'extension.js', 'cli.js', 'model.js', 'record.js', 'testing.js', 'refresh.js')) {
+        $files = @('package.json', 'README.md', 'extension.js')
+        if (-not $QarRust) { $files += @('cli.js', 'model.js', 'record.js', 'testing.js', 'refresh.js') }
+        foreach ($file in $files) {
             [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
                 $archive, (Join-Path $extension $file), "extension/$file"
             ) | Out-Null
         }
-        foreach ($icon in Get-ChildItem -LiteralPath (Join-Path $extension 'icons') -File -Filter '*.png') {
-            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-                $archive, $icon.FullName, "extension/icons/$($icon.Name)"
-            ) | Out-Null
+        $icons = Join-Path $extension 'icons'
+        if (Test-Path -LiteralPath $icons -PathType Container) {
+            foreach ($icon in Get-ChildItem -LiteralPath $icons -File -Filter '*.png') {
+                [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                    $archive, $icon.FullName, "extension/icons/$($icon.Name)"
+                ) | Out-Null
+            }
         }
         $entry = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $binary, "extension/bin/$binaryName")
         if (-not $IsWindows) {

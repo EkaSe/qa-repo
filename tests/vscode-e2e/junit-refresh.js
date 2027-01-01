@@ -437,10 +437,43 @@ async function checkSharedHistory(page, checkout, reader, env, runId) {
     console.log("Verified default export to the shared directory and history in a second checkout after a Git update.");
 }
 
+async function checkRustNavigation(page, checkout, hasProvider) {
+    const sidebar = page.locator(".part.sidebar");
+    const position = page.locator('[id="status.editor.selection"]');
+    await page.locator(".monaco-workbench").waitFor();
+    await pick(page, "F1", ">Testing: Focus on qar Run View", /Focus on qar Run View/i);
+    await sidebar.getByText("Test Explorer", { exact: true }).click();
+    const select = (label) => sidebar.getByText(label, { exact: true }).click();
+    const open = () => select("Open Automated Test");
+    await select("#17 · Single Rust link");
+    await open();
+    if (!hasProvider) {
+        await page.getByText("Install a QAR discovery extension, such as QAR Rust, to open linked automated tests.",
+            { exact: true }).waitFor();
+        console.log("Verified that the base QAR action prompts for an optional provider.");
+        return;
+    }
+    await page.locator(".monaco-editor .view-line").filter({ hasText: "fn single_target" }).waitFor();
+    await position.getByText(/Ln 2,/).waitFor();
+    await select("#18 · Multiple Rust links");
+    await open();
+    await page.getByRole("option", { name: /first_target/ }).waitFor();
+    await page.getByRole("option", { name: /second_target/ }).click();
+    await page.locator(".monaco-editor .view-line").filter({ hasText: "fn second_target" }).waitFor();
+    await position.getByText(/Ln 6,/).waitFor();
+    await select("#19 · Missing Rust link");
+    await open();
+    await page.getByText("No linked automated test for case #19.", { exact: true }).waitFor();
+    await assert.rejects(fs.stat(path.join(checkout, ".qar", "runs.db")), { code: "ENOENT" });
+    console.log("Verified QAR Rust single and multiple targets, ignored and missing links, and navigation without a run.");
+}
+
 async function main() {
-    const [codePath, binaryPath, mode] = process.argv.slice(2);
-    if (!codePath || !binaryPath || (mode !== undefined && !["--empty", "--preflight", "--catalog", "--shared-history"].includes(mode))) {
-        throw new Error("Usage: node tests/vscode-e2e/junit-refresh.js PATH_TO_CODE_EXECUTABLE PATH_TO_QAR [--empty|--preflight|--catalog|--shared-history]");
+    const [codePath, binaryPath, mode, rustDiscover] = process.argv.slice(2);
+    const modes = ["--empty", "--preflight", "--catalog", "--shared-history", "--rust-navigation"];
+    if (!codePath || !binaryPath || (mode !== undefined && !modes.includes(mode)) ||
+        (rustDiscover && mode !== "--rust-navigation")) {
+        throw new Error("Usage: node tests/vscode-e2e/junit-refresh.js PATH_TO_CODE_EXECUTABLE PATH_TO_QAR [--empty|--preflight|--catalog|--shared-history|--rust-navigation [PATH_TO_RUST_DISCOVER]]");
     }
     const [code, binary] = await Promise.all([fs.realpath(codePath), fs.realpath(binaryPath)]);
     const output = path.join(await fs.realpath(repository), "target", "vscode-e2e");
@@ -500,7 +533,7 @@ async function main() {
         let extension = path.join(repository, "extensions", "qar");
         const reader = path.join(scratch, "reader");
         let workspaceArg = `--folder-uri=${pathToFileURL(checkout).href}`;
-        if (mode !== "--empty") {
+        if (mode !== "--empty" && mode !== "--rust-navigation") {
             await cli("init");
             await cli("config", "identity", "--name", "JUnit UI fixture", "--email", "fixture@example.invalid", "--kind", "automation");
             run = await cli("run", "create", "--name", fixture);
@@ -551,11 +584,26 @@ async function main() {
             workspaceArg = path.join(scratch, "shared-history.code-workspace");
             await fs.writeFile(workspaceArg, JSON.stringify({ folders: [{ path: "checkout" }, { path: "reader" }] }));
         }
+        if (mode === "--rust-navigation") {
+            await fs.writeFile(path.join(checkout, "cases", "checklist.md"),
+                "- [ ] Single Rust link <!-- test id=17 -->\n- [ ] Multiple Rust links <!-- test id=18 -->\n- [ ] Missing Rust link <!-- test id=19 -->\n");
+            await fs.writeFile(path.join(checkout, "linked.rs"),
+                "#[qar_test::qar_test(17)]\nfn single_target() {}\n#[qar_test::qar_test(18)]\nfn first_target() {}\n#[qar_test::qar_test(18)]\nfn second_target() {}\n// #[qar_test::qar_test(19)] fn example() {}\n");
+            await fs.writeFile(path.join(checkout, ".gitignore"), "ignored.rs\n");
+            await fs.writeFile(path.join(checkout, "ignored.rs"), "#[qar_test::qar_test(19)]\nfn ignored() {}\n");
+            if (rustDiscover) {
+                const provider = path.join(scratch, "extensions", "ekase.qar-rust-0.1.0");
+                await fs.cp(path.join(repository, "extensions", "qar-rust"), provider, { recursive: true });
+                await fs.mkdir(path.join(provider, "bin"), { recursive: true });
+                const name = process.platform === "win32" ? "qar-rust-discover.exe" : "qar-rust-discover";
+                await fs.copyFile(rustDiscover, path.join(provider, "bin", name));
+            }
+        }
         const port = await localPort();
         processHandle = spawn(code, [
             "--user-data-dir", profile,
             "--extensions-dir", path.join(scratch, "extensions"),
-            "--disable-extensions", "--disable-gpu", "--skip-welcome", "--skip-release-notes",
+            ...(rustDiscover ? [] : ["--disable-extensions"]), "--disable-gpu", "--skip-welcome", "--skip-release-notes",
             "--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${port}`,
             `--extensionDevelopmentPath=${extension}`,
             workspaceArg,
@@ -586,6 +634,10 @@ async function main() {
         }
         if (mode === "--shared-history") {
             await checkSharedHistory(page, checkout, reader, env, run.id);
+            return;
+        }
+        if (mode === "--rust-navigation") {
+            await checkRustNavigation(page, checkout, !!rustDiscover);
             return;
         }
         const commit = async () => {

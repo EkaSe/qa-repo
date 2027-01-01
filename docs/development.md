@@ -68,9 +68,17 @@ From the repository root, run the installer with PowerShell 7, Rust, and the VS 
 pwsh -NoProfile -File ./scripts/install-vscode.ps1
 ```
 
-The script builds the native qar binary, writes a platform-specific VSIX under `target/vscode/`, installs it with `code --install-extension`, and verifies the installed version. It supports x64 and arm64 on Windows and Linux. Use `-PackageOnly` to build the VSIX without installing it. Use `-CodeCommand` for another CLI path or `-VsCodeProfile` for a named VS Code profile.
+The script builds the native qar binary, writes a platform-specific VSIX under `target/vscode/`, installs it with `code --install-extension`, and verifies the installed version. It supports x64 and arm64 on Windows, Linux, and macOS. Use `-PackageOnly` to build the VSIX without installing it. Use `-CodeCommand` for another CLI path or `-VsCodeProfile` for a named VS Code profile.
 
 Reload open VS Code windows after installation. The installed extension uses its bundled qar binary by default. An explicit `qar.executablePath` setting takes precedence.
+
+Install the optional QAR Rust provider separately for navigation to annotated Rust tests:
+
+```powershell
+pwsh -NoProfile -File ./scripts/install-vscode.ps1 -QarRust
+```
+
+QAR Rust bundles its own discovery helper and requires Git at runtime. Use the same `-PackageOnly`, `-CodeCommand`, and `-VsCodeProfile` options when needed.
 
 ## VS Code preview
 

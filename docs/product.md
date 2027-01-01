@@ -75,6 +75,12 @@ To record a completed automated suite, import its [JUnit XML report](cli.md#juni
 
 Expand **Execution attributes** for the selected case in the QAR view to see **Automated** and **Agent-executed**, including when no run is active. The first successfully saved outcome of each source sets its corresponding attribute. A case can have both. The attributes are local to the checkout and persist across runs, later manual outcomes, and result resets. Select an attribute to toggle it. A manual change takes precedence over subsequent reports until the user changes it again. Case attributes leave saved results and per-run execution source filters intact.
 
+### Navigation to automated tests
+
+Place the cursor on a checklist case with a unique ID and choose **Open Automated Test** in the QAR view. QAR opens the linked definition in the same repository, even without an active run. If several definitions match the case ID, QAR offers a single picker. If the current checkout has no matching definition, QAR reports that the target is unavailable.
+
+Install discovery providers for the frameworks used in the checkout. The optional **QAR Rust** VS Code extension finds test functions by their existing [`#[qar_test::qar_test(ID)]` annotations](../crates/qar-test/README.md). Navigation reads saved Rust source and works before the test has run.
+
 ## Archives and history
 
 Export a closed run to one versioned JSON file. Users may commit it outside the managed catalog. The archive contains the full execution record, including orphaned members, and can be read without Git history or the original workspace. It preserves labels, not complete instructions. A future static HTML report can display the archived state.
