@@ -71,6 +71,10 @@ Execution source records how the current outcome was obtained. An agent performi
 
 To record a completed automated suite, import its [JUnit XML report](cli.md#junit-xml-results) into the open local run. Each imported test carries its QAR case ID as a property. Tests without an ID are ignored. Existing results are preserved, and a conflict stops the import before any changes are saved.
 
+### Case attributes
+
+Expand **Execution attributes** for the selected case in the QAR view to see **Automated** and **Agent-executed**, including when no run is active. The first successfully saved outcome of each source sets its corresponding attribute. A case can have both. The attributes are local to the checkout and persist across runs, later manual outcomes, and result resets. Select an attribute to toggle it. A manual change takes precedence over subsequent reports until the user changes it again. Case attributes leave saved results and per-run execution source filters intact.
+
 ## Archives and history
 
 Export a closed run to one versioned JSON file. Users may commit it outside the managed catalog. The archive contains the full execution record, including orphaned members, and can be read without Git history or the original workspace. It preserves labels, not complete instructions. A future static HTML report can display the archived state.

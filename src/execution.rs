@@ -47,9 +47,39 @@ const SCHEMA: &str = "
         CHECK ((status = 'not_run') = (execution_source IS NULL))
     ) STRICT;
     PRAGMA application_id = 1363235377;
-    PRAGMA user_version = 4;
+";
+const CASE_ATTRIBUTES_SCHEMA: &str = "
+    CREATE TABLE case_attributes (
+        case_id TEXT NOT NULL,
+        source TEXT NOT NULL CHECK (source IN ('automation', 'agent')),
+        enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+        PRIMARY KEY (case_id, source)
+    ) STRICT;
+    PRAGMA user_version = 5;
 ";
 const APPLICATION_ID: i32 = 1363235377; // QAR1
+const SCHEMA_VERSION: i32 = 5;
+
+#[derive(Clone, Copy)]
+pub enum CaseAttribute {
+    Automated,
+    AgentExecuted,
+}
+
+impl CaseAttribute {
+    fn source(self) -> &'static str {
+        match self {
+            Self::Automated => "automation",
+            Self::AgentExecuted => "agent",
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct CaseAttributes {
+    pub automated: bool,
+    pub agent_executed: bool,
+}
 
 #[derive(Debug)]
 pub enum CreateError {
@@ -278,7 +308,9 @@ fn open(root: &Path, create: bool) -> Outcome<Option<Connection>> {
                 .map_err(sql_error)?;
             if empty {
                 tx.execute_batch(SCHEMA).map_err(sql_error)?;
-                identity = (APPLICATION_ID, 4);
+                tx.execute_batch(CASE_ATTRIBUTES_SCHEMA)
+                    .map_err(sql_error)?;
+                identity = (APPLICATION_ID, SCHEMA_VERSION);
             }
         }
         tx.commit().map_err(sql_error)?;
@@ -325,10 +357,28 @@ fn open(root: &Path, create: bool) -> Outcome<Option<Connection>> {
         identity = identify(&tx).map_err(sql_error)?;
         tx.commit().map_err(sql_error)?;
     }
-    if identity != (APPLICATION_ID, 4) {
+    if identity == (APPLICATION_ID, 4) {
+        let tx = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql_error)?;
+        if identify(&tx).map_err(sql_error)? == (APPLICATION_ID, 4) {
+            tx.execute_batch(CASE_ATTRIBUTES_SCHEMA)
+                .map_err(sql_error)?;
+            tx.execute(
+                "INSERT INTO case_attributes (case_id, source, enabled)
+                 SELECT DISTINCT case_id, execution_source, 1 FROM results
+                 WHERE execution_source IN ('automation', 'agent')",
+                [],
+            )
+            .map_err(sql_error)?;
+        }
+        identity = identify(&tx).map_err(sql_error)?;
+        tx.commit().map_err(sql_error)?;
+    }
+    if identity != (APPLICATION_ID, SCHEMA_VERSION) {
         return Err(error(
             "unsupported_run_database",
-            "Expected a qar run database with schema version 4",
+            format!("Expected a qar run database with schema version {SCHEMA_VERSION}"),
         ));
     }
     Ok(Some(connection))
@@ -402,7 +452,7 @@ fn catalog_members(
         }) {
             return Err(error(
                 "ambiguous_catalog",
-                "Fix metadata that can hide case identities before including a new case",
+                "Fix metadata that can hide case identities before selecting a saved case",
             )
             .into());
         }
@@ -424,7 +474,7 @@ fn catalog_members(
                 } else {
                     "ambiguous_case"
                 },
-                "Include requires one saved case with the selected ID",
+                "This action requires one saved case with the selected ID",
             )
             .into());
         }
@@ -458,6 +508,52 @@ fn catalog_members(
     }
 
     Ok(members)
+}
+
+pub fn case_attributes(root: &Path) -> Outcome<BTreeMap<String, CaseAttributes>> {
+    let Some(db) = open(root, false)? else {
+        return Ok(BTreeMap::new());
+    };
+    let mut statement = db
+        .prepare(
+            "SELECT case_id,
+                max(CASE WHEN source = 'automation' THEN enabled ELSE 0 END),
+                max(CASE WHEN source = 'agent' THEN enabled ELSE 0 END)
+         FROM case_attributes GROUP BY case_id",
+        )
+        .map_err(sql_error)?;
+    statement
+        .query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                CaseAttributes {
+                    automated: row.get(1)?,
+                    agent_executed: row.get(2)?,
+                },
+            ))
+        })
+        .map_err(sql_error)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(sql_error)
+}
+
+pub fn set_case_attribute(
+    root: &Path,
+    case_id: &str,
+    attribute: CaseAttribute,
+    enabled: bool,
+) -> std::result::Result<(), CreateError> {
+    if catalog_members(root, Some(case_id))?.is_empty() {
+        return Err(error("unknown_case", "The case ID is not in the saved catalog").into());
+    }
+    let db = open(root, true)?.expect("creation always opens storage");
+    db.execute(
+        "INSERT INTO case_attributes (case_id, source, enabled) VALUES (?1, ?2, ?3)
+         ON CONFLICT (case_id, source) DO UPDATE SET enabled = excluded.enabled",
+        params![case_id, attribute.source(), enabled],
+    )
+    .map_err(sql_error)?;
+    Ok(())
 }
 
 pub fn set_included(
@@ -1063,6 +1159,16 @@ fn save_result(db: &Connection, run_id: &str, case_id: &str, result: &Result) ->
     ", params![run_id, case_id, result.status.as_str(), result.details.as_ref().map(encode).transpose()?,
         result.revision as i64, result.execution_source.map(ExecutionSource::as_str), encode(&result.attribution)?])
         .map_err(sql_error)?;
+    if let Some(source @ (ExecutionSource::Automation | ExecutionSource::Agent)) =
+        result.execution_source
+    {
+        db.execute(
+            "INSERT INTO case_attributes (case_id, source, enabled) VALUES (?1, ?2, 1)
+             ON CONFLICT (case_id, source) DO NOTHING",
+            params![case_id, source.as_str()],
+        )
+        .map_err(sql_error)?;
+    }
     Ok(())
 }
 

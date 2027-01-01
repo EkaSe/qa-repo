@@ -227,6 +227,40 @@ function activate(context) {
         }
     }
 
+    function caseAttributeItem(state, caseId) {
+        const group = new vscode.TreeItem("Execution attributes", vscode.TreeItemCollapsibleState.Collapsed);
+        const folderKey = keyOf(state.folder);
+        group.id = JSON.stringify([folderKey, caseId, "attributes"]);
+        const flags = state.attributes?.[caseId];
+        if (state.attributeProblem) {
+            const problem = new vscode.TreeItem("Could not load execution attributes");
+            problem.tooltip = state.attributeProblem;
+            group.children = [problem];
+        } else if (state.attributes) {
+            group.children = [["Automated", "automation", flags?.automated],
+                ["Agent-executed", "agent", flags?.agent_executed]].map(([label, source, enabled]) => {
+                const item = new vscode.TreeItem(`${label}: ${enabled ? "On" : "Off"}`);
+                item.tooltip = enabled ? `Turn off ${label}` : `Turn on ${label}`;
+                item.command = { command: "qar.setCaseAttribute", title: item.tooltip,
+                    arguments: [folderKey, caseId, source, !enabled] };
+                return item;
+            });
+        }
+        return group;
+    }
+
+    async function setCaseAttribute(folder, caseId, source, enabled) {
+        const state = states.get(folder);
+        if (!state || editorRow(state)?.id !== caseId) return;
+        try {
+            await call(state, ["case", "set-attribute", caseId, source, enabled ? "on" : "off"]);
+        } catch (error) {
+            vscode.window.showWarningMessage(error.message);
+        } finally {
+            await refresh(state);
+        }
+    }
+
     function catalogItems(state) {
         const index = state.index;
         const folderKey = keyOf(state.folder);
@@ -272,7 +306,7 @@ function activate(context) {
         if (!snapshot) {
             if (!state.runId) {
                 const row = editorRow(state);
-                return [...warnings, ...(row ? [caseHistoryItem(state, undefined, row.id)] : []),
+                return [...warnings, ...(row ? [caseHistoryItem(state, undefined, row.id), caseAttributeItem(state, row.id)] : []),
                     ...catalogItems(state)];
             }
             return warnings.length ? warnings : [new vscode.TreeItem("Loading run…")];
@@ -361,6 +395,7 @@ function activate(context) {
             selected.children.unshift(new vscode.TreeItem("Outside active run"));
         }
         selected.children.push(caseHistoryItem(state, run.id, member.id));
+        selected.children.push(caseAttributeItem(state, member.id));
         return [...items, selected];
     }
 
@@ -584,6 +619,15 @@ function activate(context) {
             if (index) watch(state);
             const run = runId && await call(state, ["run", "view", runId],
                 signal, index ? visibleIds(index) : []);
+            let attributes;
+            let attributeProblem;
+            if (index?.files.some((file) => file.cases.length)) {
+                try {
+                    ({ cases: attributes } = await call(state, ["case", "attributes"], signal));
+                } catch (error) {
+                    attributeProblem = error.message;
+                }
+            }
             if (signal.aborted) return;
             const positions = index ?? {
                 repository_root: state.folder.uri.fsPath, managed_directory: "",
@@ -591,6 +635,8 @@ function activate(context) {
             };
             state.snapshot = run ? workspaceModel(positions, run) : undefined;
             state.problem = catalogProblem;
+            state.attributes = attributes;
+            state.attributeProblem = attributeProblem;
         } catch (error) {
             if (signal.aborted) return;
             state.snapshot = undefined;
@@ -1233,6 +1279,7 @@ function activate(context) {
             .map(([name, action]) => vscode.commands.registerCommand(`qar.${name}`, (context) => updateResult(action, context))),
         vscode.commands.registerCommand("qar.revealCase", revealCase),
         vscode.commands.registerCommand("qar.loadCaseHistory", loadCaseHistory),
+        vscode.commands.registerCommand("qar.setCaseAttribute", setCaseAttribute),
         vscode.commands.registerCommand("qar.includeCase", (target) => changeMembership(true, target)),
         vscode.commands.registerCommand("qar.excludeCase", (target) => changeMembership(false, target)),
         vscode.commands.registerCommand("qar.assignCaseId", (target) => assignCaseId(target?.assignment ?? target)),

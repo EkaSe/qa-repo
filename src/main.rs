@@ -20,6 +20,7 @@ Usage: qar validate [--repo-root PATH] [--managed-dir PATH] [--revision REV] [--
        qar init [--repo-root PATH] [--managed-dir PATH] [--format human|json]
        qar fix [--repo-root PATH] [--offline] [--format human|json]
        qar catalog index [--repo-root PATH] [--format json]
+       qar case attributes|set-attribute ...
        qar run create|list|cases|close|export ...
        qar result record|overwrite|set-status|comment|reset ...
        qar config identity ...
@@ -53,7 +54,7 @@ fn main() -> ExitCode {
     }
     if args
         .first()
-        .is_some_and(|arg| arg == "run" || arg == "result")
+        .is_some_and(|arg| arg == "run" || arg == "result" || arg == "case")
     {
         return cli::execution::run(&args);
     }

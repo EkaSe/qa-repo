@@ -47,6 +47,12 @@ Outcomes use `passed`, `failed`, `skipped`, or `blocked` and require `manual`, `
 
 JSON success uses stdout with `schema_version: 1`, `command`, and `result`. Writes return the UUID, case ID and updated result. Result revisions are positive decimal **strings** so a client can round-trip them exactly. Failures use the same envelope on stderr with `error.code` and `error.message`; catalog diagnostics also include `error.diagnostics` and exit 1. Other failures exit 2. Important codes include `result_exists`, `result_missing`, `revision_conflict`, `run_closed`, `unknown_run`, `unknown_case`, and `storage_busy`. A timeout or lost response calls for a fresh read before another write.
 
+### Case attributes
+
+`qar case attributes` reads checkout-local execution attributes without selecting a run or creating a database. The JSON result has a `cases` object keyed by decimal case ID, with boolean `automated` and `agent_executed` fields. An absent ID has both attributes off.
+
+`qar case set-attribute ID automation|agent on|off` explicitly sets one attribute for a unique ID in the saved catalog. The JSON result contains `id`, `attribute`, and `enabled`. The command does not require writer identity. Successful outcome writes establish attributes for their sources. Later reports preserve explicit settings.
+
 ### JUnit XML results
 
 Run `qar result import-junit RUN --report FILE.xml` against an open local run. To link a test, emit an explicit property directly under its `testcase`:

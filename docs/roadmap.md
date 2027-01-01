@@ -11,6 +11,7 @@
 - Native VS Code execution with per-folder run lifecycle, live CLI refresh, saved and unsaved indexing, tested per-workspace refresh scheduling, Test Explorer, Pass and Fail CodeLens actions, revision-checked edits, selected/copied ID fixes, and a case sidebar with recent local history. Inclusion checks target uniqueness without requiring unrelated drafts to be complete.
 - Windows/Linux CI, managed self-test catalog, and standalone release build.
 - VS Code catalog listing and Markdown row navigation without an active run, including case highlighting, ID quick fixes and recent local history.
+- Checkout-local [execution attributes](product.md#case-attributes) with automatic detection and manual overrides.
 
 The shared-execution implementation and its documentation are preserved on [codex/shared-execution](https://github.com/EkaSe/qa-repo/tree/codex/shared-execution).
 

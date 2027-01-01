@@ -321,7 +321,8 @@ fn schema_one_migrates_existing_members_and_preserves_saved_results() {
     let before = lab.run(&["run", "cases", &run]);
     let db = rusqlite::Connection::open(lab.root().join(".qar/runs.db")).unwrap();
     db.execute_batch(
-        "ALTER TABLE members DROP COLUMN included;
+        "DROP TABLE case_attributes;
+        ALTER TABLE members DROP COLUMN included;
         ALTER TABLE runs DROP COLUMN commit_id;
         ALTER TABLE runs DROP COLUMN binding_revision; PRAGMA user_version = 1;",
     )
@@ -332,7 +333,7 @@ fn schema_one_migrates_existing_members_and_preserves_saved_results() {
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .unwrap(),
-        4
+        5
     );
 }
 
@@ -355,7 +356,8 @@ fn schema_two_preserves_excluded_results_and_adds_unknown_commit_metadata() {
     let before = lab.run(&["run", "cases", &run]);
     let db = rusqlite::Connection::open(lab.root().join(".qar/runs.db")).unwrap();
     db.execute_batch(
-        "ALTER TABLE runs DROP COLUMN commit_id; ALTER TABLE runs DROP COLUMN binding_revision;
+        "DROP TABLE case_attributes;
+        ALTER TABLE runs DROP COLUMN commit_id; ALTER TABLE runs DROP COLUMN binding_revision;
         PRAGMA user_version = 2;",
     )
     .unwrap();
@@ -385,7 +387,8 @@ fn schema_three_keeps_the_latest_run_commit_and_preserves_results() {
     let before = lab.run(&["run", "cases", &run]);
     let db = rusqlite::Connection::open(lab.root().join(".qar/runs.db")).unwrap();
     db.execute_batch(
-        "ALTER TABLE runs RENAME COLUMN commit_id TO bound_commit;
+        "DROP TABLE case_attributes;
+        ALTER TABLE runs RENAME COLUMN commit_id TO bound_commit;
         ALTER TABLE runs ADD COLUMN starting_commit TEXT;
         UPDATE runs SET starting_commit = 'earlier', bound_commit = 'latest', binding_revision = 7;
         PRAGMA user_version = 3;",
@@ -411,6 +414,117 @@ fn schema_three_keeps_the_latest_run_commit_and_preserves_results() {
         !columns
             .iter()
             .any(|name| name == "starting_commit" || name == "bound_commit")
+    );
+}
+
+#[test]
+fn schema_four_backfills_case_attributes_from_retained_results() {
+    let lab = Checkout::new();
+    lab.source("- [ ] First <!-- test id=1 -->\n");
+    let run = lab.create();
+    lab.run(&[
+        "result",
+        "record",
+        &run,
+        "1",
+        "--status",
+        "passed",
+        "--execution-source",
+        "agent",
+    ]);
+    lab.run(&["run", "close", &run]);
+    let saved = lab.run(&["run", "cases", &run]);
+    let db = rusqlite::Connection::open(lab.root().join(".qar/runs.db")).unwrap();
+    db.execute_batch("DROP TABLE case_attributes; PRAGMA user_version = 4;")
+        .unwrap();
+    drop(db);
+    assert_eq!(
+        lab.run(&["case", "attributes"])["cases"],
+        json!({
+            "1": {"automated": false, "agent_executed": true}
+        })
+    );
+    assert_eq!(lab.run(&["run", "cases", &run]), saved);
+}
+
+#[test]
+fn case_attributes_follow_successful_results_and_keep_manual_overrides() {
+    let lab = Checkout::new();
+    lab.source("- [ ] First <!-- test id=1 -->\n");
+    let attributes = || lab.run(&["case", "attributes"])["cases"].clone();
+    assert_eq!(attributes(), json!({}));
+    assert!(!lab.root().join(".qar/runs.db").exists());
+    let first = lab.create();
+    let report = lab.root().join("report.xml");
+    let entry = |id| {
+        format!(
+            r#"<testcase><properties><property name="qar.case_id" value="{id}"/></properties></testcase>"#
+        )
+    };
+    fs::write(
+        &report,
+        format!("<testsuite>{}{}</testsuite>", entry(1), entry(2)),
+    )
+    .unwrap();
+    let report = report.to_str().unwrap();
+    rejected(
+        &lab.command(&["result", "import-junit", &first, "--report", report])
+            .output()
+            .unwrap(),
+        2,
+        "unknown_case",
+    );
+    assert_eq!(attributes(), json!({}));
+    fs::write(report, format!("<testsuite>{}</testsuite>", entry(1))).unwrap();
+    lab.run(&[
+        "result",
+        "import-junit",
+        &first,
+        "--report",
+        report,
+        "--dry-run",
+    ]);
+    assert_eq!(attributes(), json!({}));
+    lab.run(&["result", "import-junit", &first, "--report", report]);
+    assert_eq!(
+        attributes()["1"],
+        json!({"automated": true, "agent_executed": false})
+    );
+    lab.run(&[
+        "result",
+        "set-status",
+        &first,
+        "1",
+        "--expected-revision",
+        "1",
+        "--status",
+        "passed",
+        "--execution-source",
+        "agent",
+    ]);
+    lab.run(&["result", "reset", &first, "1", "--expected-revision", "2"]);
+    lab.run(&["run", "exclude", &first, "1"]);
+    lab.run(&["run", "close", &first]);
+    assert_eq!(
+        attributes()["1"],
+        json!({"automated": true, "agent_executed": true})
+    );
+
+    lab.run(&["case", "set-attribute", "1", "automation", "off"]);
+    let second = lab.create();
+    lab.run(&["result", "import-junit", &second, "--report", report]);
+    assert_eq!(
+        attributes()["1"],
+        json!({"automated": false, "agent_executed": true})
+    );
+    assert_eq!(
+        lab.run(&["run", "cases", &second])["cases"][0]["result"]["execution_source"],
+        "automation"
+    );
+    lab.run(&["case", "set-attribute", "1", "automation", "on"]);
+    assert_eq!(
+        attributes()["1"],
+        json!({"automated": true, "agent_executed": true})
     );
 }
 

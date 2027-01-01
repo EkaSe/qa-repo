@@ -1,6 +1,6 @@
 use qar::{
     Error, ExecutionSource, ResultStatus, RunState,
-    execution::{self, Change, CreateError},
+    execution::{self, CaseAttribute, Change, CreateError},
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf, process::ExitCode};
@@ -9,6 +9,8 @@ use uuid::Uuid;
 mod junit;
 
 const HELP: &str = "Standalone execution:
+  qar case attributes
+  qar case set-attribute ID automation|agent on|off
   qar run create [--name NAME]
   qar run list [--state open|closed]
   qar run include RUN ID
@@ -275,6 +277,38 @@ fn execute(args: &[OsString]) -> Result<(Value, String), CreateError> {
             message: "Run this command inside a Git checkout or pass --repo-root PATH".into(),
         })?;
     match positionals {
+        ["case", "attributes"] => {
+            options.finish()?;
+            let cases = execution::case_attributes(&root)?;
+            let human = cases
+                .iter()
+                .map(|(id, flags)| {
+                    let automated = if flags.automated { "on" } else { "off" };
+                    let agent = if flags.agent_executed { "on" } else { "off" };
+                    format!("{id}  Automated: {automated}  Agent-executed: {agent}\n")
+                })
+                .collect::<String>();
+            Ok((json!({ "cases": cases }), human))
+        }
+        ["case", "set-attribute", selected_id, attribute, value] => {
+            let selected_id = case_id(selected_id)?;
+            let kind = match *attribute {
+                "automation" => CaseAttribute::Automated,
+                "agent" => CaseAttribute::AgentExecuted,
+                _ => return Err(usage("Attribute must be automation or agent").into()),
+            };
+            let enabled = match *value {
+                "on" => true,
+                "off" => false,
+                _ => return Err(usage("Attribute value must be on or off").into()),
+            };
+            options.finish()?;
+            execution::set_case_attribute(&root, selected_id, kind, enabled)?;
+            Ok((
+                json!({ "id": selected_id, "attribute": attribute, "enabled": enabled }),
+                format!("Case {selected_id}: {attribute} {value}"),
+            ))
+        }
         ["run", "create"] => {
             let name = options.take("--name");
             options.finish()?;

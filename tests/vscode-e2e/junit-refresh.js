@@ -311,7 +311,7 @@ async function checkEmptyRepository(page, cli, checkout) {
     console.log("Verified an unconfigured repository stays untouched and an empty catalog ignores outside Markdown.");
 }
 
-async function checkCatalogBrowsing(page, scratch) {
+async function checkCatalogBrowsing(page, scratch, cli, runId) {
     const sidebar = page.locator(".part.sidebar");
     const position = page.locator('[id="status.editor.selection"]');
     await page.locator(".monaco-workbench").waitFor();
@@ -333,6 +333,10 @@ async function checkCatalogBrowsing(page, scratch) {
     };
     await expand("Previous catalog run");
     await sidebar.getByText("Comment: Saved before deactivation", { exact: true }).waitFor();
+    await expand("Execution attributes");
+    await sidebar.getByText("Automated: On", { exact: true }).click();
+    await sidebar.getByText("Automated: Off", { exact: true }).waitFor();
+    assert.equal((await cli("case", "attributes")).cases["17"].automated, false);
     await sidebar.getByText("Select a run", { exact: true }).click();
     await page.getByRole("option", { name: new RegExp(fixture) }).click();
     await sidebar.getByText("0/2 executed", { exact: true }).waitFor();
@@ -349,6 +353,15 @@ async function checkCatalogBrowsing(page, scratch) {
     assert.equal(await sidebar.getByText("0/2 executed", { exact: true }).count(), 0);
     await page.locator(".monaco-editor .codelens-decoration").filter({ hasText: /✓ Pass|✗ Fail/ })
         .first().waitFor({ state: "hidden" });
+    await cli("result", "record", runId, "17", "--status", "passed", "--execution-source", "automation");
+    await cli("result", "set-status", runId, "17", "--expected-revision", "1",
+        "--status", "passed", "--execution-source", "agent");
+    await sidebar.getByText("#17 · Check successful sign-in", { exact: true }).click();
+    await position.getByText(/Ln 1,/).waitFor();
+    await expand("Execution attributes");
+    await sidebar.getByText("Agent-executed: On", { exact: true }).waitFor();
+    await sidebar.getByText("Automated: Off", { exact: true }).waitFor();
+
     const checklist = path.join(scratch, "checkout", "cases", "checklist.md");
     const original = await fs.readFile(checklist, "utf8");
     const quickFix = async (label) => {
@@ -380,7 +393,7 @@ async function checkCatalogBrowsing(page, scratch) {
     await sidebar.getByText("Load recent history", { exact: true }).click();
     await sidebar.getByText("No matching case in the recent closed runs", { exact: true }).waitFor();
     await assert.rejects(fs.stat(path.join(scratch, "other", ".qar", "runs.db")), { code: "ENOENT" });
-    console.log("Verified no-run navigation, highlighting, ID fixes and local history across folders.");
+    console.log("Verified no-run navigation, highlighting, ID fixes, local history and persistent attributes across folders.");
 }
 
 async function main() {
@@ -466,7 +479,7 @@ async function main() {
         }
         if (mode === "--catalog") {
             const previous = await cli("run", "create", "--name", "Previous catalog run");
-            await cli("result", "record", previous.id, "17", "--status", "passed", "--execution-source", "manual");
+            await cli("result", "record", previous.id, "17", "--status", "passed", "--execution-source", "automation");
             await cli("result", "comment", previous.id, "17", "--expected-revision", "1",
                 "--comment", "Saved before deactivation");
             await cli("run", "close", previous.id);
@@ -511,7 +524,7 @@ async function main() {
             return;
         }
         if (mode === "--catalog") {
-            await checkCatalogBrowsing(page, scratch);
+            await checkCatalogBrowsing(page, scratch, cli, run.id);
             return;
         }
         const commit = async () => {
