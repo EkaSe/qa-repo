@@ -80,6 +80,7 @@ $vsixManifest = @"
     <Identity Language="en-US" Id="$($manifest.name)" Version="$($manifest.version)" Publisher="$($manifest.publisher)" TargetPlatform="$platform" />
     <DisplayName>$displayName</DisplayName>
     <Description xml:space="preserve">$description</Description>
+    <Icon>extension/$($manifest.icon)</Icon>
     <Categories>Testing</Categories>
     <Properties>
       <Property Id="Microsoft.VisualStudio.Code.Engine" Value="$($manifest.engines.vscode)" />
@@ -89,7 +90,11 @@ $vsixManifest = @"
   </Metadata>
   <Installation><InstallationTarget Id="Microsoft.VisualStudio.Code" /></Installation>
   <Dependencies />
-  <Assets><Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true" /></Assets>
+  <Assets>
+    <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true" />
+    <Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true" />
+    <Asset Type="Microsoft.VisualStudio.Services.Icons.Default" Path="extension/$($manifest.icon)" Addressable="true" />
+  </Assets>
 </PackageManifest>
 "@
 $contentTypes = @"
@@ -98,6 +103,7 @@ $contentTypes = @"
   <Default Extension="vsixmanifest" ContentType="text/xml" />
   <Default Extension="json" ContentType="application/json" />
   <Default Extension="js" ContentType="application/javascript" />
+  <Default Extension="md" ContentType="text/markdown" />
   <Default Extension="png" ContentType="image/png" />
   <Override PartName="/extension/bin/$binaryName" ContentType="application/octet-stream" />
 </Types>
@@ -108,7 +114,7 @@ try {
     try {
         Add-PackageText $archive 'extension.vsixmanifest' $vsixManifest
         Add-PackageText $archive '[Content_Types].xml' $contentTypes
-        foreach ($file in @('package.json', 'extension.js', 'cli.js', 'model.js', 'record.js', 'testing.js', 'refresh.js')) {
+        foreach ($file in @('package.json', 'README.md', 'extension.js', 'cli.js', 'model.js', 'record.js', 'testing.js', 'refresh.js')) {
             [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
                 $archive, (Join-Path $extension $file), "extension/$file"
             ) | Out-Null

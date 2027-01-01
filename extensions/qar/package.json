@@ -1,8 +1,9 @@
 {
   "name": "qar",
   "displayName": "qar",
-  "description": "Inspect and record results for a standalone qar run beside your Markdown checklist.",
-  "version": "0.1.12",
+  "description": "Browse Git-managed Markdown test cases, record results in VS Code, and share closed-run history with your team.",
+  "version": "0.1.13",
+  "icon": "icons/qar.png",
   "publisher": "EkaSe",
   "engines": {
     "vscode": "^1.85.0"
