@@ -58,6 +58,8 @@ The controller publishes status changes in batches as extension-created, nonpers
 
 Pass and Fail CodeLens actions submit a first outcome through the editor's existing revision checks. The **qar Run** sidebar shows the current case's authoritative status and annotations using the visible-document details from the regular refresh. Its edit actions pass the displayed run and case IDs to the same editor commands, so stale positions cannot redirect a write. An explicit history action lists the ten newest other closed runs by the CLI's ordering and reads only the selected case ID from each. The sidebar retains those results until another case loads history or the active run changes. Each entry is one run's final result. Result revisions are concurrency tokens, and SQLite keeps a single current result per run and case.
 
+The same history action is available without an active run and includes the ten newest local closed runs. The selected case must have a unique ID in the current index.
+
 ### Local storage
 
 Use one Git-ignored SQLite database per checkout at `.qar/runs.db`. Linked worktrees keep independent runs. Offline allocation still shares its counter and lock in the Git common directory.

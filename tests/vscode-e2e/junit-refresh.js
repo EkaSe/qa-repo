@@ -326,10 +326,22 @@ async function checkCatalogBrowsing(page, scratch) {
     await signIn.getByText("<!-- test id=17 -->", { exact: true }).hover();
     await page.locator(".monaco-hover").getByText("Case #17", { exact: true }).waitFor({ state: "attached" });
     await page.keyboard.press("Escape");
+    await sidebar.getByText("Load recent history", { exact: true }).click();
+    const expand = async (label) => {
+        const row = sidebar.getByRole("treeitem").filter({ hasText: label });
+        if (await row.getAttribute("aria-expanded") !== "true") await row.locator(".monaco-tl-twistie").click();
+    };
+    await expand("Previous catalog run");
+    await sidebar.getByText("Comment: Saved before deactivation", { exact: true }).waitFor();
     await sidebar.getByText("Select a run", { exact: true }).click();
     await page.getByRole("option", { name: new RegExp(fixture) }).click();
     await sidebar.getByText("0/2 executed", { exact: true }).waitFor();
     await pick(page, "F1", ">qar: Deactivate Run", /qar: Deactivate Run/);
+    await sidebar.getByText("Select a run", { exact: true }).waitFor();
+    await sidebar.getByText("#17 · Check successful sign-in", { exact: true }).click();
+    await position.getByText(/Ln 1,/).waitFor();
+    await sidebar.getByText("Load recent history", { exact: true }).click();
+    await sidebar.getByText("Previous catalog run", { exact: true }).waitFor();
     await sidebar.getByText("Unassigned · Draft without ID", { exact: true }).click();
     await position.getByText(/Ln 3,/).waitFor();
     await sidebar.getByText("#19 · Second duplicate", { exact: true }).click();
@@ -365,8 +377,10 @@ async function checkCatalogBrowsing(page, scratch) {
     await page.locator(".monaco-editor .view-line").filter({ hasText: "Other folder case" }).waitFor();
     await position.getByText(/Ln 4,/).waitFor();
     assert.equal(await sidebar.getByText("#17 · Check successful sign-in", { exact: true }).count(), 0);
+    await sidebar.getByText("Load recent history", { exact: true }).click();
+    await sidebar.getByText("No matching case in the recent closed runs", { exact: true }).waitFor();
     await assert.rejects(fs.stat(path.join(scratch, "other", ".qar", "runs.db")), { code: "ENOENT" });
-    console.log("Verified no-run navigation, highlighting and ID fixes across folders.");
+    console.log("Verified no-run navigation, highlighting, ID fixes and local history across folders.");
 }
 
 async function main() {
@@ -451,6 +465,11 @@ async function main() {
             extension = await prepareExtension(extension, scratch);
         }
         if (mode === "--catalog") {
+            const previous = await cli("run", "create", "--name", "Previous catalog run");
+            await cli("result", "record", previous.id, "17", "--status", "passed", "--execution-source", "manual");
+            await cli("result", "comment", previous.id, "17", "--expected-revision", "1",
+                "--comment", "Saved before deactivation");
+            await cli("run", "close", previous.id);
             const other = path.join(scratch, "other");
             await fs.mkdir(path.join(other, "cases"), { recursive: true });
             await execute("git", ["init", "--quiet", "--template=", other], { env, windowsHide: true });

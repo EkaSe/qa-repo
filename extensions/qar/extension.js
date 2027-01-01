@@ -145,20 +145,27 @@ function activate(context) {
             index.managed_directory, ...file.path.split("/"))) === fileKey(absolute));
     }
 
-    function editorCase(state) {
+    function editorRow(state) {
         const editor = vscode.window.activeTextEditor;
-        const snapshot = state?.snapshot;
-        if (!snapshot || !editor || stateFor(editor.document.uri) !== state) return;
-        const file = snapshot.files.get(fileKey(editor.document.uri.fsPath));
+        if (!state || !editor || stateFor(editor.document.uri) !== state) return;
+        const file = state.snapshot ? state.snapshot.files.get(fileKey(editor.document.uri.fsPath))
+            : catalogFile(state.index, editor.document.uri.fsPath);
         if (!file || !matches(editor.document, file)) return;
-        const line = editor.selection.active.line;
-        const row = file.cases.find((entry) => entry.identity === "assigned" && entry.range.start.line === line);
+        return file.cases.find((entry) => entry.identity === "assigned" &&
+            entry.range.start.line === editor.selection.active.line);
+    }
+
+    function editorCase(state) {
+        const snapshot = state?.snapshot;
+        if (!snapshot) return;
+        const row = editorRow(state);
         const member = row && (snapshot.members.get(row.id) ?? snapshot.excluded.get(row.id) ??
             { id: row.id, label: "Outside run", included: false, result: null });
         if (member) {
             return {
                 member,
-                target: { uri: editor.document.uri, lineNumber: line + 1, caseId: member.id, runId: snapshot.run.id },
+                target: { uri: vscode.window.activeTextEditor.document.uri, lineNumber: row.range.start.line + 1,
+                    caseId: member.id, runId: snapshot.run.id },
             };
         }
     }
@@ -173,10 +180,11 @@ function activate(context) {
     }
 
     function caseHistoryItem(state, runId, caseId) {
-        const shown = state.history?.runId === runId && state.history.caseId === caseId ? state.history : undefined;
+        const shown = state.history?.caseId === caseId && state.history.runId === runId ? state.history : undefined;
         const history = new vscode.TreeItem("Recent case history", vscode.TreeItemCollapsibleState.Expanded);
-        history.id = `${runId}:case:${caseId}:history`;
-        history.tooltip = `Final results from up to ${recentHistoryLimit} other closed runs in this checkout`;
+        history.id = JSON.stringify([keyOf(state.folder), runId, caseId, "history"]);
+        if (!runId) history.description = `#${caseId}`;
+        history.tooltip = `Final results from up to ${recentHistoryLimit} closed runs in this checkout`;
         const load = new vscode.TreeItem(shown?.loading ? "Loading recent runs…" : shown ? "Refresh history" : "Load recent history");
         if (!shown?.loading) {
             load.command = { command: "qar.loadCaseHistory", title: load.label, arguments: [keyOf(state.folder), runId, caseId] };
@@ -202,8 +210,9 @@ function activate(context) {
     }
 
     async function loadCaseHistory(folder, runId, caseId) {
+        runId ??= undefined;
         const state = states.get(folder);
-        if (!state || state.runId !== runId || editorCase(state)?.member.id !== caseId) return;
+        if (!state || state.runId !== runId || editorRow(state)?.id !== caseId) return;
         state.history?.request.abort();
         const history = { runId, caseId, request: new AbortController(), loading: true };
         state.history = history;
@@ -261,7 +270,11 @@ function activate(context) {
         }
         const snapshot = state?.snapshot;
         if (!snapshot) {
-            if (!state.runId) return [...warnings, ...catalogItems(state)];
+            if (!state.runId) {
+                const row = editorRow(state);
+                return [...warnings, ...(row ? [caseHistoryItem(state, undefined, row.id)] : []),
+                    ...catalogItems(state)];
+            }
             return warnings.length ? warnings : [new vscode.TreeItem("Loading run…")];
         }
         const run = snapshot.run;
