@@ -10,6 +10,7 @@
 - Deterministic closed-run JSON export through CLI and VS Code, with Close and Export and advisory commit binding. SQLite is the sole execution backend.
 - Native VS Code execution with per-folder run lifecycle, live CLI refresh, saved and unsaved indexing, tested per-workspace refresh scheduling, Test Explorer, Pass and Fail CodeLens actions, revision-checked edits, selected/copied ID fixes, and a case sidebar with recent local history. Inclusion checks target uniqueness without requiring unrelated drafts to be complete.
 - Windows/Linux CI, managed self-test catalog, and standalone release build.
+- VS Code catalog listing and Markdown row navigation without an active run, scoped to the focused checkout.
 
 The shared-execution implementation and its documentation are preserved on [codex/shared-execution](https://github.com/EkaSe/qa-repo/tree/codex/shared-execution).
 
@@ -21,6 +22,7 @@ Dogfood editor recording and editing alongside a CLI writer. The [standalone tes
 
 | Deliverable | Decisions and verification still needed |
 | --- | --- |
+| [Catalog browsing without a run](product.md#catalog-browsing-without-an-active-run) | Add highlighting, ID fixes and local case history. Verify them after deactivation and across workspace folders |
 | Static archive report | Read-only view generated from closed JSON |
 | History from archives | Archive discovery, conflicting UUIDs, and integration into case history |
 | Batch results and housekeeping | Atomic conflicts, unknown IDs, idempotency/retries, retention/GC and admin recovery |

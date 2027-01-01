@@ -311,10 +311,42 @@ async function checkEmptyRepository(page, cli, checkout) {
     console.log("Verified an unconfigured repository stays untouched and an empty catalog ignores outside Markdown.");
 }
 
+async function checkCatalogBrowsing(page, scratch) {
+    const sidebar = page.locator(".part.sidebar");
+    const position = page.locator('[id="status.editor.selection"]');
+    await page.locator(".monaco-workbench").waitFor();
+    await pick(page, "F1", ">Testing: Focus on qar Run View", /Focus on qar Run View/i);
+    await sidebar.getByText("Test Explorer", { exact: true }).click();
+    const otherRow = sidebar.getByText("#17 · Other folder case", { exact: true });
+    await otherRow.waitFor();
+    await sidebar.getByText("#17 · Check successful sign-in", { exact: true }).click();
+    await position.getByText(/Ln 1,/).waitFor();
+    await otherRow.waitFor({ state: "hidden" });
+    await sidebar.getByText("Select a run", { exact: true }).click();
+    await page.getByRole("option", { name: new RegExp(fixture) }).click();
+    await sidebar.getByText("0/2 executed", { exact: true }).waitFor();
+    await pick(page, "F1", ">qar: Deactivate Run", /qar: Deactivate Run/);
+    await sidebar.getByText("Unassigned · Draft without ID", { exact: true }).click();
+    await position.getByText(/Ln 3,/).waitFor();
+    await sidebar.getByText("#19 · Second duplicate", { exact: true }).click();
+    await position.getByText(/Ln 5,/).waitFor();
+    assert.equal(await sidebar.getByText("0/2 executed", { exact: true }).count(), 0);
+    await page.locator(".monaco-editor .codelens-decoration").filter({ hasText: /✓ Pass|✗ Fail/ })
+        .first().waitFor({ state: "hidden" });
+
+    await pick(page, process.platform === "darwin" ? "Meta+p" : "Control+p", "other-notes.md", /other-notes.md/);
+    await otherRow.click();
+    await page.locator(".monaco-editor .view-line").filter({ hasText: "Other folder case" }).waitFor();
+    await position.getByText(/Ln 4,/).waitFor();
+    assert.equal(await sidebar.getByText("#17 · Check successful sign-in", { exact: true }).count(), 0);
+    await assert.rejects(fs.stat(path.join(scratch, "other", ".qar", "runs.db")), { code: "ENOENT" });
+    console.log("Verified no-run catalog navigation across folders and after deactivation, including missing and duplicate IDs.");
+}
+
 async function main() {
     const [codePath, binaryPath, mode] = process.argv.slice(2);
-    if (!codePath || !binaryPath || (mode !== undefined && !["--empty", "--preflight"].includes(mode))) {
-        throw new Error("Usage: node tests/vscode-e2e/junit-refresh.js PATH_TO_CODE_EXECUTABLE PATH_TO_QAR [--empty|--preflight]");
+    if (!codePath || !binaryPath || (mode !== undefined && !["--empty", "--preflight", "--catalog"].includes(mode))) {
+        throw new Error("Usage: node tests/vscode-e2e/junit-refresh.js PATH_TO_CODE_EXECUTABLE PATH_TO_QAR [--empty|--preflight|--catalog]");
     }
     const [code, binary] = await Promise.all([fs.realpath(codePath), fs.realpath(binaryPath)]);
     const output = path.join(await fs.realpath(repository), "target", "vscode-e2e");
@@ -392,6 +424,18 @@ async function main() {
             await fs.writeFile(workspaceArg, JSON.stringify({ folders: [{ path: "checkout" }, { path: "other" }] }));
             extension = await prepareExtension(extension, scratch);
         }
+        if (mode === "--catalog") {
+            const other = path.join(scratch, "other");
+            await fs.mkdir(path.join(other, "cases"), { recursive: true });
+            await execute("git", ["init", "--quiet", "--template=", other], { env, windowsHide: true });
+            await fs.writeFile(path.join(other, "cases", "checklist.md"),
+                "# Other checklist\n\nSome instructions.\n- [ ] Other folder case <!-- test id=17 -->\n");
+            await fs.writeFile(path.join(other, "other-notes.md"), "# Outside the catalog\n");
+            await fs.appendFile(path.join(checkout, "cases", "checklist.md"),
+                "- [ ] Draft without ID\n- [ ] First duplicate <!-- test id=19 -->\n- [ ] Second duplicate <!-- test id=19 -->\n");
+            workspaceArg = path.join(scratch, "catalog.code-workspace");
+            await fs.writeFile(workspaceArg, JSON.stringify({ folders: [{ path: "checkout" }, { path: "other" }] }));
+        }
         const port = await localPort();
         processHandle = spawn(code, [
             "--user-data-dir", profile,
@@ -421,6 +465,10 @@ async function main() {
             await checkPreflight(page, pick, cli, scratch, run.id, replacement.id);
             return;
         }
+        if (mode === "--catalog") {
+            await checkCatalogBrowsing(page, scratch);
+            return;
+        }
         const commit = async () => {
             const options = { cwd: checkout, env, windowsHide: true };
             await execute("git", ["add", "."], options);
@@ -433,7 +481,7 @@ async function main() {
         console.log("Verified live results, membership, copied-case IDs, stable annotations, commit binding and closed-run UI export.");
     } catch (error) {
         if (page) {
-            const screenshot = path.join(output, mode === "--preflight" ? "preflight-failure.png" : "junit-refresh-failure.png");
+            const screenshot = path.join(output, `${mode?.slice(2) ?? "junit-refresh"}-failure.png`);
             await page.screenshot({ path: screenshot, timeout: 2500 }).catch(() => {});
             console.error(`Failure screenshot, if available: ${screenshot}`);
         }

@@ -213,8 +213,40 @@ function activate(context) {
         }
     }
 
+    function catalogItems(state) {
+        const index = state.index;
+        const folderKey = keyOf(state.folder);
+        const files = (index?.files ?? []).filter((file) => file.cases.length).map((file) => {
+            const group = new vscode.TreeItem(file.path, vscode.TreeItemCollapsibleState.Expanded);
+            group.id = JSON.stringify([folderKey, file.path]);
+            group.children = file.cases.map((row) => {
+                const item = new vscode.TreeItem(`${row.id ? `#${row.id}` : "Unassigned"} · ${row.label}`);
+                item.id = JSON.stringify([folderKey, file.path, row.case_index]);
+                item.command = { command: "qar.openCatalogCase", title: "Open Case",
+                    arguments: [folderKey, file.path, row.case_index, file.sha256] };
+                return item;
+            });
+            return group;
+        });
+        if (!files.length && !state.problem) return [];
+        const select = new vscode.TreeItem("Select a run");
+        select.command = { command: "qar.pickRun", title: select.label, arguments: [state.folder.uri] };
+        return [select, ...files];
+    }
+
     function treeItems() {
         const state = activeState();
+        if (!state) {
+            return [...states.values()].flatMap((folderState) => {
+                if (folderState.runId) return [];
+                const children = catalogItems(folderState);
+                if (!children.length) return [];
+                const item = new vscode.TreeItem(folderState.folder.name, vscode.TreeItemCollapsibleState.Expanded);
+                item.id = keyOf(folderState.folder);
+                item.children = children;
+                return [item];
+            });
+        }
         const warnings = [];
         if (state?.problem) {
             const item = new vscode.TreeItem("qar could not refresh");
@@ -224,7 +256,8 @@ function activate(context) {
         }
         const snapshot = state?.snapshot;
         if (!snapshot) {
-            return warnings.length ? warnings : state?.runId ? [new vscode.TreeItem("Loading run…")] : [];
+            if (!state.runId) return [...warnings, ...catalogItems(state)];
+            return warnings.length ? warnings : [new vscode.TreeItem("Loading run…")];
         }
         const run = snapshot.run;
         const progress = new vscode.TreeItem(`${run.completed}/${run.case_count} executed`);
@@ -557,7 +590,7 @@ function activate(context) {
         focused = keyOf(state.folder);
         render();
         await context.workspaceState.update("qar.activeRuns", { ...saved });
-        if (state.runId === id && (id || state.index)) {
+        if (state.runId === id) {
             await refresh(state, true);
         }
     }
@@ -807,6 +840,32 @@ function activate(context) {
             await vscode.window.showTextDocument(document, { selection: range });
             return;
         }
+    }
+
+    async function openCatalogCase(folderKey, relativePath, caseIndex, sha256) {
+        const state = states.get(folderKey);
+        if (!state || state.runId) return;
+        const selection = state.selection;
+        await refresh(state, true);
+        if (states.get(folderKey) !== state || state.selection !== selection) return;
+        const index = state.index;
+        const file = index?.files.find((entry) => entry.path === relativePath && entry.sha256 === sha256);
+        const row = file?.cases.find((entry) => entry.case_index === caseIndex);
+        if (row) {
+            const absolute = path.join(filesystemPath(index.repository_root), index.managed_directory, ...file.path.split("/"));
+            try {
+                const document = await vscode.workspace.openTextDocument(vscode.Uri.file(absolute));
+                if (states.get(folderKey) !== state || state.selection !== selection) return;
+                if (matches(document, file)) {
+                    await vscode.window.showTextDocument(document, { selection: markerRange(row.range) });
+                    return;
+                }
+            } catch (error) {
+                vscode.window.showWarningMessage(error.message);
+                return;
+            }
+        }
+        vscode.window.showWarningMessage("The checklist changed. Select the case again from the refreshed QAR view.");
     }
 
     async function caseActionsFor(document, range, token) {
@@ -1093,9 +1152,7 @@ function activate(context) {
                     onError: (error) => logs.error(`Refresh failed: ${error.message}`),
                 });
                 states.set(key, state);
-                if (state.runId) {
-                    void refresh(state, true);
-                }
+                void refresh(state, true);
             }
         }
         render();
@@ -1157,6 +1214,7 @@ function activate(context) {
         vscode.commands.registerCommand("qar.caseActions", chooseCaseActions),
         vscode.commands.registerCommand("qar.filterCases", chooseCaseFilter),
         vscode.commands.registerCommand("qar.openCase", openCase),
+        vscode.commands.registerCommand("qar.openCatalogCase", openCatalogCase),
         vscode.commands.registerCommand("qar.showLog", () => logs.show(true)),
         vscode.commands.registerCommand("qar.nextOutstanding", () => navigate(1)),
         vscode.commands.registerCommand("qar.previousOutstanding", () => navigate(-1)),

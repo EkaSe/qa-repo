@@ -47,6 +47,12 @@ The QAR view's filter lists all cases, automated results, manual results, agent 
 
 An orphan is relative to the workspace being viewed. A branch switch can make it visible again. Matching uses the ID alone. qar does not compare text, infer freshness, or establish which wording was executed. Manual label editing is deferred.
 
+### Catalog browsing without an active run
+
+The QAR view lists the focused workspace folder's catalog cases by file. Select a case to open its Markdown row. Cases with missing or duplicate IDs remain navigable by location. With no focused folder in a multi-folder workspace, the view groups available catalogs by workspace folder.
+
+The no-run catalog has no result-recording CodeLens actions or case-row run actions. Browsing requires no run.
+
 ## Runs and results
 
 - Keep one current annotation per member. Outcomes are passed, failed, skipped, or blocked. Untouched cases have no record. Resetting to “Not run” retains a revisioned record.
