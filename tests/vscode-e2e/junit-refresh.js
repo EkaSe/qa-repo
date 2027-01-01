@@ -273,9 +273,11 @@ async function saveArchive(page, destination, suggestedFilename) {
     const input = page.locator(".quick-input-widget input");
     await input.waitFor();
     if (suggestedFilename) assert.equal(path.basename(await input.inputValue()), suggestedFilename);
-    await input.fill(destination);
-    // The simple file picker resolves a typed path asynchronously before acceptance.
-    await page.waitForTimeout(300);
+    if (destination !== undefined) {
+        await input.fill(destination);
+        // The simple file picker resolves a typed path asynchronously before acceptance.
+        await page.waitForTimeout(300);
+    }
     await page.locator(".quick-input-widget").getByRole("button", { name: "OK", exact: true }).click();
     await page.locator(".quick-input-widget").waitFor({ state: "hidden" });
 }
@@ -396,10 +398,49 @@ async function checkCatalogBrowsing(page, scratch, cli, runId) {
     console.log("Verified no-run navigation, highlighting, ID fixes, local history and persistent attributes across folders.");
 }
 
+async function commitFixture(checkout, env, message, paths) {
+    const options = { cwd: checkout, env, windowsHide: true };
+    await execute("git", ["add", "--", ...paths], options);
+    await execute("git", ["-c", "user.name=UI fixture", "-c", "user.email=fixture@example.invalid",
+        "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", message], options);
+}
+
+async function checkSharedHistory(page, checkout, reader, env, runId) {
+    const sidebar = page.locator(".part.sidebar");
+    const quickOpen = process.platform === "darwin" ? "Meta+p" : "Control+p";
+    await page.locator(".monaco-workbench").waitFor();
+    await pick(page, quickOpen, "author-notes.md", /author-notes.md/);
+    await pick(page, "F1", ">Testing: Focus on qar Run View", /Focus on qar Run View/i);
+    await sidebar.getByText("Test Explorer", { exact: true }).click();
+    await sidebar.getByText("Select a run", { exact: true }).click();
+    await page.getByRole("option", { name: new RegExp(fixture) }).click();
+    await sidebar.getByText("1/2 executed", { exact: true }).waitFor();
+    const filename = `qar-run-${fixture}.json`;
+    const archive = path.join("history", filename);
+    await pick(page, "F1", ">qar: Export JSON", /qar: Export JSON/);
+    await saveArchive(page, undefined, filename);
+    assert.equal(JSON.parse(await readExport(path.join(checkout, archive))).run.id, runId);
+
+    await pick(page, quickOpen, "reader-notes.md", /reader-notes.md/);
+    await sidebar.getByText(`#17 · ${mappedCase}`, { exact: true }).click();
+    await sidebar.getByText("Load recent history", { exact: true }).click();
+    await sidebar.getByText("No matching case in the recent closed runs", { exact: true }).waitFor();
+    await commitFixture(checkout, env, "Share closed run", [archive]);
+    await execute("git", ["-c", "protocol.file.allow=always", "pull", "--ff-only", "--quiet"],
+        { cwd: reader, env, windowsHide: true });
+    await sidebar.getByText("Refresh history", { exact: true }).click();
+    const shared = sidebar.getByRole("treeitem").filter({ hasText: fixture });
+    await shared.getByText(/Failed.*Shared/).waitFor();
+    await shared.locator(".monaco-tl-twistie").click();
+    await sidebar.getByText("Comment: Shared through Git", { exact: true }).waitFor();
+    await assert.rejects(fs.stat(path.join(reader, ".qar", "runs.db")), { code: "ENOENT" });
+    console.log("Verified default export to the shared directory and history in a second checkout after a Git update.");
+}
+
 async function main() {
     const [codePath, binaryPath, mode] = process.argv.slice(2);
-    if (!codePath || !binaryPath || (mode !== undefined && !["--empty", "--preflight", "--catalog"].includes(mode))) {
-        throw new Error("Usage: node tests/vscode-e2e/junit-refresh.js PATH_TO_CODE_EXECUTABLE PATH_TO_QAR [--empty|--preflight|--catalog]");
+    if (!codePath || !binaryPath || (mode !== undefined && !["--empty", "--preflight", "--catalog", "--shared-history"].includes(mode))) {
+        throw new Error("Usage: node tests/vscode-e2e/junit-refresh.js PATH_TO_CODE_EXECUTABLE PATH_TO_QAR [--empty|--preflight|--catalog|--shared-history]");
     }
     const [code, binary] = await Promise.all([fs.realpath(codePath), fs.realpath(binaryPath)]);
     const output = path.join(await fs.realpath(repository), "target", "vscode-e2e");
@@ -457,6 +498,7 @@ async function main() {
         let run;
         let replacement;
         let extension = path.join(repository, "extensions", "qar");
+        const reader = path.join(scratch, "reader");
         let workspaceArg = `--folder-uri=${pathToFileURL(checkout).href}`;
         if (mode !== "--empty") {
             await cli("init");
@@ -494,6 +536,21 @@ async function main() {
             workspaceArg = path.join(scratch, "catalog.code-workspace");
             await fs.writeFile(workspaceArg, JSON.stringify({ folders: [{ path: "checkout" }, { path: "other" }] }));
         }
+        if (mode === "--shared-history") {
+            await fs.appendFile(path.join(checkout, "qar.toml"), '\narchive_directory = "history"\n');
+            await fs.mkdir(path.join(checkout, "history"));
+            await fs.writeFile(path.join(checkout, "history", ".gitkeep"), "");
+            await commitFixture(checkout, env, "Set up shared history", ["qar.toml", "cases", "history/.gitkeep"]);
+            await execute("git", ["-c", "protocol.file.allow=always", "clone", "--quiet", checkout, reader],
+                { env, windowsHide: true });
+            await fs.writeFile(path.join(checkout, "author-notes.md"), "# Author checkout\n");
+            await fs.writeFile(path.join(reader, "reader-notes.md"), "# Reader checkout\n");
+            await cli("result", "record", run.id, "17", "--status", "failed", "--execution-source", "manual");
+            await cli("result", "comment", run.id, "17", "--expected-revision", "1", "--comment", "Shared through Git");
+            await cli("run", "close", run.id);
+            workspaceArg = path.join(scratch, "shared-history.code-workspace");
+            await fs.writeFile(workspaceArg, JSON.stringify({ folders: [{ path: "checkout" }, { path: "reader" }] }));
+        }
         const port = await localPort();
         processHandle = spawn(code, [
             "--user-data-dir", profile,
@@ -525,6 +582,10 @@ async function main() {
         }
         if (mode === "--catalog") {
             await checkCatalogBrowsing(page, scratch, cli, run.id);
+            return;
+        }
+        if (mode === "--shared-history") {
+            await checkSharedHistory(page, checkout, reader, env, run.id);
             return;
         }
         const commit = async () => {

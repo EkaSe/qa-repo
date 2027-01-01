@@ -12,6 +12,7 @@
 - Windows/Linux CI, managed self-test catalog, and standalone release build.
 - VS Code catalog listing and Markdown row navigation without an active run, including case highlighting, ID quick fixes and recent local history.
 - Checkout-local [execution attributes](product.md#case-attributes) with automatic detection and manual overrides.
+- [Shared run history](product.md#shared-run-history) from current-format JSON archives in a configurable repository directory.
 
 The shared-execution implementation and its documentation are preserved on [codex/shared-execution](https://github.com/EkaSe/qa-repo/tree/codex/shared-execution).
 
@@ -24,7 +25,6 @@ Dogfood editor recording and editing alongside a CLI writer. The [standalone tes
 | Deliverable | Decisions and verification still needed |
 | --- | --- |
 | Static archive report | Read-only view generated from closed JSON |
-| History from archives | Archive discovery, conflicting UUIDs, and integration into case history |
 | Batch results and housekeeping | Atomic conflicts, unknown IDs, idempotency/retries, retention/GC and admin recovery |
 | Integrations and hardening | Providers, resource measurements |
 | Run selection — lowest priority | Files/directories/IDs, combination rules, unknown selectors and membership |

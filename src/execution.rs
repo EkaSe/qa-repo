@@ -6,7 +6,7 @@ use crate::{
     result_policy,
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -16,6 +16,9 @@ use std::{
     time::Duration,
 };
 use uuid::Uuid;
+
+mod history;
+pub use history::case_history;
 
 const SCHEMA: &str = "
     CREATE TABLE runs (
@@ -93,7 +96,7 @@ impl From<Error> for CreateError {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct RunSummary {
     pub id: Uuid,
     pub name: Option<String>,
@@ -104,11 +107,14 @@ pub struct RunSummary {
     pub completed: i64,
     pub counts: Counts,
     pub commit_id: Option<String>,
-    #[serde(serialize_with = "serialize_revision")]
+    #[serde(
+        serialize_with = "serialize_revision",
+        deserialize_with = "deserialize_revision"
+    )]
     pub binding_revision: u64,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 pub struct Counts {
     pub passed: i64,
     pub failed: i64,
@@ -124,7 +130,7 @@ pub struct ExecutionCounts {
     pub automation: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Case {
     pub id: String,
     pub label: String,
@@ -133,11 +139,14 @@ pub struct Case {
     pub included: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Result {
     pub status: ResultStatus,
     pub details: Option<Value>,
-    #[serde(serialize_with = "serialize_revision")]
+    #[serde(
+        serialize_with = "serialize_revision",
+        deserialize_with = "deserialize_revision"
+    )]
     pub revision: u64,
     pub execution_source: Option<ExecutionSource>,
     pub attribution: Attribution,
@@ -148,6 +157,13 @@ fn serialize_revision<S: serde::Serializer>(
     serializer: S,
 ) -> std::result::Result<S::Ok, S::Error> {
     serializer.collect_str(revision)
+}
+
+fn deserialize_revision<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<u64, D::Error> {
+    let revision = String::deserialize(deserializer)?;
+    revision.parse().map_err(serde::de::Error::custom)
 }
 
 type Outcome<T> = std::result::Result<T, Error>;
@@ -828,11 +844,13 @@ fn read_cases(
     rows.collect::<rusqlite::Result<_>>().map_err(sql_error)
 }
 
-#[derive(Serialize)]
-struct Archive<'a> {
+const ARCHIVE_FORMAT: u32 = 3;
+
+#[derive(Deserialize, Serialize)]
+struct Archive<R, C> {
     format_version: u32,
-    run: &'a RunSummary,
-    cases: &'a [Case],
+    run: R,
+    cases: C,
 }
 
 pub fn export(root: &Path, id: Uuid, destination: &Path) -> Outcome<RunSummary> {
@@ -864,7 +882,7 @@ pub fn export(root: &Path, id: Uuid, destination: &Path) -> Outcome<RunSummary> 
         serde_json::to_writer_pretty(
             &mut writer,
             &Archive {
-                format_version: 3,
+                format_version: ARCHIVE_FORMAT,
                 run: &run,
                 cases: &cases,
             },

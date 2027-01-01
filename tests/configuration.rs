@@ -8,6 +8,33 @@ use qar::RepositoryConfig;
 use serde_json::Value;
 use tempfile::{TempDir, tempdir};
 
+#[test]
+fn archive_directory_uses_separate_portable_repository_paths() {
+    let parse = |directory| {
+        qar::RepositoryConfig::parse(&format!(
+            "version = 1\nmanaged_directory = 'docs/cases'\narchive_directory = '{directory}'\n"
+        ))
+    };
+    assert_eq!(
+        parse("docs/history").unwrap().archive_directory(),
+        Some(std::path::Path::new("docs/history"))
+    );
+    for directory in [
+        "docs",
+        "Docs/CASES/older",
+        "../history",
+        "/history",
+        ".qar/history",
+        "CON",
+        ".git/history",
+    ] {
+        assert_eq!(
+            parse(directory).unwrap_err().code,
+            "invalid_archive_directory"
+        );
+    }
+}
+
 fn git(root: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .arg("-C")

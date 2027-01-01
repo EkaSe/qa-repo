@@ -225,6 +225,7 @@ fn index(args: &[OsString]) -> Result<Value, (&'static str, String)> {
     Ok(json!({
         "repository_root":root,
         "managed_directory":crate::display_path(managed),
+        "archive_directory":config.as_ref().and_then(|config| config.archive_directory()).map(crate::display_path),
         "absence_reliable":absence_reliable,
         "files":files,
     }))

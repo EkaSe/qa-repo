@@ -2,7 +2,7 @@ const path = require("node:path");
 const vscode = require("vscode");
 const { invoke } = require("./cli");
 const { labels, fingerprint, filesystemPath, fileKey, workspaceModel, inside, bufferOverlays, detailIds, nextOutstanding, savedCase,
-    resultFields, recentCaseHistory, recentHistoryLimit, exportFilename, filterCases, rebaseRange, closeAdvice, isCatalogDocument } = require("./model");
+    resultFields, exportFilename, filterCases, rebaseRange, closeAdvice, isCatalogDocument } = require("./model");
 const { captureTarget, captureExistingTarget, recordFirstResult, editExistingResult, ensureCurrent } = require("./record");
 const { createTestingPrototype } = require("./testing");
 const { createRefreshScheduler } = require("./refresh");
@@ -184,7 +184,7 @@ function activate(context) {
         const history = new vscode.TreeItem("Recent case history", vscode.TreeItemCollapsibleState.Expanded);
         history.id = JSON.stringify([keyOf(state.folder), runId, caseId, "history"]);
         if (!runId) history.description = `#${caseId}`;
-        history.tooltip = `Final results from up to ${recentHistoryLimit} closed runs in this checkout`;
+        history.tooltip = "Recent local and shared closed runs";
         const load = new vscode.TreeItem(shown?.loading ? "Loading recent runs…" : shown ? "Refresh history" : "Load recent history");
         if (!shown?.loading) {
             load.command = { command: "qar.loadCaseHistory", title: load.label, arguments: [keyOf(state.folder), runId, caseId] };
@@ -195,11 +195,17 @@ function activate(context) {
             error.tooltip = shown.error;
             history.children.push(error);
         } else if (shown?.entries) {
-            for (const { run, member } of shown.entries) {
+            for (const warning of shown.warnings) {
+                const item = new vscode.TreeItem("History warning");
+                item.description = warning;
+                item.tooltip = warning;
+                history.children.push(item);
+            }
+            for (const { run, member, archive_path: archivePath } of shown.entries) {
                 const item = new vscode.TreeItem(run.name || run.id.slice(0, 8), vscode.TreeItemCollapsibleState.Collapsed);
                 item.id = `${history.id}:${run.id}`;
-                item.description = `${labels[member.result?.status ?? "not_run"]} · ${run.closed_at.slice(0, 10)}`;
-                item.tooltip = [member.label, member.original_path, `Closed: ${run.closed_at}`].join("\n");
+                item.description = `${labels[member.result?.status ?? "not_run"]} · ${run.closed_at.slice(0, 10)}${archivePath ? " · Shared" : ""}`;
+                item.tooltip = [member.label, member.original_path, `Closed: ${run.closed_at}`, archivePath].filter(Boolean).join("\n");
                 item.children = resultItems(member.result);
                 history.children.push(item);
             }
@@ -218,7 +224,8 @@ function activate(context) {
         state.history = history;
         changed.fire(undefined);
         try {
-            history.entries = await recentCaseHistory((args) => call(state, args, history.request.signal), caseId, runId);
+            const args = ["case", "history", caseId, ...(runId ? ["--exclude-run", runId] : [])];
+            Object.assign(history, await call(state, args, history.request.signal));
         } catch (error) {
             if (!history.request.signal.aborted) history.error = error.message;
         } finally {
@@ -764,9 +771,12 @@ function activate(context) {
     }
 
     async function exportRun(state, run) {
+        const index = state.index;
+        const root = index ? filesystemPath(index.repository_root) : state.snapshot?.root ?? state.folder.uri.fsPath;
+        const directory = index?.archive_directory ?? "";
         const destination = await vscode.window.showSaveDialog({
             title: "Export closed qar run", saveLabel: "Export",
-            defaultUri: vscode.Uri.file(path.join(state.snapshot?.root ?? state.folder.uri.fsPath, exportFilename(run))),
+            defaultUri: vscode.Uri.file(path.join(root, directory, exportFilename(run))),
             filters: { JSON: ["json"] },
         });
         if (!destination) return;

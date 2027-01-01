@@ -16,6 +16,8 @@ pub struct RepositoryConfig {
     version: u32,
     managed_directory: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    archive_directory: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     allocation_mode: Option<AllocationMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     local: Option<LocalSettings>,
@@ -54,6 +56,29 @@ impl RepositoryConfig {
             ));
         }
         validate_managed(&config.managed_directory)?;
+        if let Some(archive) = &config.archive_directory {
+            validate_managed(archive).map_err(|cause| {
+                ConfigError::new(
+                    "invalid_archive_directory",
+                    cause
+                        .message
+                        .replace("Managed directory", "Archive directory"),
+                )
+            })?;
+            let managed = config.managed_directory.to_lowercase();
+            let archive = archive.to_lowercase();
+            let archive = Path::new(&archive);
+            let managed = Path::new(&managed);
+            if archive.starts_with(managed)
+                || managed.starts_with(archive)
+                || archive.starts_with(".qar")
+            {
+                return Err(ConfigError::new(
+                    "invalid_archive_directory",
+                    "Archive directory must be separate from the managed catalog and .qar storage",
+                ));
+            }
+        }
         if let Some(branch) = config.default_branch()
             && !valid_branch(branch)
         {
@@ -81,6 +106,7 @@ impl RepositoryConfig {
         Ok(Self {
             version: 1,
             managed_directory: path.to_string(),
+            archive_directory: None,
             allocation_mode: None,
             local: None,
         })
@@ -94,6 +120,9 @@ impl RepositoryConfig {
 
     pub fn managed_directory(&self) -> &Path {
         Path::new(&self.managed_directory)
+    }
+    pub fn archive_directory(&self) -> Option<&Path> {
+        self.archive_directory.as_deref().map(Path::new)
     }
     pub fn version(&self) -> u32 {
         self.version

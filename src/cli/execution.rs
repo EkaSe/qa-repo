@@ -10,6 +10,7 @@ mod junit;
 
 const HELP: &str = "Standalone execution:
   qar case attributes
+  qar case history ID [--exclude-run RUN]
   qar case set-attribute ID automation|agent on|off
   qar run create [--name NAME]
   qar run list [--state open|closed]
@@ -123,6 +124,7 @@ impl<'a> Options<'a> {
                     | "--report"
                     | "--commit"
                     | "--expected-binding-revision"
+                    | "--exclude-run"
             ) {
                 return Err(usage(format!("Unexpected argument {flag}")));
             }
@@ -277,6 +279,15 @@ fn execute(args: &[OsString]) -> Result<(Value, String), CreateError> {
             message: "Run this command inside a Git checkout or pass --repo-root PATH".into(),
         })?;
     match positionals {
+        ["case", "history", selected_id] => {
+            let selected_id = case_id(selected_id)?;
+            let exclude = options.take("--exclude-run").map(id).transpose()?;
+            options.finish()?;
+            let history = execution::case_history(&root, selected_id, exclude)?;
+            let rendered =
+                serde_json::to_string_pretty(&history).expect("case history is serializable");
+            Ok((json!(history), rendered))
+        }
         ["case", "attributes"] => {
             options.finish()?;
             let cases = execution::case_attributes(&root)?;

@@ -56,9 +56,9 @@ Passed, Failed and Skipped map directly. Blocked uses the native Errored state w
 
 The controller publishes status changes in batches as extension-created, nonpersistent native runs. They still enter the current session's Test Results history. Polls skip publishing when only comments change or the result stays the same. An explicit **qar: Refresh Run** republishes the selected run's saved outcomes after reading the current snapshot. Native actions can create their own Test Results entries, even if the user dismisses the picker. The stable API requires a TestRun to publish terminal states, and VS Code owns history retention. [VS Code Testing API guide](https://code.visualstudio.com/api/extension-guides/testing#publish-only-controllers)
 
-Pass and Fail CodeLens actions submit a first outcome through the editor's existing revision checks. The **qar Run** sidebar shows the current case's authoritative status and annotations using the visible-document details from the regular refresh. Its edit actions pass the displayed run and case IDs to the same editor commands, so stale positions cannot redirect a write. An explicit history action lists the ten newest other closed runs by the CLI's ordering and reads only the selected case ID from each. The sidebar retains those results until another case loads history or the active run changes. Each entry is one run's final result. Result revisions are concurrency tokens, and SQLite keeps a single current result per run and case.
+Pass and Fail CodeLens actions submit a first outcome through the editor's existing revision checks. The **qar Run** sidebar shows the current case's authoritative status and annotations using the visible-document details from the regular refresh. Its edit actions pass the displayed run and case IDs to the same editor commands, so stale positions cannot redirect a write. Result revisions are concurrency tokens, and SQLite keeps a single current result per run and case.
 
-The same history action is available without an active run and includes the ten newest local closed runs. The selected case must have a unique ID in the current index.
+The history action is available without an active run. The selected case must have a unique ID in the current index. The extension requests history from the CLI when the user loads or refreshes it, and retains the response until another case loads history or the active run changes.
 
 ### Local storage
 
@@ -85,7 +85,7 @@ The native executable bundles SQLite through `rusqlite`. The first increment use
 
 Export versioned JSON with every member and its final annotation. Read under one SQLite transaction, verify closure, then write and sync a temporary sibling file and publish it without replacing the destination. Archives contain labels and paths. They need no Git content, source blobs, or runtime helper. A static HTML report from the same data is a future increment.
 
-For future history, deduplicate identical records by run UUID and content. Surface conflicting copies of a UUID for review. Keep repository archives outside the managed catalog.
+Case history reads format-3 JSON files directly inside the configured archive directory. It rejects links and reparse points, limits each file to 32 MiB, and keeps only each run's summary, matching case, and content fingerprint after reading. Compare the JSON content of copies with the same UUID, including a corresponding local export when present. The comparison ignores JSON whitespace and object key order. Omit conflicts and keep readable history when individual archives fail. Sort the merged set by the same creation-time and UUID order as the local run list, then examine up to ten runs after excluding the selected run.
 
 ## Local identity and execution source
 

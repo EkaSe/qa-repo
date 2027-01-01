@@ -10,7 +10,6 @@ const labels = {
     outside: "Outside run",
     unresolved: "Unresolved",
 };
-const recentHistoryLimit = 10;
 
 function exportFilename(run) {
     const portable = (run.name ?? "").normalize("NFC").replace(/[<>:"/\\|?*\s\p{Cc}]+/gu, " ")
@@ -29,17 +28,6 @@ function resultFields(result) {
         fields.push(["Comment", result.details.comment]);
     }
     return fields;
-}
-
-async function recentCaseHistory(read, caseId, currentRunId) {
-    const { runs } = await read(["run", "list", "--state", "closed"]);
-    const entries = [];
-    for (const run of runs.filter(({ id }) => id !== currentRunId).slice(0, recentHistoryLimit)) {
-        const { cases } = await read(["run", "cases", run.id, "--id", caseId]);
-        const member = cases.find(({ id }) => id === caseId);
-        if (member) entries.push({ run, member });
-    }
-    return entries;
 }
 
 function fingerprint(text) {
@@ -229,7 +217,7 @@ function closeAdvice(status, unsaved = 0) {
 
 module.exports = {
     labels, fingerprint, filesystemPath, fileKey, workspaceModel, inside, bufferOverlays, detailIds, nextOutstanding, savedCase,
-    resultFields, recentCaseHistory, recentHistoryLimit, exportFilename,
+    resultFields, exportFilename,
     filterCases, rebaseRange,
     closeAdvice,
     isCatalogDocument,

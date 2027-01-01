@@ -55,7 +55,7 @@ The no-run catalog has no result-recording CodeLens actions or case-row run acti
 
 QAR highlights the identity comment or checkbox of each case in managed Markdown. **Assign ID to this case** and **Assign a new ID to this copy** are available on the affected cases and use the same save and validation rules as during a run. Resolve duplicate IDs before assigning missing IDs.
 
-For a case with a unique assigned ID, use **Load recent history** to see final outcomes and comments from recent local closed runs. QAR shows an empty state when those runs have no matching case.
+For a case with a unique assigned ID, use **Load recent history** to see final outcomes and comments from recent closed runs. QAR includes both local runs and [shared archives](#shared-run-history) when configured. QAR shows an empty state when those runs have no matching case.
 
 ## Runs and results
 
@@ -81,4 +81,11 @@ Export a closed run to one versioned JSON file. Users may commit it outside the 
 
 In the QAR view, select a closed run and choose **Export JSON…**, or use **Close and Export…** on an open run. The Save dialog suggests a filename based on the run title and falls back to the run UUID when the title has no usable filename text. Choose the destination in the dialog. Closure always saves to `.qar/runs.db`; it does not automatically create an archive or Git commit. Cancelling or failing export leaves the closed run available to export later. Closed runs remain selectable through **Select Run**.
 
-The VS Code **qar Run** view shows the current case’s status and comment and can load its final results from recent closed runs in the checkout. Each history entry includes the run label, original case path, date and outcome to help identify possible ID reuse. The case ID links the entries. Repository archive discovery is a later increment.
+The VS Code **qar Run** view shows the current case’s status and comment and can load its final results from recent closed runs in the local database. Each history entry includes the run label, original case path, date and outcome to help identify possible ID reuse. The case ID links the entries.
+
+### Shared run history
+
+- Set `archive_directory = "history"` in the root `qar.toml` and create the directory. Use a repository-relative path separate from the managed checklist directory. Commit the setting so the team uses the same location.
+- After testing a release, close the run and explicitly export its JSON archive to the configured directory. When configured, the VS Code export dialog suggests that directory and still lets the user choose a different destination. Review the export before committing it because it can contain writer emails and result notes. Share it through the team's normal Git workflow.
+- After a Git update, use **Load recent history** or **Refresh history** to see the shared results alongside local runs, even with no active run. Archive history is read-only and available without the author's `.qar/runs.db`.
+- Identical copies of a run appear once. QAR reports conflicting UUIDs and omits those runs until the conflict is resolved. Unreadable or unsupported archives produce a warning while other history remains available.

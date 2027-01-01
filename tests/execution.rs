@@ -529,6 +529,87 @@ fn case_attributes_follow_successful_results_and_keep_manual_overrides() {
 }
 
 #[test]
+fn shared_history_merges_identical_copies_and_reports_conflicts() {
+    let author = Checkout::new();
+    author.source("- [ ] First <!-- test id=1 -->\n");
+    let run = author.create();
+    author.run(&[
+        "result",
+        "record",
+        &run,
+        "1",
+        "--status",
+        "passed",
+        "--execution-source",
+        "manual",
+    ]);
+    author.run(&["run", "close", &run]);
+    let config = "version = 1\nmanaged_directory = 'cases'\narchive_directory = 'history'\n";
+    fs::write(author.root().join("qar.toml"), config).unwrap();
+    let directory = author.root().join("history");
+    fs::create_dir(&directory).unwrap();
+    let export = directory.join("first.json");
+    author.run(&["run", "export", &run, "--out", export.to_str().unwrap()]);
+    fs::copy(&export, directory.join("duplicate.json")).unwrap();
+    let result = author.run(&["case", "history", "1"]);
+    assert_eq!(result["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(result["entries"][0]["run"]["id"], run);
+    assert_eq!(result["entries"][0]["member"]["result"]["status"], "passed");
+    assert_eq!(result["warnings"], json!([]));
+    assert_eq!(
+        author.run(&["case", "history", "1", "--exclude-run", &run])["entries"],
+        json!([])
+    );
+
+    let reader = Checkout::new();
+    fs::write(reader.root().join("qar.toml"), config).unwrap();
+    assert_eq!(reader.run(&["case", "history", "1"])["entries"], json!([]));
+    let shared = reader.root().join("history");
+    fs::create_dir(&shared).unwrap();
+    fs::copy(&export, shared.join("first.json")).unwrap();
+    fs::write(shared.join("old.json"), r#"{"format_version":2}"#).unwrap();
+    fs::write(shared.join("broken.json"), "{").unwrap();
+    let result = reader.run(&["case", "history", "1"]);
+    assert_eq!(result["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(result["warnings"].as_array().unwrap().len(), 2);
+    assert!(!reader.root().join(".qar/runs.db").exists());
+    let mut conflicting: Value = serde_json::from_slice(&fs::read(&export).unwrap()).unwrap();
+    conflicting["cases"][0]["result"]["status"] = json!("failed");
+    fs::write(shared.join("conflict.json"), conflicting.to_string()).unwrap();
+    let result = reader.run(&["case", "history", "1"]);
+    assert_eq!(result["entries"], json!([]));
+    assert!(
+        result["warnings"]
+            .to_string()
+            .contains("Conflicting archives")
+    );
+
+    fs::write(&export, conflicting.to_string()).unwrap();
+    fs::remove_file(directory.join("duplicate.json")).unwrap();
+    let result = author.run(&["case", "history", "1"]);
+    assert_eq!(result["entries"], json!([]));
+    assert!(result["warnings"].to_string().contains("in local storage"));
+}
+
+#[test]
+fn case_history_limits_recent_runs_before_matching_the_case() {
+    let lab = Checkout::new();
+    lab.source("- [ ] First <!-- test id=1 -->\n");
+    let oldest = lab.create();
+    lab.run(&["run", "close", &oldest]);
+    lab.source("- [ ] Other <!-- test id=2 -->\n");
+    let mut latest = String::new();
+    for _ in 0..10 {
+        latest = lab.create();
+        lab.run(&["run", "close", &latest]);
+    }
+    assert_eq!(lab.run(&["case", "history", "1"])["entries"], json!([]));
+    let earlier = lab.run(&["case", "history", "1", "--exclude-run", &latest]);
+    assert_eq!(earlier["entries"][0]["run"]["id"], oldest);
+    assert_eq!(earlier["entries"][0]["member"]["result"], Value::Null);
+}
+
+#[test]
 fn namespaced_junit_outcomes_reject_the_report_without_recording_false_passes() {
     let lab = Checkout::new();
     lab.source("- [ ] First <!-- test id=1 -->\n- [ ] Second <!-- test id=2 -->\n");
