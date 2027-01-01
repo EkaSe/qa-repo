@@ -53,6 +53,8 @@ The QAR view lists the focused workspace folder's catalog cases by file. Select 
 
 The no-run catalog has no result-recording CodeLens actions or case-row run actions. Browsing requires no run.
 
+QAR highlights the identity comment or checkbox of each case in managed Markdown. **Assign ID to this case** and **Assign a new ID to this copy** are available on the affected cases and use the same save and validation rules as during a run. Resolve duplicate IDs before assigning missing IDs.
+
 ## Runs and results
 
 - Keep one current annotation per member. Outcomes are passed, failed, skipped, or blocked. Untouched cases have no record. Resetting to “Not run” retains a revisioned record.

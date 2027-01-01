@@ -140,6 +140,11 @@ function activate(context) {
         },
     });
 
+    function catalogFile(index, absolute) {
+        return index?.files.find((file) => fileKey(path.join(filesystemPath(index.repository_root),
+            index.managed_directory, ...file.path.split("/"))) === fileKey(absolute));
+    }
+
     function editorCase(state) {
         const editor = vscode.window.activeTextEditor;
         const snapshot = state?.snapshot;
@@ -352,19 +357,29 @@ function activate(context) {
 
     function paint(editor) {
         const document = editor.document;
-        const file = stateFor(document.uri)?.snapshot?.files.get(fileKey(document.uri.fsPath));
+        const state = stateFor(document.uri);
+        const file = state?.runId ? state.snapshot?.files.get(fileKey(document.uri.fsPath))
+            : catalogFile(state?.index, document.uri.fsPath);
         if (file && !matches(document, file)) return;
         const byStatus = new Map();
         const hoverOnly = [];
-        if (file && matches(document, file)) {
-            for (const row of file.rows) {
+        if (file) {
+            const rows = file.rows ?? file.cases.map((row) => ({
+                range: row.comment_range ?? row.range,
+                message: { assigned: `Case #${row.id}`, duplicate: "Duplicate case ID", missing: "Missing case ID",
+                    invalid: "Invalid case ID" }[row.identity],
+                actions: row.identity === "missing" || row.identity === "duplicate",
+            }));
+            for (const row of rows) {
                 const hoverMessage = new vscode.MarkdownString();
                 hoverMessage.appendText(row.message);
-                const target = { uri: document.uri.toString(), lineNumber: row.range.start.line + 1,
-                    runId: stateFor(document.uri)?.runId, sha256: file.sha256 };
-                const query = encodeURIComponent(JSON.stringify([target]));
-                hoverMessage.appendMarkdown(`\n\n[Case actions…](command:qar.caseActions?${query})`);
-                hoverMessage.isTrusted = { enabledCommands: ["qar.caseActions"] };
+                if (row.actions !== false) {
+                    const target = { uri: document.uri.toString(), lineNumber: row.range.start.line + 1,
+                        runId: state.runId, sha256: file.sha256 };
+                    const query = encodeURIComponent(JSON.stringify([target]));
+                    hoverMessage.appendMarkdown(`\n\n[Case actions…](command:qar.caseActions?${query})`);
+                    hoverMessage.isTrusted = { enabledCommands: ["qar.caseActions"] };
+                }
                 const option = { range: markerRange(row.range), hoverMessage };
                 hoverOnly.push(option);
                 if (!icons.has(row.status)) {
@@ -871,12 +886,9 @@ function activate(context) {
     async function caseActionsFor(document, range, token) {
         const state = stateFor(document.uri);
         if (!state) return [];
-        const findFile = (index) => index?.files.find((entry) =>
-            fileKey(path.join(filesystemPath(index.repository_root),
-                index.managed_directory, ...entry.path.split("/"))) === fileKey(document.uri.fsPath));
-        let file = findFile(state.index);
+        let file = catalogFile(state.index, document.uri.fsPath);
         if (!file || !matches(document, file)) {
-            try { file = findFile((await readIndex(state)).index); }
+            try { file = catalogFile((await readIndex(state)).index, document.uri.fsPath); }
             catch { return []; }
         }
         if (token.isCancellationRequested || !file || !matches(document, file)) return [];

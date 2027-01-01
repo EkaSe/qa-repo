@@ -322,6 +322,10 @@ async function checkCatalogBrowsing(page, scratch) {
     await sidebar.getByText("#17 · Check successful sign-in", { exact: true }).click();
     await position.getByText(/Ln 1,/).waitFor();
     await otherRow.waitFor({ state: "hidden" });
+    const signIn = page.locator(".monaco-editor .view-line").filter({ hasText: mappedCase }).first();
+    await signIn.getByText("<!-- test id=17 -->", { exact: true }).hover();
+    await page.locator(".monaco-hover").getByText("Case #17", { exact: true }).waitFor({ state: "attached" });
+    await page.keyboard.press("Escape");
     await sidebar.getByText("Select a run", { exact: true }).click();
     await page.getByRole("option", { name: new RegExp(fixture) }).click();
     await sidebar.getByText("0/2 executed", { exact: true }).waitFor();
@@ -333,6 +337,28 @@ async function checkCatalogBrowsing(page, scratch) {
     assert.equal(await sidebar.getByText("0/2 executed", { exact: true }).count(), 0);
     await page.locator(".monaco-editor .codelens-decoration").filter({ hasText: /✓ Pass|✗ Fail/ })
         .first().waitFor({ state: "hidden" });
+    const checklist = path.join(scratch, "checkout", "cases", "checklist.md");
+    const original = await fs.readFile(checklist, "utf8");
+    const quickFix = async (label) => {
+        await pick(page, "F1", ">Quick Fix...", /^Quick Fix\.\.\./);
+        await page.locator(".action-widget .monaco-list-row").filter({ hasText: label }).click();
+    };
+    // Missing-ID allocation requires the catalog's duplicate-ID diagnostics to be resolved.
+    await page.locator(".monaco-editor .view-line").filter({ hasText: "Second duplicate" })
+        .getByText("<!-- test id=19 -->", { exact: true }).click();
+    await position.getByText(/Ln 5,/).waitFor();
+    await quickFix("Assign a new ID to this copy");
+    await sidebar.getByText("#20 · Second duplicate", { exact: true }).waitFor();
+    const repaired = original.replace("Second duplicate <!-- test id=19 -->", "Second duplicate <!-- test id=20 -->");
+    assert.equal(await fs.readFile(checklist, "utf8"), repaired);
+    await sidebar.getByText("Unassigned · Draft without ID", { exact: true }).click();
+    await position.getByText(/Ln 3,/).waitFor();
+    await page.keyboard.press("ArrowLeft");
+    await position.getByText(/Ln 3, Col 3$/).waitFor();
+    await quickFix("Assign ID to this case");
+    await sidebar.getByText("#21 · Draft without ID", { exact: true }).waitFor();
+    assert.equal(await fs.readFile(checklist, "utf8"),
+        repaired.replace("Draft without ID\n", "Draft without ID <!-- test id=21 -->\n"));
 
     await pick(page, process.platform === "darwin" ? "Meta+p" : "Control+p", "other-notes.md", /other-notes.md/);
     await otherRow.click();
@@ -340,7 +366,7 @@ async function checkCatalogBrowsing(page, scratch) {
     await position.getByText(/Ln 4,/).waitFor();
     assert.equal(await sidebar.getByText("#17 · Check successful sign-in", { exact: true }).count(), 0);
     await assert.rejects(fs.stat(path.join(scratch, "other", ".qar", "runs.db")), { code: "ENOENT" });
-    console.log("Verified no-run catalog navigation across folders and after deactivation, including missing and duplicate IDs.");
+    console.log("Verified no-run navigation, highlighting and ID fixes across folders.");
 }
 
 async function main() {
