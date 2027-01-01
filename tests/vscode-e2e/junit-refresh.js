@@ -240,7 +240,7 @@ async function check(page, cli, runId, report, source, commit, archive) {
     const hash = await commit();
     await pick(page, "Control+Shift+p", ">qar: Close and Export", /qar: Close and Export/);
     await dialog.getByRole("button", { name: "Bind Commit and Close", exact: true }).click();
-    await saveArchive(page, archive);
+    await saveArchive(page, archive, "qar-run-JUnit refresh fixture.json");
     const archiveText = await readExport(archive);
     const exported = JSON.parse(archiveText);
     assert.equal(exported.format_version, 3);
@@ -268,10 +268,11 @@ async function readExport(file) {
     throw new Error(`The UI did not export ${file}`);
 }
 
-async function saveArchive(page, destination) {
+async function saveArchive(page, destination, suggestedFilename) {
     await page.locator(".quick-input-widget").getByText("Export closed qar run", { exact: true }).waitFor();
     const input = page.locator(".quick-input-widget input");
     await input.waitFor();
+    if (suggestedFilename) assert.equal(path.basename(await input.inputValue()), suggestedFilename);
     await input.fill(destination);
     // The simple file picker resolves a typed path asynchronously before acceptance.
     await page.waitForTimeout(300);

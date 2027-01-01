@@ -2,7 +2,7 @@ const path = require("node:path");
 const vscode = require("vscode");
 const { invoke } = require("./cli");
 const { labels, fingerprint, filesystemPath, fileKey, workspaceModel, inside, bufferOverlays, detailIds, nextOutstanding, savedCase,
-    resultFields, recentCaseHistory, recentHistoryLimit, filterCases, rebaseRange, closeAdvice, isCatalogDocument } = require("./model");
+    resultFields, recentCaseHistory, recentHistoryLimit, exportFilename, filterCases, rebaseRange, closeAdvice, isCatalogDocument } = require("./model");
 const { captureTarget, captureExistingTarget, recordFirstResult, editExistingResult, ensureCurrent } = require("./record");
 const { createTestingPrototype } = require("./testing");
 const { createRefreshScheduler } = require("./refresh");
@@ -659,7 +659,7 @@ function activate(context) {
     async function exportRun(state, run) {
         const destination = await vscode.window.showSaveDialog({
             title: "Export closed qar run", saveLabel: "Export",
-            defaultUri: vscode.Uri.file(path.join(state.snapshot?.root ?? state.folder.uri.fsPath, `qar-run-${run.id}.json`)),
+            defaultUri: vscode.Uri.file(path.join(state.snapshot?.root ?? state.folder.uri.fsPath, exportFilename(run))),
             filters: { JSON: ["json"] },
         });
         if (!destination) return;

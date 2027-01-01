@@ -1,9 +1,21 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { fileKey, filesystemPath, fingerprint, workspaceModel, bufferOverlays, detailIds, nextOutstanding, savedCase,
-    resultFields, recentCaseHistory, recentHistoryLimit, filterCases, rebaseRange, closeAdvice, isCatalogDocument } = require("../model");
+    resultFields, recentCaseHistory, recentHistoryLimit, exportFilename, filterCases, rebaseRange, closeAdvice, isCatalogDocument } = require("../model");
 
 const root = path.resolve("checkout");
+const exportId = "1b23275d-bd1f-4746-adab-db0f17e6de5e";
+assert.equal(exportFilename({ id: exportId, name: "Smoke check" }), "qar-run-Smoke check.json");
+assert.equal(exportFilename({ id: exportId, name: ' ../..\\Smoke: <QA>|*?"\u0000. ' }), "qar-run-Smoke QA.json");
+assert.equal(exportFilename({ id: exportId, name: "CON" }), "qar-run-CON.json");
+assert.equal(exportFilename({ id: exportId, name: "Cafe\u0301" }), "qar-run-Café.json");
+for (const name of [undefined, null, "", "  ", "../.\\:*?"]) {
+    assert.equal(exportFilename({ id: exportId, name }), `qar-run-${exportId}.json`);
+}
+const longExportFilename = exportFilename({ id: exportId, name: "🧪".repeat(80) });
+assert.equal(longExportFilename, `qar-run-${"🧪".repeat(60)}.json`);
+assert.ok(Buffer.byteLength(longExportFilename) <= 255);
+
 const original = "auth.md";
 const moved = "moved.md";
 const run = {

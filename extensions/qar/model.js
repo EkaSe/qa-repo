@@ -12,6 +12,14 @@ const labels = {
 };
 const recentHistoryLimit = 10;
 
+function exportFilename(run) {
+    const portable = (run.name ?? "").normalize("NFC").replace(/[<>:"/\\|?*\s\p{Cc}]+/gu, " ")
+        .replace(/^[.\s]+/u, "");
+    // At most 240 UTF-8 bytes for the title leaves room for the prefix and extension.
+    const title = Array.from(portable).slice(0, 60).join("").replace(/[.\s]+$/u, "");
+    return `qar-run-${title || run.id}.json`;
+}
+
 function resultFields(result) {
     const fields = [["Status", labels[result?.status ?? "not_run"]]];
     if (result?.execution_source) fields.push(["Execution source", result.execution_source]);
@@ -221,7 +229,7 @@ function closeAdvice(status, unsaved = 0) {
 
 module.exports = {
     labels, fingerprint, filesystemPath, fileKey, workspaceModel, inside, bufferOverlays, detailIds, nextOutstanding, savedCase,
-    resultFields, recentCaseHistory, recentHistoryLimit,
+    resultFields, recentCaseHistory, recentHistoryLimit, exportFilename,
     filterCases, rebaseRange,
     closeAdvice,
     isCatalogDocument,
