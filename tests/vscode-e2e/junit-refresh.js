@@ -57,12 +57,39 @@ async function focusQar(page, collapseExplorer = false) {
         const explorer = sidebar.locator(".pane-header").filter({ hasText: /^Test Explorer$/i });
         if (await explorer.getAttribute("aria-expanded") === "true") await explorer.click();
     }
-    const view = sidebar.locator(".pane-header").filter({ hasText: /^qar$/i });
+    const view = sidebar.locator(".pane-header").filter({
+        has: page.locator(".title").getByText("qar", { exact: true }),
+    });
     if (await view.getAttribute("aria-expanded") === "false") await view.click();
 }
 
+async function focusCaseDetails(page) {
+    await pick(page, "F1", ">Testing: Focus on qar case View", /Focus on qar case View/i);
+    const sidebar = page.locator(".part.sidebar");
+    const pane = sidebar.locator(".pane-header").filter({ hasText: /^qar case$/i });
+    if (await pane.getAttribute("aria-expanded") === "false") await pane.click();
+    await pane.getByText("qar case", { exact: true }).hover();
+    // VS Code can initially allocate the details pane only its minimum height.
+    // Give both trees room to render the rows under test.
+    const header = await pane.boundingBox();
+    const bounds = await sidebar.boundingBox();
+    const midpoint = bounds.y + bounds.height / 2;
+    if (header.y > midpoint) {
+        const sash = await sidebar.locator(".monaco-sash.horizontal").evaluateAll((elements, y) => elements
+            .map((element) => element.getBoundingClientRect())
+            .filter(({ width, height }) => width && height)
+            .map(({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))
+            .sort((a, b) => Math.abs(a.y - y) - Math.abs(b.y - y))[0], header.y);
+        assert.ok(sash && Math.abs(sash.y - header.y) < 10, "expected a resize handle above the case view");
+        await page.mouse.move(sash.x, sash.y);
+        await page.mouse.down();
+        await page.mouse.move(sash.x, midpoint, { steps: 8 });
+        await page.mouse.up();
+    }
+}
+
 async function filter(page, label) {
-    await pick(page, "Control+Shift+p", ">qar: Filter Cases", /qar: Filter Cases/);
+    await pick(page, "F1", ">qar: Filter Cases", /qar: Filter Cases/);
     await page.getByRole("option", { name: label, exact: true }).click();
 }
 
@@ -86,15 +113,14 @@ async function expectGutterIcon(page, checkbox, icon) {
 
 async function check(page, cli, runId, report, source, commit, archive) {
     await page.locator(".monaco-workbench").waitFor();
-    await pick(page, "Control+p", "checklist.md", /checklist.md/);
+    await pick(page, process.platform === "darwin" ? "Meta+p" : "Control+p", "checklist.md", /checklist.md/);
     await page.locator(".activitybar [aria-label^='Testing']").first().click();
     await focusQar(page);
+    const sidebar = page.locator(".part.sidebar");
     await page.getByText("Select a run", { exact: true }).click();
     await page.getByRole("option", { name: new RegExp(fixture) }).click();
-
-    const sidebar = page.locator(".part.sidebar");
-    // Give the virtualized case tree room to render result fields and actions.
     await focusQar(page, true);
+    await focusCaseDetails(page);
     await sidebar.getByText("0/2 executed", { exact: true }).waitFor();
     await sidebar.getByText("Automation 0 · Manual 0 · Agent 0", { exact: true }).waitFor();
     await expectGutterIcon(page, mappedCase, "testing-run-icon");
@@ -145,7 +171,7 @@ async function check(page, cli, runId, report, source, commit, archive) {
     await quickInput.getByRole("option", { name: "Passed", exact: true }).waitFor();
     await page.keyboard.press("Escape");
     await quickInput.waitFor({ state: "hidden" });
-    await pick(page, "Control+Shift+p", ">qar: Record Result", /qar: Record Result/);
+    await pick(page, "F1", ">qar: Record Result", /qar: Record Result/);
     await page.getByRole("option", { name: "Passed", exact: true }).waitFor();
     const original = await fs.readFile(source, "utf8");
     await fs.writeFile(source, original.replace(otherCase, `${otherCase} changed`));
@@ -161,13 +187,13 @@ async function check(page, cli, runId, report, source, commit, archive) {
     await page.locator(".monaco-editor .view-line").filter({ hasText: "Added during execution" }).waitFor();
     await page.waitForFunction(() => document.querySelectorAll(".monaco-editor .squiggly-error").length === 2);
     await goLine(page, 3);
-    await page.keyboard.press("Control+k");
-    await page.keyboard.press("Control+i");
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k");
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+i" : "Control+i");
     const hoverActions = page.locator(".monaco-hover").getByRole("link", { name: "Case actions…", exact: true });
     await hoverActions.first().waitFor();
     assert.equal(await hoverActions.count(), 1, "a missing-ID row must offer only one QAR hover action");
     await page.keyboard.press("Escape");
-    await page.keyboard.press("Control+.");
+    await pick(page, "F1", ">Quick Fix...", /^Quick Fix\.\.\./);
     await page.locator(".action-widget .monaco-list-row").filter({ hasText: "Assign ID to this case" }).click();
     await page.waitForFunction(() => [...document.querySelectorAll(".monaco-editor .view-line")]
         .some((row) => row.textContent.replace(/\s/g, " ").includes(
@@ -176,7 +202,7 @@ async function check(page, cli, runId, report, source, commit, archive) {
     assert.match(await fs.readFile(source, "utf8"), /Added during execution <!-- test id=19 -->/);
     assert.match(await fs.readFile(source, "utf8"), /- \[ \] Other draft\n/);
     await goLine(page, 3, 35);
-    await page.keyboard.press("Control+.");
+    await pick(page, "F1", ">Quick Fix...", /^Quick Fix\.\.\./);
     await page.locator(".action-widget .monaco-list-row").filter({ hasText: "Include in Run" }).click();
     await sidebar.getByText("1/3 executed", { exact: true }).waitFor();
     const members = await cli("run", "cases", runId);
@@ -215,7 +241,7 @@ async function check(page, cli, runId, report, source, commit, archive) {
         JSON.stringify(sample) !== JSON.stringify(samples[index - 1]));
     assert.ok(Math.max(...tops) - Math.min(...tops) <= 1,
         `CodeLens must not shift the instruction row while typing: ${JSON.stringify(changes)}`);
-    await pick(page, "Control+Shift+p", ">File: Revert File", /File: Revert File/);
+    await pick(page, "F1", ">File: Revert File", /File: Revert File/);
 
     await filter(page, "Automated results");
     const listing = sidebar.locator("[role='treeitem'][aria-level='2']");
@@ -230,7 +256,7 @@ async function check(page, cli, runId, report, source, commit, archive) {
     await page.locator(".monaco-editor .view-line").filter({ hasText: "Copied case" }).waitFor();
     await page.waitForFunction(() => document.querySelectorAll(".monaco-editor .squiggly-error").length > 0);
     await goLine(page, 5, 28);
-    await page.keyboard.press("Control+.");
+    await pick(page, "F1", ">Quick Fix...", /^Quick Fix\.\.\./);
     await page.locator(".action-widget .monaco-list-row").filter({ hasText: "Assign a new ID to this copy" }).click();
     await page.waitForFunction(() => [...document.querySelectorAll(".monaco-editor .view-line")]
         .some((row) => row.textContent.replace(/\s/g, " ").includes("Copied case <!-- test id=21 -->")));
@@ -239,7 +265,7 @@ async function check(page, cli, runId, report, source, commit, archive) {
     assert.match(saved, /Copied case <!-- test id=21 -->/);
     assert.equal((await cli("run", "cases", runId, "--id", "19")).cases[0].included, true);
 
-    await pick(page, "Control+Shift+p", ">qar: Close Run", /qar: Close Run/);
+    await pick(page, "F1", ">qar: Close Run", /qar: Close Run/);
     const dialog = page.locator(".monaco-dialog-box[role='dialog']");
     await dialog.getByText(/This run has no bound Git commit/).waitFor();
     const warning = await dialog.innerText();
@@ -250,7 +276,7 @@ async function check(page, cli, runId, report, source, commit, archive) {
     assert.equal((await cli("run", "list")).runs[0].state, "open");
 
     const hash = await commit();
-    await pick(page, "Control+Shift+p", ">qar: Close and Export", /qar: Close and Export/);
+    await pick(page, "F1", ">qar: Close and Export", /qar: Close and Export/);
     await dialog.getByRole("button", { name: "Bind Commit and Close", exact: true }).click();
     await saveArchive(page, archive, "qar-run-JUnit refresh fixture.json");
     const archiveText = await readExport(archive);
@@ -261,10 +287,10 @@ async function check(page, cli, runId, report, source, commit, archive) {
     assert.equal(exported.run.binding_revision, "1");
     assert.equal(exported.cases.length, 3);
 
-    await pick(page, "Control+Shift+p", ">qar: Export JSON", /qar: Export JSON/);
+    await pick(page, "F1", ">qar: Export JSON", /qar: Export JSON/);
     await saveArchive(page, `${archive}.copy.json`);
     assert.equal(archiveText, await readExport(`${archive}.copy.json`));
-    await pick(page, "Control+Shift+p", ">qar: Export JSON", /qar: Export JSON/);
+    await pick(page, "F1", ">qar: Export JSON", /qar: Export JSON/);
     await page.locator(".quick-input-widget").getByText("Export closed qar run", { exact: true }).waitFor();
     await page.keyboard.press("Escape");
     await page.locator(".quick-input-widget").waitFor({ state: "hidden" });
@@ -336,6 +362,14 @@ async function checkCatalogBrowsing(page, scratch, cli, runId) {
     assert.equal((await pane.locator(".title").textContent()).trim(), "qar");
     assert.equal(await pane.getAttribute("aria-expanded"), "false");
     await focusQar(page, true);
+    await focusCaseDetails(page);
+    const list = sidebar.locator(".pane").filter({
+        has: page.locator(".pane-header").filter({ hasText: /^qar$/i }),
+    });
+    const details = sidebar.locator(".pane").filter({
+        has: page.locator(".pane-header").filter({ hasText: /^qar case$/i }),
+    });
+    await details.getByText("Place the cursor on a case checkbox row with a unique ID.").waitFor();
     const otherRow = sidebar.getByText("#17 · Other folder case", { exact: true });
     await otherRow.waitFor();
     await sidebar.getByText("#17 · Check successful sign-in", { exact: true }).click();
@@ -345,13 +379,15 @@ async function checkCatalogBrowsing(page, scratch, cli, runId) {
     await signIn.getByText("<!-- test id=17 -->", { exact: true }).hover();
     await page.locator(".monaco-hover").getByText("Case #17", { exact: true }).waitFor({ state: "attached" });
     await page.keyboard.press("Escape");
-    const signedInCase = sidebar.getByText("#17 · Check successful sign-in", { exact: true });
-    const selectedCase = sidebar.getByText("Selected case #17", { exact: true });
+    const signedInCase = list.getByText("#17 · Check successful sign-in", { exact: true });
+    const selectedCase = details.getByText("Selected case #17", { exact: true });
     const listedCase = sidebar.getByRole("treeitem").filter({ hasText: "#17 · Check successful sign-in" });
     await listedCase.locator(".codicon-gear").waitFor();
     const toggleList = () => sidebar.getByRole("treeitem").filter({ hasText: "All cases" })
         .locator(".monaco-tl-twistie").click();
     await selectedCase.waitFor();
+    assert.equal(await list.getByText("Selected case #17", { exact: true }).count(), 0);
+    assert.equal(await details.getByText("All cases", { exact: true }).count(), 0);
     await toggleList();
     await signedInCase.waitFor({ state: "hidden" });
     await selectedCase.waitFor();
@@ -452,7 +488,17 @@ async function checkCatalogBrowsing(page, scratch, cli, runId) {
     await sidebar.getByText("Load recent history", { exact: true }).click();
     await sidebar.getByText("No matching case in the recent closed runs", { exact: true }).waitFor();
     await assert.rejects(fs.stat(path.join(scratch, "other", ".qar", "runs.db")), { code: "ENOENT" });
-    console.log("Verified no-run navigation, highlighting, ID fixes, local history and persistent attributes across folders.");
+
+    await pick(page, "F1", ">View: Move View", /^View: Move View$/);
+    await page.getByRole("option", { name: /^qar case\b/i }).click();
+    await page.getByRole("option", { name: /^New Secondary Side Bar Entry$/i }).click();
+    const secondary = page.locator(".part.auxiliarybar");
+    await secondary.getByText("Selected case #17", { exact: true }).waitFor();
+    await page.locator(".monaco-editor .view-line").getByText("Some instructions.", { exact: true }).click();
+    await secondary.getByText("Place the cursor on a case checkbox row with a unique ID.").waitFor();
+    await otherRow.click();
+    await secondary.getByText("Selected case #17", { exact: true }).waitFor();
+    console.log("Verified split panes, Secondary Side Bar placement, and no-run case tools across folders.");
 }
 
 async function commitFixture(checkout, env, message, paths) {
@@ -468,6 +514,7 @@ async function checkSharedHistory(page, checkout, reader, env, runId) {
     await page.locator(".monaco-workbench").waitFor();
     await pick(page, quickOpen, "author-notes.md", /author-notes.md/);
     await focusQar(page, true);
+    await focusCaseDetails(page);
     await sidebar.getByText("Select a run", { exact: true }).click();
     await page.getByRole("option", { name: new RegExp(fixture) }).click();
     await sidebar.getByText("1/2 executed", { exact: true }).waitFor();
@@ -488,6 +535,8 @@ async function checkSharedHistory(page, checkout, reader, env, runId) {
     const shared = sidebar.getByRole("treeitem").filter({ hasText: fixture });
     await shared.getByText(/Failed.*Shared/).waitFor();
     await shared.locator(".monaco-tl-twistie").click();
+    await shared.hover();
+    await page.mouse.wheel(0, 250);
     await sidebar.getByText("Comment: Shared through Git", { exact: true }).waitFor();
     await assert.rejects(fs.stat(path.join(reader, ".qar", "runs.db")), { code: "ENOENT" });
     console.log("Verified default export to the shared directory and history in a second checkout after a Git update.");
@@ -498,6 +547,7 @@ async function checkRustNavigation(page, checkout, hasProvider) {
     const position = page.locator('[id="status.editor.selection"]');
     await page.locator(".monaco-workbench").waitFor();
     await focusQar(page, true);
+    await focusCaseDetails(page);
     const select = (label) => sidebar.getByText(label, { exact: true }).click();
     const open = () => select("Open Automated Test");
     const navigation = sidebar.getByText("Open Automated Test", { exact: true });
@@ -607,6 +657,7 @@ async function main() {
                 "testing.automaticallyOpenTestResults": "neverOpen",
                 "testing.gutterEnabled": true,
                 "workbench.enableExperiments": false,
+                "workbench.reduceMotion": "on",
                 "workbench.startupEditor": "none",
                 "workbench.list.openMode": "singleClick",
                 "window.dialogStyle": "custom",
@@ -721,7 +772,10 @@ async function main() {
             return;
         }
         if (mode === "--preflight") {
-            await checkPreflight(page, pick, focusQar, cli, scratch, run.id, replacement.id);
+            await checkPreflight(page, pick, async (page, collapseExplorer) => {
+                await focusQar(page, collapseExplorer);
+                await focusCaseDetails(page);
+            }, cli, scratch, run.id, replacement.id);
             return;
         }
         if (mode === "--catalog") {

@@ -16,7 +16,8 @@
     "ui"
   ],
   "activationEvents": [
-    "onView:qar.run"
+    "onView:qar.run",
+    "onView:qar.case"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -181,10 +182,19 @@
           "id": "qar.run",
           "name": "qar",
           "visibility": "collapsed"
+        },
+        {
+          "id": "qar.case",
+          "name": "qar case",
+          "visibility": "collapsed"
         }
       ]
     },
     "viewsWelcome": [
+      {
+        "view": "qar.case",
+        "contents": "Place the cursor on a case checkbox row with a unique ID."
+      },
       {
         "view": "qar.run",
         "contents": "[Select a run](command:qar.pickRun)",

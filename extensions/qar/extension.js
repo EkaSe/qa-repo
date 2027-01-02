@@ -135,14 +135,19 @@ function activate(context) {
         return (await vscode.window.showQuickPick(choices, { placeHolder: "Choose a qar workspace folder" }))?.state;
     }
 
-    const tree = vscode.window.createTreeView("qar.run", {
-        treeDataProvider: {
-            onDidChangeTreeData: changed.event,
-            getTreeItem: (item) => item,
-            getChildren: (item) => item
-                ? typeof item.children === "function" ? item.children() : item.children ?? [] : treeItems(),
-        },
-    });
+    function createView(id, rootItems) {
+        return vscode.window.createTreeView(id, {
+            treeDataProvider: {
+                onDidChangeTreeData: changed.event,
+                getTreeItem: (item) => item,
+                getChildren: (item) => item
+                    ? typeof item.children === "function" ? item.children() : item.children ?? [] : rootItems(),
+            },
+        });
+    }
+
+    const tree = createView("qar.run", treeItems);
+    const caseTree = createView("qar.case", caseItems);
 
     function catalogFile(index, absolute) {
         return index?.files.find((file) => fileKey(path.join(filesystemPath(index.repository_root),
@@ -284,7 +289,7 @@ function activate(context) {
             .filter(Boolean).join(" · ");
     }
 
-    function catalogItems(state, selected) {
+    function catalogItems(state) {
         const index = state.index;
         const folderKey = keyOf(state.folder);
         const hidden = state.hiddenCatalogTypes ?? new Set();
@@ -308,7 +313,7 @@ function activate(context) {
         if (!hasCases && !state.problem) return [];
         const select = new vscode.TreeItem("Select a run");
         select.command = { command: "qar.pickRun", title: select.label, arguments: [state.folder.uri] };
-        const items = selected ? [select, selected] : [select];
+        const items = [select];
         if (hasCases) {
             const catalog = new vscode.TreeItem("All cases", vscode.TreeItemCollapsibleState.Expanded);
             catalog.id = JSON.stringify([folderKey, "catalog"]);
@@ -474,15 +479,7 @@ function activate(context) {
         }
         const snapshot = state?.snapshot;
         if (!snapshot) {
-            if (!state.runId) {
-                const row = editorRow(state);
-                const selected = row && selectedCaseItem(state, row.id, row.label);
-                if (selected) {
-                    selected.children = [caseHistoryItem(state, undefined, row.id),
-                        caseAttributeItem(state, row.id), ...automatedTestItems(state, row.id)];
-                }
-                return [...warnings, ...catalogItems(state, selected)];
-            }
+            if (!state.runId) return [...warnings, ...catalogItems(state)];
             return warnings.length ? warnings : [new vscode.TreeItem("Loading run…")];
         }
         const run = snapshot.run;
@@ -545,8 +542,24 @@ function activate(context) {
                 });
             items.push(sources);
         }
+        return items;
+    }
+
+    function caseItems() {
+        const state = activeState();
+        if (!state) return [];
+        const snapshot = state.snapshot;
+        if (!snapshot) {
+            const row = !state.runId && editorRow(state);
+            if (!row) return [];
+            const selected = selectedCaseItem(state, row.id, row.label);
+            selected.children = [caseHistoryItem(state, undefined, row.id),
+                caseAttributeItem(state, row.id), ...automatedTestItems(state, row.id)];
+            return [selected];
+        }
         const current = editorCase(state);
-        if (!current) return [...items, new vscode.TreeItem("Place the cursor on a case checkbox row")];
+        if (!current) return [];
+        const run = snapshot.run;
         const { member, target } = current;
         const selected = selectedCaseItem(state, member.id, member.label || "Case");
         selected.children = resultItems(member.result);
@@ -572,7 +585,7 @@ function activate(context) {
         selected.children.push(caseHistoryItem(state, run.id, member.id));
         selected.children.push(caseAttributeItem(state, member.id));
         selected.children.push(...automatedTestItems(state, member.id));
-        return [...items, selected];
+        return [selected];
     }
 
     function matches(document, file) {
@@ -1525,7 +1538,7 @@ function activate(context) {
     }, 3500);
 
     context.subscriptions.push(
-        logs, changed, lensesChanged, problems, tree, metadataHover, testLinkHint, ...icons.values(),
+        logs, changed, lensesChanged, problems, tree, caseTree, metadataHover, testLinkHint, ...icons.values(),
         vscode.languages.registerCodeLensProvider({ scheme: "file", language: "markdown" }, {
             onDidChangeCodeLenses: lensesChanged.event,
             provideCodeLenses: outcomeLenses,

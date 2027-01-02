@@ -47,11 +47,15 @@ The qar view's filter lists all cases, automated results, manual results, agent 
 
 An orphan is relative to the workspace being viewed. A branch switch can make it visible again. Matching uses the ID alone. qar does not compare text, infer freshness, or establish which wording was executed. Manual label editing is deferred.
 
+### Case details in VS Code
+
+The **qar case** view follows the case under the editor cursor when its ID is unique. It shows recent history, execution attributes, and any linked automated tests. With a selected run, it also shows the current result and available run actions. Both views start in Testing. To put **qar case** beside the editor, use VS Code's **View: Move View** command and choose **New Secondary Side Bar Entry**.
+
 ### Catalog browsing without an active run
 
 The qar view lists the focused workspace folder's catalog cases by file. Select a case to open its Markdown row. Cases with missing or duplicate IDs remain navigable by location. With no focused folder in a multi-folder workspace, the view groups available catalogs by workspace folder.
 
-The **Selected case** section is separate from the collapsible **All cases** list. Use **Filter Cases…** to hide any combination of automated, agent-executed, and manual cases. A case belongs to each enabled execution attribute, and cases with neither attribute count as manual. Drafts with unresolved IDs stay visible. The filter applies to the case list and is remembered separately for each workspace folder during the session.
+Use **Filter Cases…** to hide any combination of automated, agent-executed, and manual cases in the collapsible **All cases** list. The list shows which types are hidden. A case belongs to each enabled execution attribute, and cases with neither attribute count as manual. Drafts with unresolved IDs stay visible. The filter applies to the case list and is remembered separately for each workspace folder during the session.
 
 The no-run catalog has no result-recording CodeLens actions or case-row run actions. Browsing requires no run.
 
@@ -79,7 +83,7 @@ The case list marks **Automated** and **Agent-executed** cases with icons and la
 
 ### Navigation to automated tests
 
-An arrow beside the case ID in Markdown marks a linked automated test. Use **Go to Definition** on the ID to open the test or browse multiple matches with VS Code’s definition navigation. The **qar** view also offers **Open Automated Test**, with a picker for multiple matches. Both work within the same repository without an active run. Links come from source discovery and are independent of execution attributes and history.
+An arrow beside the case ID in Markdown marks a linked automated test. Use **Go to Definition** on the ID to open the test or browse multiple matches with VS Code’s definition navigation. The **qar case** view also offers **Open Automated Test**, with a picker for multiple matches. Both work within the same repository without an active run. Links come from source discovery and are independent of execution attributes and history.
 
 Install discovery providers for the frameworks used in the checkout. The optional **qar rust** VS Code extension finds test functions by their existing [`#[qar_test::qar_test(ID)]` annotations](../crates/qar-test/README.md). Navigation reads saved Rust source and works before the test has run.
 
