@@ -12,6 +12,8 @@ struct Target<'a> {
     path: &'a str,
     label: String,
     line: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    case_id: Option<String>,
 }
 
 fn git(root: &Path, args: &[&str]) -> std::io::Result<Output> {
@@ -113,33 +115,46 @@ fn saved_source(root: &Path, file: &str) -> Option<String> {
 
 struct Finder<'a> {
     path: &'a str,
-    id: &'a str,
+    id: Option<&'a str>,
     targets: Vec<Target<'a>>,
+}
+
+fn valid_case_id(id: &str) -> bool {
+    !id.is_empty() && !id.starts_with('0') && id.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 impl<'ast> Visit<'ast> for Finder<'_> {
     fn visit_item_fn(&mut self, item: &'ast ItemFn) {
-        if item.attrs.iter().any(|attr| {
-            let segments = &attr.path().segments;
-            segments.len() == 2
-                && segments.iter().all(|segment| {
-                    segment.ident == "qar_test" && matches!(segment.arguments, PathArguments::None)
-                })
-                && attr
-                    .parse_args::<LitInt>()
-                    .is_ok_and(|literal| literal.to_string() == self.id)
-        }) {
+        let ids = item
+            .attrs
+            .iter()
+            .filter_map(|attr| {
+                let segments = &attr.path().segments;
+                if segments.len() != 2
+                    || !segments.iter().all(|segment| {
+                        segment.ident == "qar_test"
+                            && matches!(segment.arguments, PathArguments::None)
+                    })
+                {
+                    return None;
+                }
+                let id = attr.parse_args::<LitInt>().ok()?.to_string();
+                (valid_case_id(&id) && self.id.is_none_or(|selected| selected == id)).then_some(id)
+            })
+            .collect::<BTreeSet<_>>();
+        for id in ids {
             self.targets.push(Target {
                 path: self.path,
                 label: item.sig.ident.to_string(),
                 line: item.sig.ident.span().start().line.saturating_sub(1),
+                case_id: self.id.is_none().then_some(id),
             });
         }
         syn::visit::visit_item_fn(self, item);
     }
 }
 
-fn discover<'a>(path: &'a str, id: &'a str, source: &str) -> Vec<Target<'a>> {
+fn discover<'a>(path: &'a str, id: Option<&'a str>, source: &str) -> Vec<Target<'a>> {
     let mut finder = Finder {
         path,
         id,
@@ -156,15 +171,14 @@ fn discover<'a>(path: &'a str, id: &'a str, source: &str) -> Vec<Target<'a>> {
 fn run() -> Result<(), String> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     let [root, id] = args.as_slice() else {
-        return Err("Usage: qar-rust-discover REPOSITORY_ROOT CASE_ID".into());
+        return Err("Usage: qar-rust-discover REPOSITORY_ROOT CASE_ID|--all".into());
     };
     let root = Path::new(root);
-    let id = id
-        .to_str()
-        .filter(|id| {
-            !id.is_empty() && !id.starts_with('0') && id.bytes().all(|byte| byte.is_ascii_digit())
-        })
-        .ok_or("Expected a positive decimal qar case ID")?;
+    let id = match id.to_str() {
+        Some("--all") => None,
+        Some(id) if valid_case_id(id) => Some(id),
+        _ => return Err("Expected a positive decimal qar case ID or --all".into()),
+    };
     let paths = search_paths(root)?;
     let targets: Vec<_> = paths
         .iter()
@@ -209,20 +223,30 @@ mod nested {
 }
 "##;
         assert_eq!(
-            discover("tests/sample.rs", "97", source),
+            discover("tests/sample.rs", Some("97"), source),
             [
                 Target {
                     path: "tests/sample.rs",
                     label: "first".into(),
-                    line: 5
+                    line: 5,
+                    case_id: None,
                 },
                 Target {
                     path: "tests/sample.rs",
                     label: "second".into(),
-                    line: 10
+                    line: 10,
+                    case_id: None,
                 },
             ]
         );
-        assert!(discover("tests/sample.rs", "1", source).is_empty());
+        assert!(discover("tests/sample.rs", Some("1"), source).is_empty());
+        let indexed = discover("tests/sample.rs", None, source);
+        assert_eq!(
+            indexed
+                .iter()
+                .map(|target| target.case_id.as_deref())
+                .collect::<Vec<_>>(),
+            [Some("970"), Some("97"), Some("97")]
+        );
     }
 }

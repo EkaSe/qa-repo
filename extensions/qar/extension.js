@@ -75,6 +75,9 @@ function activate(context) {
         borderStyle: "dotted",
         borderWidth: "0 0 1px 0",
     });
+    const testLinkHint = vscode.window.createTextEditorDecorationType({
+        after: { contentText: "↗", margin: "0 0 0 0.4em", color: new vscode.ThemeColor("textLink.foreground") },
+    });
     const drafts = new Map();
     const prior = context.workspaceState.get("qar.activeRun");
     const saved = context.workspaceState.get("qar.activeRuns") ?? (prior ? { [prior.folder]: prior.id } : {});
@@ -269,6 +272,18 @@ function activate(context) {
         }
     }
 
+    const catalogTypes = [["automation", "Automated"], ["agent", "Agent-executed"], ["manual", "Manual"]];
+
+    function markExecution(item, state, id) {
+        const flags = state.attributes?.[id];
+        const automation = flags?.automated;
+        const agent = flags?.agent_executed;
+        if (!automation && !agent) return;
+        item.iconPath = new vscode.ThemeIcon(automation && agent ? "layers" : automation ? "gear" : "hubot");
+        item.description = [item.description, automation && "Automated", agent && "Agent-executed"]
+            .filter(Boolean).join(" · ");
+    }
+
     function catalogItems(state, selected) {
         const index = state.index;
         const folderKey = keyOf(state.folder);
@@ -284,6 +299,7 @@ function activate(context) {
                 item.id = JSON.stringify([folderKey, file.path, row.case_index]);
                 item.command = { command: "qar.openCatalogCase", title: "Open Case",
                     arguments: [folderKey, file.path, row.case_index, file.sha256] };
+                if (row.identity === "assigned") markExecution(item, state, row.id);
                 return item;
             });
             return [group];
@@ -296,7 +312,10 @@ function activate(context) {
         if (hasCases) {
             const catalog = new vscode.TreeItem("All cases", vscode.TreeItemCollapsibleState.Expanded);
             catalog.id = JSON.stringify([folderKey, "catalog"]);
-            if (hidden.size) catalog.description = "Filtered";
+            if (hidden.size) {
+                catalog.description = `Hiding: ${catalogTypes.filter(([value]) => hidden.has(value))
+                    .map(([, label]) => label).join(", ")}`;
+            }
             catalog.children = files.length ? files : [new vscode.TreeItem("No cases match the filters")];
             items.push(catalog);
         }
@@ -310,30 +329,34 @@ function activate(context) {
         return item;
     }
 
-    function automatedTestItem() {
+    function automatedTestItems(state, caseId) {
+        if (!state.testLinks.has(caseId)) return [];
         const item = new vscode.TreeItem("Open Automated Test");
         item.command = { command: "qar.openAutomatedTest", title: item.label };
-        return item;
+        return [item];
     }
 
-    async function openAutomatedTest() {
-        const state = activeState();
-        const caseId = editorRow(state)?.id;
-        if (!caseId || !state.index) {
-            vscode.window.showInformationMessage("Place the cursor on a qar case with a unique ID.");
-            return;
-        }
-        const root = filesystemPath(state.index.repository_root);
-        const providers = vscode.extensions.all.flatMap(({ packageJSON }) => {
+    function discoveryProviders() {
+        return vscode.extensions.all.flatMap(({ packageJSON }) => {
             const provider = packageJSON.qarTestDiscovery;
-            return provider?.version === 1 && typeof provider.command === "string" &&
-                packageJSON.contributes?.commands?.some(({ command }) => command === provider.command)
-                ? [provider.command] : [];
+            const declared = (command) => typeof command === "string" &&
+                packageJSON.contributes?.commands?.some((entry) => entry.command === command);
+            return provider?.version === 1 && declared(provider.command)
+                ? [{ command: provider.command, indexCommand: declared(provider.indexCommand) ? provider.indexCommand : undefined,
+                    watch: Array.isArray(provider.watch) ? provider.watch.filter((glob) => typeof glob === "string") : [] }]
+                : [];
         });
-        if (!providers.length) {
-            vscode.window.showInformationMessage("Install a qar discovery extension, such as qar rust, to open linked automated tests.");
-            return;
-        }
+    }
+
+    function testTarget(target) {
+        return typeof target?.path === "string" &&
+            !target.path.split("/").some((part) => !part || part === "." || part === ".." ||
+                part.toLowerCase() === ".git" || /[\\:\0]/.test(part)) &&
+            typeof target.label === "string" && !!target.label.trim() &&
+            Number.isSafeInteger(target.line) && target.line >= 0;
+    }
+
+    async function findAutomatedTests(root, caseId, providers, token) {
         const found = await Promise.allSettled([...new Set(providers)].map((command) =>
             vscode.commands.executeCommand(command, { repositoryRoot: root, caseId })));
         const targets = new Map();
@@ -345,39 +368,88 @@ function activate(context) {
                 continue;
             }
             for (const target of result.value) {
-                if (typeof target?.path !== "string" ||
-                    target.path.split("/").some((part) => !part || part === "." || part === ".." ||
-                        part.toLowerCase() === ".git" || /[\\:\0]/.test(part)) ||
-                    typeof target.label !== "string" || !target.label.trim() ||
-                    !Number.isSafeInteger(target.line) || target.line < 0) continue;
+                if (!testTarget(target)) continue;
                 targets.set(JSON.stringify([fileKey(path.join(root, target.path)), target.line]), {
                     label: target.label, description: `${target.path}:${target.line + 1}`, target,
                 });
             }
         }
+        const choices = [];
+        if (targets.size && !token?.isCancellationRequested) {
+            const canonicalRoot = await fs.realpath(root).catch(() => undefined);
+            for (const choice of targets.values()) {
+                if (!canonicalRoot || token?.isCancellationRequested) break;
+                const { target } = choice;
+                try {
+                    const absolute = await fs.realpath(path.join(root, target.path));
+                    if (!inside(canonicalRoot, absolute)) continue;
+                    const uri = vscode.Uri.file(absolute);
+                    const document = await vscode.workspace.openTextDocument(uri);
+                    if (document.isDirty || target.line >= document.lineCount) continue;
+                    const line = document.lineAt(target.line);
+                    const position = new vscode.Position(target.line, line.firstNonWhitespaceCharacterIndex);
+                    choices.push({ label: choice.label, description: choice.description, targetUri: uri,
+                        targetRange: line.range, targetSelectionRange: new vscode.Range(position, position) });
+                } catch (error) {
+                    logs.warn(`Could not read the linked automated test: ${error.message}`);
+                }
+            }
+        }
+        return { choices, failed };
+    }
+
+    async function openAutomatedTest() {
+        const state = activeState();
+        const caseId = editorRow(state)?.id;
+        if (!caseId || !state?.index) {
+            vscode.window.showInformationMessage("Place the cursor on a qar case with a unique ID.");
+            return;
+        }
+        const providers = discoveryProviders().map(({ command }) => command);
+        if (!providers.length) {
+            vscode.window.showInformationMessage("Install a qar discovery extension, such as qar rust, to open linked automated tests.");
+            return;
+        }
+        const root = filesystemPath(state.index.repository_root);
+        const { choices, failed } = await findAutomatedTests(root, caseId, providers);
         if (failed) vscode.window.showWarningMessage("A qar discovery provider failed. See the qar log for details.");
-        const choices = [...targets.values()];
         if (!choices.length) {
-            if (!failed) vscode.window.showInformationMessage(`No linked automated test for case #${caseId}.`);
+            if (!failed) vscode.window.showInformationMessage(`No linked automated test for case #${caseId} in saved source.`);
             return;
         }
         const choice = choices.length === 1 ? choices[0]
             : await vscode.window.showQuickPick(choices, { title: `Automated tests for case #${caseId}` });
         if (!choice || states.get(keyOf(state.folder)) !== state) return;
-        const { target } = choice;
         try {
-            const absolute = await fs.realpath(path.join(root, target.path));
-            if (!inside(await fs.realpath(root), absolute)) throw new Error("The test moved outside this checkout.");
-            const document = await vscode.workspace.openTextDocument(vscode.Uri.file(absolute));
-            if (document.isDirty || target.line >= document.lineCount) {
+            const document = await vscode.workspace.openTextDocument(choice.targetUri);
+            if (document.isDirty || choice.targetRange.start.line >= document.lineCount) {
                 vscode.window.showWarningMessage("Save the test file and retry navigation against its current source.");
                 return;
             }
-            const position = new vscode.Position(target.line, document.lineAt(target.line).firstNonWhitespaceCharacterIndex);
-            await vscode.window.showTextDocument(document, { selection: new vscode.Range(position, position) });
+            await vscode.window.showTextDocument(document, { selection: choice.targetSelectionRange });
         } catch (error) {
             vscode.window.showWarningMessage(`Could not open the linked automated test. ${error.message}`);
         }
+    }
+
+    async function testDefinitions(document, position, token) {
+        const state = stateFor(document.uri);
+        const file = catalogFile(state?.index, document.uri.fsPath);
+        if (!file || !matches(document, file)) return [];
+        const row = file.cases.find((entry) => entry.identity === "assigned" && entry.comment_range &&
+            markerRange(entry.comment_range).contains(position));
+        if (!row) return [];
+        const version = document.version;
+        const root = filesystemPath(state.index.repository_root);
+        const providers = discoveryProviders().map(({ command }) => command);
+        const { choices } = await findAutomatedTests(root, row.id, providers, token);
+        if (token.isCancellationRequested || document.version !== version || stateFor(document.uri) !== state ||
+            catalogFile(state.index, document.uri.fsPath)?.cases.find((entry) =>
+                entry.id === row.id && entry.identity === "assigned" && entry.comment_range &&
+                markerRange(entry.comment_range).contains(position)) === undefined) return [];
+        const originSelectionRange = markerRange(row.comment_range);
+        return choices.map(({ targetUri, targetRange, targetSelectionRange }) =>
+            ({ originSelectionRange, targetUri, targetRange, targetSelectionRange }));
     }
 
     function treeItems() {
@@ -407,7 +479,7 @@ function activate(context) {
                 const selected = row && selectedCaseItem(state, row.id, row.label);
                 if (selected) {
                     selected.children = [caseHistoryItem(state, undefined, row.id),
-                        caseAttributeItem(state, row.id), automatedTestItem()];
+                        caseAttributeItem(state, row.id), ...automatedTestItems(state, row.id)];
                 }
                 return [...warnings, ...catalogItems(state, selected)];
             }
@@ -431,6 +503,7 @@ function activate(context) {
             item.id = `${run.id}:filter:${filter}:${row.id ?? row.key}`;
             item.description = row.included ? labels[row.result?.status ?? "not_run"] : "Outside run";
             item.tooltip = resultFields(row.result).map(([field, value]) => `${field}: ${value}`).join("\n");
+            if (row.id) markExecution(item, state, row.id);
             item.contextValue = !row.id ? "qar.missing" : row.included ? "qar.member" : "qar.outside";
             item.folderKey = keyOf(state.folder);
             item.runId = run.id;
@@ -449,6 +522,7 @@ function activate(context) {
             excluded.children = [...snapshot.excluded.values()].map((member) => {
                 const item = new vscode.TreeItem(`#${member.id} · ${member.label}`);
                 item.tooltip = "Include this case again and restore its result";
+                markExecution(item, state, member.id);
                 if (run.state === "open") {
                     item.command = { command: "qar.includeCase", title: "Re-include Case",
                         arguments: [{ folderKey: keyOf(state.folder), runId: run.id, caseId: member.id }] };
@@ -497,7 +571,7 @@ function activate(context) {
         }
         selected.children.push(caseHistoryItem(state, run.id, member.id));
         selected.children.push(caseAttributeItem(state, member.id));
-        selected.children.push(automatedTestItem());
+        selected.children.push(...automatedTestItems(state, member.id));
         return [...items, selected];
     }
 
@@ -513,7 +587,13 @@ function activate(context) {
         if (file && !matches(document, file)) return;
         const byStatus = new Map();
         const hoverOnly = [];
+        const linkedMarkers = new Map();
         if (file) {
+            for (const row of file.cases) {
+                if (row.identity === "assigned" && row.comment_range && state.testLinks.has(row.id)) {
+                    linkedMarkers.set(row.comment_range.start.line, markerRange(row.comment_range));
+                }
+            }
             const rows = file.rows ?? file.cases.map((row) => ({
                 range: row.comment_range ?? row.range,
                 message: { assigned: `Case #${row.id}`, duplicate: "Duplicate case ID", missing: "Missing case ID",
@@ -523,6 +603,9 @@ function activate(context) {
             for (const row of rows) {
                 const hoverMessage = new vscode.MarkdownString();
                 hoverMessage.appendText(row.message);
+                if (linkedMarkers.has(row.range.start.line)) {
+                    hoverMessage.appendMarkdown("\n\nLinked automated test. Use **Go to Definition** on the case ID.");
+                }
                 if (row.actions !== false) {
                     const target = { uri: document.uri.toString(), lineNumber: row.range.start.line + 1,
                         runId: state.runId, sha256: file.sha256 };
@@ -546,6 +629,7 @@ function activate(context) {
             editor.setDecorations(icon, byStatus.get(status) ?? []);
         }
         editor.setDecorations(metadataHover, hoverOnly);
+        editor.setDecorations(testLinkHint, [...linkedMarkers.values()]);
     }
 
     function publishProblems() {
@@ -613,6 +697,62 @@ function activate(context) {
         });
         lensCache.set(key, { runId: snapshot.run.id, version: document.version, lenses });
         return lenses;
+    }
+
+    function publishTestLinks(state, links) {
+        if (state.testLinks.size === links.size && [...links].every((id) => state.testLinks.has(id))) return;
+        state.testLinks = links;
+        changed.fire(undefined);
+        for (const editor of vscode.window.visibleTextEditors) {
+            if (stateFor(editor.document.uri) === state) paint(editor);
+        }
+    }
+
+    async function readTestLinks(state, signal) {
+        const { linkRoot: repositoryRoot, indexProviders } = state;
+        const found = await Promise.allSettled([...new Set(indexProviders.map(({ indexCommand }) => indexCommand))]
+            .map((command) => vscode.commands.executeCommand(command, { repositoryRoot })));
+        if (signal.aborted) return;
+        const linked = new Set();
+        for (const result of found) {
+            if (result.status === "rejected" || !Array.isArray(result.value)) {
+                logs.warn(`Automated test index failed: ${result.reason?.message ?? "Invalid provider response"}`);
+                continue;
+            }
+            for (const target of result.value) {
+                if (!testTarget(target) || typeof target.case_id !== "string" ||
+                    !/^[1-9][0-9]*$/.test(target.case_id)) continue;
+                linked.add(target.case_id);
+            }
+        }
+        publishTestLinks(state, linked);
+    }
+
+    function watchTestLinks(state) {
+        const root = state.index && filesystemPath(state.index.repository_root);
+        const providers = root && state.index.files.some((file) => file.cases.length)
+            ? discoveryProviders().filter(({ indexCommand }) => indexCommand) : [];
+        const signature = JSON.stringify([root, providers]);
+        if (signature === state.linkSignature) return;
+        state.linkSignature = signature;
+        state.linkRoot = root;
+        state.indexProviders = providers;
+        state.linkRefresh.cancel();
+        state.linkWatchers.forEach((watcher) => watcher.dispose());
+        publishTestLinks(state, new Set());
+        state.linkWatchers = [...new Set(providers.flatMap(({ watch }) => watch))].map((glob) => {
+            const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(root), glob));
+            const invalidate = () => {
+                state.linkRefresh.cancel();
+                publishTestLinks(state, new Set());
+                state.linkRefresh.schedule();
+            };
+            watcher.onDidCreate(invalidate);
+            watcher.onDidChange(invalidate);
+            watcher.onDidDelete(invalidate);
+            return watcher;
+        });
+        if (providers.length) void state.linkRefresh.refresh();
     }
 
     function render(restoreFolder) {
@@ -719,6 +859,7 @@ function activate(context) {
             if (signal.aborted) return;
             state.index = index;
             if (index) watch(state);
+            if (source) watchTestLinks(state);
             const run = runId && await call(state, ["run", "view", runId],
                 signal, index ? visibleIds(index) : []);
             let attributes;
@@ -996,9 +1137,8 @@ function activate(context) {
         const selection = state.selection;
         const current = () => states.get(keyOf(state.folder)) === state && state.selection === selection;
         if (!state.runId) {
-            const choice = await vscode.window.showQuickPick([
-                ["automation", "Automated"], ["agent", "Agent-executed"], ["manual", "Manual"],
-            ].map(([value, label]) => ({ value, label, picked: state.hiddenCatalogTypes?.has(value) })),
+            const choice = await vscode.window.showQuickPick(
+                catalogTypes.map(([value, label]) => ({ value, label, picked: state.hiddenCatalogTypes?.has(value) })),
             { title: "Hide catalog case types", canPickMany: true });
             if (choice && current()) {
                 state.hiddenCatalogTypes = new Set(choice.map(({ value }) => value));
@@ -1320,6 +1460,8 @@ function activate(context) {
 
     function stop(state) {
         state.refresh.dispose();
+        state.linkRefresh.dispose();
+        state.linkWatchers.forEach((watcher) => watcher.dispose());
         state.history?.request.abort();
         state.watchers.forEach((watcher) => watcher.dispose());
     }
@@ -1336,10 +1478,15 @@ function activate(context) {
         for (const folder of available) {
             const key = keyOf(folder);
             if (!states.has(key)) {
-                const state = { folder, runId: saved[key], watchers: [], selection: 0, catalogVersion: 0 };
+                const state = { folder, runId: saved[key], watchers: [], selection: 0, catalogVersion: 0,
+                    linkWatchers: [], testLinks: new Set() };
                 state.refresh = createRefreshScheduler({
                     run: (request) => refreshOnce(state, request),
                     onError: (error) => logs.error(`Refresh failed: ${error.message}`),
+                });
+                state.linkRefresh = createRefreshScheduler({
+                    run: ({ signal }) => readTestLinks(state, signal),
+                    onError: (error) => logs.warn(`Automated test index failed: ${error.message}`),
                 });
                 states.set(key, state);
                 void refresh(state, true);
@@ -1378,10 +1525,13 @@ function activate(context) {
     }, 3500);
 
     context.subscriptions.push(
-        logs, changed, lensesChanged, problems, tree, metadataHover, ...icons.values(),
+        logs, changed, lensesChanged, problems, tree, metadataHover, testLinkHint, ...icons.values(),
         vscode.languages.registerCodeLensProvider({ scheme: "file", language: "markdown" }, {
             onDidChangeCodeLenses: lensesChanged.event,
             provideCodeLenses: outcomeLenses,
+        }),
+        vscode.languages.registerDefinitionProvider({ scheme: "file", language: "markdown" }, {
+            provideDefinition: testDefinitions,
         }),
         vscode.languages.registerCodeActionsProvider({ scheme: "file", language: "markdown" }, {
             async provideCodeActions(document, range, context, token) {
@@ -1411,6 +1561,7 @@ function activate(context) {
         vscode.commands.registerCommand("qar.nextOutstanding", () => navigate(1)),
         vscode.commands.registerCommand("qar.previousOutstanding", () => navigate(-1)),
         vscode.workspace.onDidChangeWorkspaceFolders(syncFolders),
+        vscode.extensions.onDidChange(() => states.forEach(watchTestLinks)),
         vscode.workspace.onDidChangeConfiguration((event) => {
             if (event.affectsConfiguration("qar.executablePath")) {
                 for (const state of states.values()) {
@@ -1446,6 +1597,7 @@ function activate(context) {
         vscode.window.onDidChangeWindowState(({ focused }) => {
             if (focused) {
                 states.forEach((state) => schedule(state, true));
+                states.forEach((state) => state.linkRefresh.schedule());
             }
         }),
         vscode.workspace.onDidChangeTextDocument(({ document, contentChanges }) => {

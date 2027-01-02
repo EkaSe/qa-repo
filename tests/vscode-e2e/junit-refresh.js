@@ -347,6 +347,8 @@ async function checkCatalogBrowsing(page, scratch, cli, runId) {
     await page.keyboard.press("Escape");
     const signedInCase = sidebar.getByText("#17 · Check successful sign-in", { exact: true });
     const selectedCase = sidebar.getByText("Selected case #17", { exact: true });
+    const listedCase = sidebar.getByRole("treeitem").filter({ hasText: "#17 · Check successful sign-in" });
+    await listedCase.locator(".codicon-gear").waitFor();
     const toggleList = () => sidebar.getByRole("treeitem").filter({ hasText: "All cases" })
         .locator(".monaco-tl-twistie").click();
     await selectedCase.waitFor();
@@ -366,6 +368,7 @@ async function checkCatalogBrowsing(page, scratch, cli, runId) {
     };
     await toggleFilters("Automated");
     await signedInCase.waitFor({ state: "hidden" });
+    await sidebar.getByText("Hiding: Automated", { exact: true }).waitFor();
     await selectedCase.waitFor();
     await sidebar.getByText(`#18 · ${otherCase}`, { exact: true }).waitFor();
     await toggleFilters("Automated");
@@ -405,6 +408,7 @@ async function checkCatalogBrowsing(page, scratch, cli, runId) {
     await expand("Execution attributes");
     await sidebar.getByText("Agent-executed: On", { exact: true }).waitFor();
     await sidebar.getByText("Automated: Off", { exact: true }).waitFor();
+    await listedCase.locator(".codicon-hubot").waitFor();
     await toggleFilters("Agent-executed", "Manual");
     await signedInCase.waitFor({ state: "hidden" });
     await sidebar.getByText(`#18 · ${otherCase}`, { exact: true }).waitFor({ state: "hidden" });
@@ -496,27 +500,66 @@ async function checkRustNavigation(page, checkout, hasProvider) {
     await focusQar(page, true);
     const select = (label) => sidebar.getByText(label, { exact: true }).click();
     const open = () => select("Open Automated Test");
+    const navigation = sidebar.getByText("Open Automated Test", { exact: true });
+    const hint = (caseId, visible) => page.waitForFunction(({ caseId, visible }) => {
+        const row = [...document.querySelectorAll(".monaco-editor .view-line")].find((line) =>
+            line.textContent.includes(`id=${caseId}`));
+        if (!row) return false;
+        const arrow = [...row.querySelectorAll("span")].some((span) =>
+            ["::before", "::after"].some((pseudo) => getComputedStyle(span, pseudo).content.includes("↗")));
+        return arrow === visible;
+    }, { caseId, visible });
+    const goToDefinition = async (caseId) => {
+        await page.locator(".monaco-editor .view-line")
+            .getByText(`<!-- test id=${caseId} -->`, { exact: true }).click();
+        await page.keyboard.press("F12");
+    };
     await select("#17 · Single Rust link");
-    await open();
+    await sidebar.getByText("Selected case #17", { exact: true }).waitFor();
     if (!hasProvider) {
+        assert.equal(await navigation.count(), 0);
+        await hint(17, false);
+        await pick(page, "F1", ">qar: Open Automated Test", /qar: Open Automated Test/);
         await page.getByText("Install a qar discovery extension, such as qar rust, to open linked automated tests.",
             { exact: true }).waitFor();
         console.log("Verified that the base qar action prompts for an optional provider.");
         return;
     }
+    await navigation.waitFor();
+    await hint(17, true);
+    await hint(18, true);
+    assert.equal(await page.locator(".monaco-editor .codelens-decoration").count(), 0);
+    await goToDefinition(17);
     await page.locator(".monaco-editor .view-line").filter({ hasText: "fn single_target" }).waitFor();
     await position.getByText(/Ln 2,/).waitFor();
     await select("#18 · Multiple Rust links");
+    await goToDefinition(18);
+    const definitions = page.locator(".peekview-widget");
+    await definitions.getByText(/fn first_target/).first().waitFor();
+    await definitions.getByText(/fn second_target/).first().waitFor();
+    await page.keyboard.press("Escape");
+    await definitions.waitFor({ state: "hidden" });
     await open();
     await page.getByRole("option", { name: /first_target/ }).waitFor();
     await page.getByRole("option", { name: /second_target/ }).click();
     await page.locator(".monaco-editor .view-line").filter({ hasText: "fn second_target" }).waitFor();
     await position.getByText(/Ln 6,/).waitFor();
     await select("#19 · Missing Rust link");
-    await open();
-    await page.getByText("No linked automated test for case #19.", { exact: true }).waitFor();
+    await sidebar.getByText("Selected case #19", { exact: true }).waitFor();
+    await navigation.waitFor({ state: "hidden" });
+    await hint(19, false);
+    const late = path.join(checkout, "late.rs");
+    await fs.writeFile(late, "#[qar_test::qar_test(19)]\nfn linked_later() {}\n");
+    await navigation.waitFor();
+    await hint(19, true);
+    await goToDefinition(19);
+    await page.locator(".monaco-editor .view-line").filter({ hasText: "fn linked_later" }).waitFor();
+    await fs.unlink(late);
+    await select("#19 · Missing Rust link");
+    await navigation.waitFor({ state: "hidden" });
+    await hint(19, false);
     await assert.rejects(fs.stat(path.join(checkout, ".qar", "runs.db")), { code: "ENOENT" });
-    console.log("Verified qar rust single and multiple targets, ignored and missing links, and navigation without a run.");
+    console.log("Verified Go to Definition, multiple targets, sidebar navigation, and inline hints after source changes.");
 }
 
 async function main() {

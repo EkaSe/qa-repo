@@ -13,9 +13,20 @@
     "untrustedWorkspaces": { "supported": false },
     "virtualWorkspaces": false
   },
-  "qarTestDiscovery": { "version": 1, "command": "qarRust.discoverTests" },
+  "qarTestDiscovery": {
+    "version": 1,
+    "command": "qarRust.discoverTests",
+    "indexCommand": "qarRust.indexTests",
+    "watch": ["**/*.rs", "**/.gitignore"]
+  },
   "contributes": {
-    "commands": [{ "command": "qarRust.discoverTests", "title": "Discover Rust Tests for qar" }],
-    "menus": { "commandPalette": [{ "command": "qarRust.discoverTests", "when": "false" }] }
+    "commands": [
+      { "command": "qarRust.discoverTests", "title": "Discover Rust Tests for qar" },
+      { "command": "qarRust.indexTests", "title": "Index Rust Tests for qar" }
+    ],
+    "menus": { "commandPalette": [
+      { "command": "qarRust.discoverTests", "when": "false" },
+      { "command": "qarRust.indexTests", "when": "false" }
+    ] }
   }
 }

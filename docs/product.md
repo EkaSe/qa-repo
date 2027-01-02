@@ -75,11 +75,11 @@ To record a completed automated suite, import its [JUnit XML report](cli.md#juni
 
 ### Case attributes
 
-Expand **Execution attributes** for the selected case in the qar view to see **Automated** and **Agent-executed**, including when no run is active. The first successfully saved outcome of each source sets its corresponding attribute. A case can have both. The attributes are local to the checkout and persist across runs, later manual outcomes, and result resets. Select an attribute to toggle it. A manual change takes precedence over subsequent reports until the user changes it again. Case attributes leave saved results and per-run execution source filters intact.
+The case list marks **Automated** and **Agent-executed** cases with icons and labels. Expand **Execution attributes** for the selected case to see or change those attributes, including when no run is active. The first successfully saved outcome of each source sets its corresponding attribute. A case can have both. The attributes are local to the checkout and persist across runs, later manual outcomes, and result resets. Select an attribute to toggle it. A manual change takes precedence over subsequent reports until the user changes it again. Case attributes leave saved results and per-run execution source filters intact.
 
 ### Navigation to automated tests
 
-Place the cursor on a checklist case with a unique ID and choose **Open Automated Test** in the qar view. QAR opens the linked definition in the same repository, even without an active run. If several definitions match the case ID, QAR offers a single picker. If the current checkout has no matching definition, QAR reports that the target is unavailable.
+An arrow beside the case ID in Markdown marks a linked automated test. Use **Go to Definition** on the ID to open the test or browse multiple matches with VS Code’s definition navigation. The **qar** view also offers **Open Automated Test**, with a picker for multiple matches. Both work within the same repository without an active run. Links come from source discovery and are independent of execution attributes and history.
 
 Install discovery providers for the frameworks used in the checkout. The optional **qar rust** VS Code extension finds test functions by their existing [`#[qar_test::qar_test(ID)]` annotations](../crates/qar-test/README.md). Navigation reads saved Rust source and works before the test has run.
 
