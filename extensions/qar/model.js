@@ -152,6 +152,16 @@ function workspaceModel(index, data) {
     };
 }
 
+function showCatalogCase(row, attributes, hidden) {
+    if (!attributes || row.identity !== "assigned") return true;
+    const flags = attributes[row.id];
+    const automated = flags?.automated;
+    const agent = flags?.agent_executed;
+    return !(automated && hidden.has("automation") ||
+        agent && hidden.has("agent") ||
+        !automated && !agent && hidden.has("manual"));
+}
+
 function filterCases(snapshot, filter) {
     const locations = new Map(snapshot.locations.map((location) => [location.id, location]));
     const rows = [...snapshot.members.values()].map((member) => ({
@@ -218,7 +228,7 @@ function closeAdvice(status, unsaved = 0) {
 module.exports = {
     labels, fingerprint, filesystemPath, fileKey, workspaceModel, inside, bufferOverlays, detailIds, nextOutstanding, savedCase,
     resultFields, exportFilename,
-    filterCases, rebaseRange,
+    filterCases, showCatalogCase, rebaseRange,
     closeAdvice,
     isCatalogDocument,
 };

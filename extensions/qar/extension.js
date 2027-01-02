@@ -3,7 +3,7 @@ const fs = require("node:fs/promises");
 const vscode = require("vscode");
 const { invoke } = require("./cli");
 const { labels, fingerprint, filesystemPath, fileKey, workspaceModel, inside, bufferOverlays, detailIds, nextOutstanding, savedCase,
-    resultFields, exportFilename, filterCases, rebaseRange, closeAdvice, isCatalogDocument } = require("./model");
+    resultFields, exportFilename, filterCases, showCatalogCase, rebaseRange, closeAdvice, isCatalogDocument } = require("./model");
 const { captureTarget, captureExistingTarget, recordFirstResult, editExistingResult, ensureCurrent } = require("./record");
 const { createTestingPrototype } = require("./testing");
 const { createRefreshScheduler } = require("./refresh");
@@ -269,25 +269,45 @@ function activate(context) {
         }
     }
 
-    function catalogItems(state) {
+    function catalogItems(state, selected) {
         const index = state.index;
         const folderKey = keyOf(state.folder);
-        const files = (index?.files ?? []).filter((file) => file.cases.length).map((file) => {
+        const hidden = state.hiddenCatalogTypes ?? new Set();
+        const sourceFiles = index?.files ?? [];
+        const files = sourceFiles.flatMap((file) => {
+            const rows = file.cases.filter((row) => showCatalogCase(row, state.attributes, hidden));
+            if (!rows.length) return [];
             const group = new vscode.TreeItem(file.path, vscode.TreeItemCollapsibleState.Expanded);
             group.id = JSON.stringify([folderKey, file.path]);
-            group.children = file.cases.map((row) => {
+            group.children = rows.map((row) => {
                 const item = new vscode.TreeItem(`${row.id ? `#${row.id}` : "Unassigned"} · ${row.label}`);
                 item.id = JSON.stringify([folderKey, file.path, row.case_index]);
                 item.command = { command: "qar.openCatalogCase", title: "Open Case",
                     arguments: [folderKey, file.path, row.case_index, file.sha256] };
                 return item;
             });
-            return group;
+            return [group];
         });
-        if (!files.length && !state.problem) return [];
+        const hasCases = sourceFiles.some((file) => file.cases.length);
+        if (!hasCases && !state.problem) return [];
         const select = new vscode.TreeItem("Select a run");
         select.command = { command: "qar.pickRun", title: select.label, arguments: [state.folder.uri] };
-        return [select, ...files];
+        const items = selected ? [select, selected] : [select];
+        if (hasCases) {
+            const catalog = new vscode.TreeItem("All cases", vscode.TreeItemCollapsibleState.Expanded);
+            catalog.id = JSON.stringify([folderKey, "catalog"]);
+            if (hidden.size) catalog.description = "Filtered";
+            catalog.children = files.length ? files : [new vscode.TreeItem("No cases match the filters")];
+            items.push(catalog);
+        }
+        return items;
+    }
+
+    function selectedCaseItem(state, id, label) {
+        const item = new vscode.TreeItem(`Selected case #${id}`, vscode.TreeItemCollapsibleState.Expanded);
+        item.id = JSON.stringify([keyOf(state.folder), state.runId, id, "selected"]);
+        item.description = label;
+        return item;
     }
 
     function automatedTestItem() {
@@ -384,9 +404,12 @@ function activate(context) {
         if (!snapshot) {
             if (!state.runId) {
                 const row = editorRow(state);
-                return [...warnings, ...(row ? [caseHistoryItem(state, undefined, row.id), caseAttributeItem(state, row.id),
-                    automatedTestItem()] : []),
-                    ...catalogItems(state)];
+                const selected = row && selectedCaseItem(state, row.id, row.label);
+                if (selected) {
+                    selected.children = [caseHistoryItem(state, undefined, row.id),
+                        caseAttributeItem(state, row.id), automatedTestItem()];
+                }
+                return [...warnings, ...catalogItems(state, selected)];
             }
             return warnings.length ? warnings : [new vscode.TreeItem("Loading run…")];
         }
@@ -451,8 +474,7 @@ function activate(context) {
         const current = editorCase(state);
         if (!current) return [...items, new vscode.TreeItem("Place the cursor on a case checkbox row")];
         const { member, target } = current;
-        const selected = new vscode.TreeItem(`#${member.id} · ${member.label || "Case"}`, vscode.TreeItemCollapsibleState.Expanded);
-        selected.id = `${run.id}:case:${member.id}`;
+        const selected = selectedCaseItem(state, member.id, member.label || "Case");
         selected.children = resultItems(member.result);
         if (run.state === "open" && snapshot.absenceReliable) {
             const actions = member.included === false
@@ -970,12 +992,26 @@ function activate(context) {
 
     async function chooseCaseFilter() {
         const state = await chooseState();
-        if (!state?.snapshot) return;
+        if (!state) return;
+        const selection = state.selection;
+        const current = () => states.get(keyOf(state.folder)) === state && state.selection === selection;
+        if (!state.runId) {
+            const choice = await vscode.window.showQuickPick([
+                ["automation", "Automated"], ["agent", "Agent-executed"], ["manual", "Manual"],
+            ].map(([value, label]) => ({ value, label, picked: state.hiddenCatalogTypes?.has(value) })),
+            { title: "Hide catalog case types", canPickMany: true });
+            if (choice && current()) {
+                state.hiddenCatalogTypes = new Set(choice.map(({ value }) => value));
+                changed.fire(undefined);
+            }
+            return;
+        }
+        if (!state.snapshot) return;
         const choice = await vscode.window.showQuickPick([
             ["all", "All cases"], ["automation", "Automated results"], ["manual", "Manual results"],
             ["agent", "Agent results"], ["outside", "Not included in run"],
         ].map(([value, label]) => ({ value, label })), { title: "Filter qar cases" });
-        if (choice && states.get(keyOf(state.folder)) === state) {
+        if (choice && current()) {
             state.caseFilter = choice.value;
             changed.fire(undefined);
         }

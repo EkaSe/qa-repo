@@ -1,9 +1,23 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { fileKey, filesystemPath, fingerprint, workspaceModel, bufferOverlays, detailIds, nextOutstanding, savedCase,
-    resultFields, exportFilename, filterCases, rebaseRange, closeAdvice, isCatalogDocument } = require("../model");
+    resultFields, exportFilename, filterCases, showCatalogCase, rebaseRange, closeAdvice, isCatalogDocument } = require("../model");
 
 const root = path.resolve("checkout");
+const attributes = {
+    "1": { automated: true, agent_executed: false },
+    "2": { automated: false, agent_executed: true },
+    "3": { automated: true, agent_executed: true },
+    "4": { automated: false, agent_executed: false },
+};
+const catalogIds = (types) => ["1", "2", "3", "4", "5"].filter((id) =>
+    showCatalogCase({ id, identity: "assigned" }, attributes, new Set(types)));
+assert.deepEqual(catalogIds(["automation"]), ["2", "4", "5"]);
+assert.deepEqual(catalogIds(["agent"]), ["1", "4", "5"]);
+assert.deepEqual(catalogIds(["manual"]), ["1", "2", "3"]);
+assert.deepEqual(catalogIds(["manual", "agent"]), ["1"]);
+assert.equal(showCatalogCase({ id: "1", identity: "duplicate" }, attributes, new Set(["automation"])), true);
+assert.equal(showCatalogCase({ id: "5", identity: "assigned" }, undefined, new Set(["manual"])), true);
 const exportId = "1b23275d-bd1f-4746-adab-db0f17e6de5e";
 assert.equal(exportFilename({ id: exportId, name: "Smoke check" }), "qar-run-Smoke check.json");
 assert.equal(exportFilename({ id: exportId, name: ' ../..\\Smoke: <QA>|*?"\u0000. ' }), "qar-run-Smoke QA.json");

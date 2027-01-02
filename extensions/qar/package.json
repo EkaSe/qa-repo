@@ -179,7 +179,8 @@
       "test": [
         {
           "id": "qar.run",
-          "name": "qar Run"
+          "name": "qar",
+          "visibility": "collapsed"
         }
       ]
     },
@@ -221,7 +222,7 @@
         },
         {
           "command": "qar.filterCases",
-          "when": "view == qar.run && qar.runActive",
+          "when": "view == qar.run",
           "group": "navigation@3"
         },
         {

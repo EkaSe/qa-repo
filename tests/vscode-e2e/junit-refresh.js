@@ -50,6 +50,17 @@ async function goLine(page, line, column = 3) {
     await page.locator(".quick-input-widget").waitFor({ state: "hidden" });
 }
 
+async function focusQar(page, collapseExplorer = false) {
+    await pick(page, "F1", ">Testing: Focus on qar View", /Focus on qar View/i);
+    const sidebar = page.locator(".part.sidebar");
+    if (collapseExplorer) {
+        const explorer = sidebar.locator(".pane-header").filter({ hasText: /^Test Explorer$/i });
+        if (await explorer.getAttribute("aria-expanded") === "true") await explorer.click();
+    }
+    const view = sidebar.locator(".pane-header").filter({ hasText: /^qar$/i });
+    if (await view.getAttribute("aria-expanded") === "false") await view.click();
+}
+
 async function filter(page, label) {
     await pick(page, "Control+Shift+p", ">qar: Filter Cases", /qar: Filter Cases/);
     await page.getByRole("option", { name: label, exact: true }).click();
@@ -77,12 +88,13 @@ async function check(page, cli, runId, report, source, commit, archive) {
     await page.locator(".monaco-workbench").waitFor();
     await pick(page, "Control+p", "checklist.md", /checklist.md/);
     await page.locator(".activitybar [aria-label^='Testing']").first().click();
+    await focusQar(page);
     await page.getByText("Select a run", { exact: true }).click();
     await page.getByRole("option", { name: new RegExp(fixture) }).click();
 
     const sidebar = page.locator(".part.sidebar");
     // Give the virtualized case tree room to render result fields and actions.
-    await sidebar.getByText("Test Explorer", { exact: true }).click();
+    await focusQar(page, true);
     await sidebar.getByText("0/2 executed", { exact: true }).waitFor();
     await sidebar.getByText("Automation 0 · Manual 0 · Agent 0", { exact: true }).waitFor();
     await expectGutterIcon(page, mappedCase, "testing-run-icon");
@@ -287,6 +299,7 @@ async function checkEmptyRepository(page, cli, checkout) {
     await pick(page, "Control+p", "README.md", /README.md/);
     await page.locator(".monaco-editor .view-line").filter({ hasText: "Unmanaged case" }).waitFor();
     await page.locator(".activitybar [aria-label^='Testing']").first().click();
+    await focusQar(page);
     await page.getByText("Select a run", { exact: true }).click();
     await page.getByText("No qar runs yet. Use qar: Start Run.", { exact: true }).waitFor();
     assert.deepEqual((await cli("run", "list")).runs, []);
@@ -317,8 +330,12 @@ async function checkCatalogBrowsing(page, scratch, cli, runId) {
     const sidebar = page.locator(".part.sidebar");
     const position = page.locator('[id="status.editor.selection"]');
     await page.locator(".monaco-workbench").waitFor();
-    await pick(page, "F1", ">Testing: Focus on qar Run View", /Focus on qar Run View/i);
-    await sidebar.getByText("Test Explorer", { exact: true }).click();
+    await page.locator(".activitybar [aria-label^='Testing']").first().click();
+    const pane = sidebar.locator(".pane-header").filter({ hasText: /^qar$/i });
+    await pane.waitFor();
+    assert.equal((await pane.locator(".title").textContent()).trim(), "qar");
+    assert.equal(await pane.getAttribute("aria-expanded"), "false");
+    await focusQar(page, true);
     const otherRow = sidebar.getByText("#17 · Other folder case", { exact: true });
     await otherRow.waitFor();
     await sidebar.getByText("#17 · Check successful sign-in", { exact: true }).click();
@@ -328,6 +345,31 @@ async function checkCatalogBrowsing(page, scratch, cli, runId) {
     await signIn.getByText("<!-- test id=17 -->", { exact: true }).hover();
     await page.locator(".monaco-hover").getByText("Case #17", { exact: true }).waitFor({ state: "attached" });
     await page.keyboard.press("Escape");
+    const signedInCase = sidebar.getByText("#17 · Check successful sign-in", { exact: true });
+    const selectedCase = sidebar.getByText("Selected case #17", { exact: true });
+    const toggleList = () => sidebar.getByRole("treeitem").filter({ hasText: "All cases" })
+        .locator(".monaco-tl-twistie").click();
+    await selectedCase.waitFor();
+    await toggleList();
+    await signedInCase.waitFor({ state: "hidden" });
+    await selectedCase.waitFor();
+    await toggleList();
+    await signedInCase.waitFor();
+    const toggleFilters = async (...types) => {
+        await pick(page, "F1", ">qar: Filter Cases", /qar: Filter Cases/);
+        await page.locator(".quick-input-widget").getByText("Hide catalog case types", { exact: true }).waitFor();
+        for (const type of types) {
+            await page.locator(".quick-input-list .monaco-list-row").filter({ hasText: type })
+                .locator(".monaco-custom-toggle").click();
+        }
+        await page.locator(".quick-input-widget").getByRole("button", { name: "OK", exact: true }).click();
+    };
+    await toggleFilters("Automated");
+    await signedInCase.waitFor({ state: "hidden" });
+    await selectedCase.waitFor();
+    await sidebar.getByText(`#18 · ${otherCase}`, { exact: true }).waitFor();
+    await toggleFilters("Automated");
+    await signedInCase.waitFor();
     await sidebar.getByText("Load recent history", { exact: true }).click();
     const expand = async (label) => {
         const row = sidebar.getByRole("treeitem").filter({ hasText: label });
@@ -363,6 +405,12 @@ async function checkCatalogBrowsing(page, scratch, cli, runId) {
     await expand("Execution attributes");
     await sidebar.getByText("Agent-executed: On", { exact: true }).waitFor();
     await sidebar.getByText("Automated: Off", { exact: true }).waitFor();
+    await toggleFilters("Agent-executed", "Manual");
+    await signedInCase.waitFor({ state: "hidden" });
+    await sidebar.getByText(`#18 · ${otherCase}`, { exact: true }).waitFor({ state: "hidden" });
+    await sidebar.getByText("Unassigned · Draft without ID", { exact: true }).waitFor();
+    await toggleFilters("Agent-executed", "Manual");
+    await signedInCase.waitFor();
 
     const checklist = path.join(scratch, "checkout", "cases", "checklist.md");
     const original = await fs.readFile(checklist, "utf8");
@@ -376,6 +424,9 @@ async function checkCatalogBrowsing(page, scratch, cli, runId) {
     await position.getByText(/Ln 5,/).waitFor();
     await quickFix("Assign a new ID to this copy");
     await sidebar.getByText("#20 · Second duplicate", { exact: true }).waitFor();
+    await page.locator(".monaco-editor .view-line").filter({ hasText: "Second duplicate" })
+        .getByText("<!-- test id=20 -->", { exact: true }).waitFor();
+    await page.waitForFunction(() => document.querySelectorAll(".monaco-editor .squiggly-error").length === 1);
     const repaired = original.replace("Second duplicate <!-- test id=19 -->", "Second duplicate <!-- test id=20 -->");
     assert.equal(await fs.readFile(checklist, "utf8"), repaired);
     await sidebar.getByText("Unassigned · Draft without ID", { exact: true }).click();
@@ -387,6 +438,8 @@ async function checkCatalogBrowsing(page, scratch, cli, runId) {
     assert.equal(await fs.readFile(checklist, "utf8"),
         repaired.replace("Draft without ID\n", "Draft without ID <!-- test id=21 -->\n"));
 
+    await toggleFilters("Manual");
+    await sidebar.getByText("#21 · Draft without ID", { exact: true }).waitFor({ state: "hidden" });
     await pick(page, process.platform === "darwin" ? "Meta+p" : "Control+p", "other-notes.md", /other-notes.md/);
     await otherRow.click();
     await page.locator(".monaco-editor .view-line").filter({ hasText: "Other folder case" }).waitFor();
@@ -410,8 +463,7 @@ async function checkSharedHistory(page, checkout, reader, env, runId) {
     const quickOpen = process.platform === "darwin" ? "Meta+p" : "Control+p";
     await page.locator(".monaco-workbench").waitFor();
     await pick(page, quickOpen, "author-notes.md", /author-notes.md/);
-    await pick(page, "F1", ">Testing: Focus on qar Run View", /Focus on qar Run View/i);
-    await sidebar.getByText("Test Explorer", { exact: true }).click();
+    await focusQar(page, true);
     await sidebar.getByText("Select a run", { exact: true }).click();
     await page.getByRole("option", { name: new RegExp(fixture) }).click();
     await sidebar.getByText("1/2 executed", { exact: true }).waitFor();
@@ -441,8 +493,7 @@ async function checkRustNavigation(page, checkout, hasProvider) {
     const sidebar = page.locator(".part.sidebar");
     const position = page.locator('[id="status.editor.selection"]');
     await page.locator(".monaco-workbench").waitFor();
-    await pick(page, "F1", ">Testing: Focus on qar Run View", /Focus on qar Run View/i);
-    await sidebar.getByText("Test Explorer", { exact: true }).click();
+    await focusQar(page, true);
     const select = (label) => sidebar.getByText(label, { exact: true }).click();
     const open = () => select("Open Automated Test");
     await select("#17 · Single Rust link");
@@ -627,7 +678,7 @@ async function main() {
             return;
         }
         if (mode === "--preflight") {
-            await checkPreflight(page, pick, cli, scratch, run.id, replacement.id);
+            await checkPreflight(page, pick, focusQar, cli, scratch, run.id, replacement.id);
             return;
         }
         if (mode === "--catalog") {

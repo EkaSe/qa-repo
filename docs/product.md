@@ -22,7 +22,7 @@ Each run has one optional Git commit reference, initialized from the observed HE
 
 VS Code is the primary interactive interface. Activate one run per workspace folder. Switching or deactivating a run changes the annotations while preserving editor tabs and cursor positions. Edit and save the original Markdown as usual. Git handles review and publication.
 
-In a local desktop workspace, use **qar: Start Run**, **qar: Select Run**, and **qar: Close Run** for each checkout folder. The **qar Run** view sits below Test Explorer by default and follows the focused folder. Browse cases by file in Test Explorer, or use **qar: Next Outstanding Case** and **qar: Previous Outstanding Case**. The gutter and sidebar refresh as CLI writers record results or close a run. [Editor setup](development.md#install-the-vs-code-extension)
+In a local desktop workspace, use **qar: Start Run**, **qar: Select Run**, and **qar: Close Run** for each checkout folder. The **qar** view below Test Explorer follows the focused folder. It starts collapsed in a new workspace, and VS Code remembers the chosen view state. Browse cases by file in Test Explorer, or use **qar: Next Outstanding Case** and **qar: Previous Outstanding Case**. The gutter and sidebar refresh as CLI writers record results or close a run. [Editor setup](development.md#install-the-vs-code-extension)
 
 If you clear VS Code’s Test Results, use **qar: Refresh Run** to restore the saved gutter statuses for the selected run.
 
@@ -32,11 +32,11 @@ Use **qar: Edit Comment...** to edit or clear a saved single-line comment. Use *
 
 Unsaved edits in existing managed files participate in gutter matching and Problems diagnostics. A write requires the same unique ID in the saved file and the current editor index. Save newly assigned or moved IDs before recording against them. **qar: Assign Missing IDs** runs the existing allocator explicitly after you save the managed files. Use **qar: Validate Catalog** to check the catalog without activating a run.
 
-Use **Include in Run** from the identity comment's suggested actions or the QAR view. A new member needs a unique saved ID; unrelated missing IDs or duplicates do not block inclusion. Unreadable files and malformed metadata that could hide the target ID still block it. **Exclude from Run** removes the selected case from progress and disables result writes. Its result and comment remain available for re-inclusion while the run is open. The sidebar lists excluded cases for restoration, including those absent from the workspace. Closing permanently discards these excluded records from the run, its history and export. Source files are unaffected. **Assign ID to this case** allocates only the selected case after saving managed files. A copied case with a duplicate ID offers **Assign a new ID to this copy**, replacing only its ID and leaving the original and its result intact. The explicit bulk allocation command remains available.
+Use **Include in Run** from the identity comment's suggested actions or the qar view. A new member needs a unique saved ID; unrelated missing IDs or duplicates do not block inclusion. Unreadable files and malformed metadata that could hide the target ID still block it. **Exclude from Run** removes the selected case from progress and disables result writes. Its result and comment remain available for re-inclusion while the run is open. The sidebar lists excluded cases for restoration, including those absent from the workspace. Closing permanently discards these excluded records from the run, its history and export. Source files are unaffected. **Assign ID to this case** allocates only the selected case after saving managed files. A copied case with a duplicate ID offers **Assign a new ID to this copy**, replacing only its ID and leaving the original and its result intact. The explicit bulk allocation command remains available.
 
 **Close Run** and **Close and Export** warn about a missing commit binding, changed HEAD, uncommitted files and unsaved editor buffers. Users can bind/update to a clean current commit, cancel to resolve changes in Git, or explicitly close anyway. The confirmation shows the local database location and warns about excluded cases only when any exist. These warnings do not prevent closure.
 
-The QAR view's filter lists all cases, automated results, manual results, agent results, or cases outside the run. Execution filters use the latest outcome's execution source. They describe recorded executions. Not Included covers both excluded members and saved cases added since creation. Filtering changes the displayed list and leaves run membership intact.
+The qar view's filter lists all cases, automated results, manual results, agent results, or cases outside the run. Execution filters use the latest outcome's execution source. They describe recorded executions. Not Included covers both excluded members and saved cases added since creation. Filtering changes the displayed list and leaves run membership intact.
 
 | Workspace observation | Active run behavior |
 | --- | --- |
@@ -49,7 +49,9 @@ An orphan is relative to the workspace being viewed. A branch switch can make it
 
 ### Catalog browsing without an active run
 
-The QAR view lists the focused workspace folder's catalog cases by file. Select a case to open its Markdown row. Cases with missing or duplicate IDs remain navigable by location. With no focused folder in a multi-folder workspace, the view groups available catalogs by workspace folder.
+The qar view lists the focused workspace folder's catalog cases by file. Select a case to open its Markdown row. Cases with missing or duplicate IDs remain navigable by location. With no focused folder in a multi-folder workspace, the view groups available catalogs by workspace folder.
+
+The **Selected case** section is separate from the collapsible **All cases** list. Use **Filter Cases…** to hide any combination of automated, agent-executed, and manual cases. A case belongs to each enabled execution attribute, and cases with neither attribute count as manual. Drafts with unresolved IDs stay visible. The filter applies to the case list and is remembered separately for each workspace folder during the session.
 
 The no-run catalog has no result-recording CodeLens actions or case-row run actions. Browsing requires no run.
 
@@ -73,11 +75,11 @@ To record a completed automated suite, import its [JUnit XML report](cli.md#juni
 
 ### Case attributes
 
-Expand **Execution attributes** for the selected case in the QAR view to see **Automated** and **Agent-executed**, including when no run is active. The first successfully saved outcome of each source sets its corresponding attribute. A case can have both. The attributes are local to the checkout and persist across runs, later manual outcomes, and result resets. Select an attribute to toggle it. A manual change takes precedence over subsequent reports until the user changes it again. Case attributes leave saved results and per-run execution source filters intact.
+Expand **Execution attributes** for the selected case in the qar view to see **Automated** and **Agent-executed**, including when no run is active. The first successfully saved outcome of each source sets its corresponding attribute. A case can have both. The attributes are local to the checkout and persist across runs, later manual outcomes, and result resets. Select an attribute to toggle it. A manual change takes precedence over subsequent reports until the user changes it again. Case attributes leave saved results and per-run execution source filters intact.
 
 ### Navigation to automated tests
 
-Place the cursor on a checklist case with a unique ID and choose **Open Automated Test** in the QAR view. QAR opens the linked definition in the same repository, even without an active run. If several definitions match the case ID, QAR offers a single picker. If the current checkout has no matching definition, QAR reports that the target is unavailable.
+Place the cursor on a checklist case with a unique ID and choose **Open Automated Test** in the qar view. QAR opens the linked definition in the same repository, even without an active run. If several definitions match the case ID, QAR offers a single picker. If the current checkout has no matching definition, QAR reports that the target is unavailable.
 
 Install discovery providers for the frameworks used in the checkout. The optional **qar rust** VS Code extension finds test functions by their existing [`#[qar_test::qar_test(ID)]` annotations](../crates/qar-test/README.md). Navigation reads saved Rust source and works before the test has run.
 
@@ -85,9 +87,9 @@ Install discovery providers for the frameworks used in the checkout. The optiona
 
 Export a closed run to one versioned JSON file. Users may commit it outside the managed catalog. The archive contains the full execution record, including orphaned members, and can be read without Git history or the original workspace. It preserves labels, not complete instructions. A future static HTML report can display the archived state.
 
-In the QAR view, select a closed run and choose **Export JSON…**, or use **Close and Export…** on an open run. The Save dialog suggests a filename based on the run title and falls back to the run UUID when the title has no usable filename text. Choose the destination in the dialog. Closure always saves to `.qar/runs.db`; it does not automatically create an archive or Git commit. Cancelling or failing export leaves the closed run available to export later. Closed runs remain selectable through **Select Run**.
+In the qar view, select a closed run and choose **Export JSON…**, or use **Close and Export…** on an open run. The Save dialog suggests a filename based on the run title and falls back to the run UUID when the title has no usable filename text. Choose the destination in the dialog. Closure always saves to `.qar/runs.db`; it does not automatically create an archive or Git commit. Cancelling or failing export leaves the closed run available to export later. Closed runs remain selectable through **Select Run**.
 
-The VS Code **qar Run** view shows the current case’s status and comment and can load its final results from recent closed runs in the local database. Each history entry includes the run label, original case path, date and outcome to help identify possible ID reuse. The case ID links the entries.
+The VS Code **qar** view shows the current case’s status and comment and can load its final results from recent closed runs in the local database. Each history entry includes the run label, original case path, date and outcome to help identify possible ID reuse. The case ID links the entries.
 
 ### Shared run history
 

@@ -58,15 +58,19 @@ async function prepareExtension(source, scratch) {
     return extension;
 }
 
-async function checkPreflight(page, pick, cli, scratch, run, replacement) {
+async function checkPreflight(page, pick, focusQar, cli, scratch, run, replacement) {
     await page.locator(".monaco-workbench").waitFor();
     const sidebar = page.locator(".part.sidebar");
     const input = page.locator(".quick-input-widget input");
     const quickOpen = process.platform === "darwin" ? "Meta+p" : "Control+p";
     const read = async (id) => (await cli("run", "cases", id, "--id", "17")).cases[0].result;
     const open = (file) => pick(page, quickOpen, file, new RegExp(file));
-    const select = async (name) => {
-        await pick(page, "F1", ">qar: Select Run", /qar: Select Run/);
+    const select = async (name, initial = false) => {
+        if (initial) {
+            await sidebar.getByText("Select a run", { exact: true }).click();
+        } else {
+            await pick(page, "F1", ">qar: Select Run", /qar: Select Run/);
+        }
         await page.getByRole("option", { name: new RegExp(name) }).click();
     };
     const ready = path.join(scratch, "ready");
@@ -91,11 +95,11 @@ async function checkPreflight(page, pick, cli, scratch, run, replacement) {
 
     await open("secondary.md");
     await page.locator(".activitybar [aria-label^='Testing']").first().click();
-    await select("Other folder run");
+    await focusQar(page, true);
+    await select("Other folder run", true);
     await sidebar.getByText("0/1 executed", { exact: true }).waitFor();
     await open("checklist.md");
-    await select("JUnit refresh fixture");
-    await sidebar.getByText("Test Explorer", { exact: true }).click();
+    await select("JUnit refresh fixture", true);
     await sidebar.getByText("1/2 executed", { exact: true }).waitFor();
 
     const original = await read(run);
