@@ -16,7 +16,7 @@ struct Target<'a> {
 
 fn git(root: &Path, args: &[&str]) -> std::io::Result<Output> {
     let mut command = Command::new("git");
-    // Keep discovery anchored to the repository selected by the QAR view.
+    // Keep discovery anchored to the repository selected by the qar view.
     for (name, _) in env::vars_os() {
         if name
             .to_string_lossy()
@@ -46,7 +46,7 @@ fn search_paths(root: &Path) -> Result<BTreeSet<String>, String> {
     )
     .map_err(|error| error.to_string())?;
     if config.status.success() {
-        return Err("QAR Rust discovery requires a complete Git checkout".into());
+        return Err("qar rust discovery requires a complete Git checkout".into());
     }
     if config.status.code() != Some(1) {
         return Err(String::from_utf8_lossy(&config.stderr).trim().to_owned());
@@ -164,7 +164,7 @@ fn run() -> Result<(), String> {
         .filter(|id| {
             !id.is_empty() && !id.starts_with('0') && id.bytes().all(|byte| byte.is_ascii_digit())
         })
-        .ok_or("Expected a positive decimal QAR case ID")?;
+        .ok_or("Expected a positive decimal qar case ID")?;
     let paths = search_paths(root)?;
     let targets: Vec<_> = paths
         .iter()

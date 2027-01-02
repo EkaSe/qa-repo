@@ -2,7 +2,7 @@
   "name": "qar",
   "displayName": "qar",
   "description": "Browse Git-managed Markdown test cases, record results in VS Code, and share closed-run history with your team.",
-  "version": "0.1.13",
+  "version": "0.1.15",
   "icon": "icons/qar.png",
   "publisher": "EkaSe",
   "engines": {

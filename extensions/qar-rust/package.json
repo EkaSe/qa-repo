@@ -1,8 +1,9 @@
 {
   "name": "qar-rust",
-  "displayName": "QAR Rust",
-  "description": "Navigate from QAR checklist cases to Rust test functions annotated with qar_test.",
-  "version": "0.1.0",
+  "displayName": "qar rust",
+  "description": "Navigate from qar checklist cases to Rust test functions annotated with qar_test.",
+  "version": "0.1.15",
+  "icon": "icons/qar-rust.png",
   "publisher": "EkaSe",
   "engines": { "vscode": "^1.85.0" },
   "categories": ["Testing"],
@@ -14,7 +15,7 @@
   },
   "qarTestDiscovery": { "version": 1, "command": "qarRust.discoverTests" },
   "contributes": {
-    "commands": [{ "command": "qarRust.discoverTests", "title": "Discover Rust Tests for QAR" }],
+    "commands": [{ "command": "qarRust.discoverTests", "title": "Discover Rust Tests for qar" }],
     "menus": { "commandPalette": [{ "command": "qarRust.discoverTests", "when": "false" }] }
   }
 }

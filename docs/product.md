@@ -79,7 +79,7 @@ Expand **Execution attributes** for the selected case in the QAR view to see **A
 
 Place the cursor on a checklist case with a unique ID and choose **Open Automated Test** in the QAR view. QAR opens the linked definition in the same repository, even without an active run. If several definitions match the case ID, QAR offers a single picker. If the current checkout has no matching definition, QAR reports that the target is unavailable.
 
-Install discovery providers for the frameworks used in the checkout. The optional **QAR Rust** VS Code extension finds test functions by their existing [`#[qar_test::qar_test(ID)]` annotations](../crates/qar-test/README.md). Navigation reads saved Rust source and works before the test has run.
+Install discovery providers for the frameworks used in the checkout. The optional **qar rust** VS Code extension finds test functions by their existing [`#[qar_test::qar_test(ID)]` annotations](../crates/qar-test/README.md). Navigation reads saved Rust source and works before the test has run.
 
 ## Archives and history
 

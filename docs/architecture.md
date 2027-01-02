@@ -64,7 +64,7 @@ The history action is available without an active run. The selected case must ha
 
 The base QAR extension owns the navigation action, target picker and editor navigation. Installed providers advertise `qarTestDiscovery: { version: 1, command }` in their extension manifest and declare the command under `contributes.commands`. QAR invokes each provider on demand with `{ repositoryRoot, caseId }` and combines their returned arrays of `{ path, label, line }`. Paths are repository-relative with slash separators. The case ID is a decimal string, and the line is zero-based. QAR checks that the chosen target resolves inside the checkout before opening it.
 
-QAR Rust ships its own `qar-rust-discover` helper. It lists tracked and non-ignored untracked Rust files with local Git and parses saved source with the `syn` parser used by the annotation crate. Discovery matches the fully qualified attribute on functions. Files that cannot be read or parsed yield no matches. The helper does not compile, expand macros, or run tests.
+The **qar rust** extension ships its own `qar-rust-discover` helper. It lists tracked and non-ignored untracked Rust files with local Git and parses saved source with the `syn` parser used by the annotation crate. Discovery matches the fully qualified attribute on functions. Files that cannot be read or parsed yield no matches. The helper does not compile, expand macros, or run tests.
 
 ### Local storage
 

@@ -300,7 +300,7 @@ function activate(context) {
         const state = activeState();
         const caseId = editorRow(state)?.id;
         if (!caseId || !state.index) {
-            vscode.window.showInformationMessage("Place the cursor on a QAR case with a unique ID.");
+            vscode.window.showInformationMessage("Place the cursor on a qar case with a unique ID.");
             return;
         }
         const root = filesystemPath(state.index.repository_root);
@@ -311,7 +311,7 @@ function activate(context) {
                 ? [provider.command] : [];
         });
         if (!providers.length) {
-            vscode.window.showInformationMessage("Install a QAR discovery extension, such as QAR Rust, to open linked automated tests.");
+            vscode.window.showInformationMessage("Install a qar discovery extension, such as qar rust, to open linked automated tests.");
             return;
         }
         const found = await Promise.allSettled([...new Set(providers)].map((command) =>
@@ -335,7 +335,7 @@ function activate(context) {
                 });
             }
         }
-        if (failed) vscode.window.showWarningMessage("A QAR discovery provider failed. See the qar log for details.");
+        if (failed) vscode.window.showWarningMessage("A qar discovery provider failed. See the qar log for details.");
         const choices = [...targets.values()];
         if (!choices.length) {
             if (!failed) vscode.window.showInformationMessage(`No linked automated test for case #${caseId}.`);
@@ -974,7 +974,7 @@ function activate(context) {
         const choice = await vscode.window.showQuickPick([
             ["all", "All cases"], ["automation", "Automated results"], ["manual", "Manual results"],
             ["agent", "Agent results"], ["outside", "Not included in run"],
-        ].map(([value, label]) => ({ value, label })), { title: "Filter QAR cases" });
+        ].map(([value, label]) => ({ value, label })), { title: "Filter qar cases" });
         if (choice && states.get(keyOf(state.folder)) === state) {
             state.caseFilter = choice.value;
             changed.fire(undefined);
@@ -1022,7 +1022,7 @@ function activate(context) {
                 return;
             }
         }
-        vscode.window.showWarningMessage("The checklist changed. Select the case again from the refreshed QAR view.");
+        vscode.window.showWarningMessage("The checklist changed. Select the case again from the refreshed qar view.");
     }
 
     async function caseActionsFor(document, range, token) {
@@ -1079,7 +1079,7 @@ function activate(context) {
             const actions = await caseActionsFor(document, document.lineAt(line).range, { isCancellationRequested: false });
             const choice = await vscode.window.showQuickPick(actions.map((action) => ({
                 label: action.title, command: action.command,
-            })), { title: "QAR case actions" });
+            })), { title: "qar case actions" });
             if (choice) await vscode.commands.executeCommand(choice.command.command, ...choice.command.arguments);
         } catch (error) { vscode.window.showErrorMessage(error.message); }
     }

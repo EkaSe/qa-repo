@@ -16,6 +16,11 @@ $extension = Join-Path $repository $(if ($QarRust) { 'extensions/qar-rust' } els
 $manifestFile = Join-Path $extension 'package.json'
 $manifest = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
 $extensionId = "$($manifest.publisher).$($manifest.name)"
+$pairedExtension = Join-Path $repository $(if ($QarRust) { 'extensions/qar' } else { 'extensions/qar-rust' })
+$pairedManifest = Get-Content -LiteralPath (Join-Path $pairedExtension 'package.json') -Raw | ConvertFrom-Json
+if ($manifest.version -ne $pairedManifest.version) {
+    throw 'The qar and qar rust extension versions must match.'
+}
 
 $rustVersion = & rustc -vV
 if ($LASTEXITCODE -ne 0) { throw 'Could not detect the native Rust target.' }
@@ -136,12 +141,10 @@ try {
             ) | Out-Null
         }
         $icons = Join-Path $extension 'icons'
-        if (Test-Path -LiteralPath $icons -PathType Container) {
-            foreach ($icon in Get-ChildItem -LiteralPath $icons -File -Filter '*.png') {
-                [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-                    $archive, $icon.FullName, "extension/icons/$($icon.Name)"
-                ) | Out-Null
-            }
+        foreach ($icon in Get-ChildItem -LiteralPath $icons -File -Filter '*.png') {
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $archive, $icon.FullName, "extension/icons/$($icon.Name)"
+            ) | Out-Null
         }
         $entry = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $binary, "extension/bin/$binaryName")
         if (-not $IsWindows) {

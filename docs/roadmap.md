@@ -13,7 +13,7 @@
 - VS Code catalog listing and Markdown row navigation without an active run, including case highlighting, ID quick fixes and recent local history.
 - Checkout-local [execution attributes](product.md#case-attributes) with automatic detection and manual overrides.
 - [Shared run history](product.md#shared-run-history) from current-format JSON archives in a configurable repository directory.
-- [Navigation to automated tests](product.md#navigation-to-automated-tests) through optional VS Code discovery providers, with QAR Rust for fully qualified `qar_test` annotations.
+- [Navigation to automated tests](product.md#navigation-to-automated-tests) through optional VS Code discovery providers, with qar rust for fully qualified `qar_test` annotations.
 
 The shared-execution implementation and its documentation are preserved on [codex/shared-execution](https://github.com/EkaSe/qa-repo/tree/codex/shared-execution).
 

@@ -12,7 +12,7 @@ function activate(context) {
         async ({ repositoryRoot, caseId }) => {
             if (!vscode.workspace.isTrusted || !path.isAbsolute(repositoryRoot) || typeof caseId !== "string"
                 || !/^[1-9][0-9]*$/.test(caseId)) {
-                throw new Error("QAR Rust needs a trusted local checkout and an assigned case ID.");
+                throw new Error("qar rust needs a trusted local checkout and an assigned case ID.");
             }
             try {
                 const { stdout } = await execute(binary, [repositoryRoot, caseId], {
@@ -20,7 +20,7 @@ function activate(context) {
                 });
                 return JSON.parse(stdout);
             } catch (error) {
-                throw new Error(error.stderr?.trim() || "The QAR Rust discovery helper could not complete.");
+                throw new Error(error.stderr?.trim() || "The qar rust discovery helper could not complete.");
             }
         }));
 }

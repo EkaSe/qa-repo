@@ -448,9 +448,9 @@ async function checkRustNavigation(page, checkout, hasProvider) {
     await select("#17 · Single Rust link");
     await open();
     if (!hasProvider) {
-        await page.getByText("Install a QAR discovery extension, such as QAR Rust, to open linked automated tests.",
+        await page.getByText("Install a qar discovery extension, such as qar rust, to open linked automated tests.",
             { exact: true }).waitFor();
-        console.log("Verified that the base QAR action prompts for an optional provider.");
+        console.log("Verified that the base qar action prompts for an optional provider.");
         return;
     }
     await page.locator(".monaco-editor .view-line").filter({ hasText: "fn single_target" }).waitFor();
@@ -465,7 +465,7 @@ async function checkRustNavigation(page, checkout, hasProvider) {
     await open();
     await page.getByText("No linked automated test for case #19.", { exact: true }).waitFor();
     await assert.rejects(fs.stat(path.join(checkout, ".qar", "runs.db")), { code: "ENOENT" });
-    console.log("Verified QAR Rust single and multiple targets, ignored and missing links, and navigation without a run.");
+    console.log("Verified qar rust single and multiple targets, ignored and missing links, and navigation without a run.");
 }
 
 async function main() {
@@ -592,11 +592,13 @@ async function main() {
             await fs.writeFile(path.join(checkout, ".gitignore"), "ignored.rs\n");
             await fs.writeFile(path.join(checkout, "ignored.rs"), "#[qar_test::qar_test(19)]\nfn ignored() {}\n");
             if (rustDiscover) {
-                const provider = path.join(scratch, "extensions", "ekase.qar-rust-0.1.0");
-                await fs.cp(path.join(repository, "extensions", "qar-rust"), provider, { recursive: true });
+                const source = path.join(repository, "extensions", "qar-rust");
+                const { publisher, name, version } = JSON.parse(await fs.readFile(path.join(source, "package.json"), "utf8"));
+                const provider = path.join(scratch, "extensions", `${publisher.toLowerCase()}.${name}-${version}`);
+                await fs.cp(source, provider, { recursive: true });
                 await fs.mkdir(path.join(provider, "bin"), { recursive: true });
-                const name = process.platform === "win32" ? "qar-rust-discover.exe" : "qar-rust-discover";
-                await fs.copyFile(rustDiscover, path.join(provider, "bin", name));
+                const binaryName = process.platform === "win32" ? "qar-rust-discover.exe" : "qar-rust-discover";
+                await fs.copyFile(rustDiscover, path.join(provider, "bin", binaryName));
             }
         }
         const port = await localPort();
